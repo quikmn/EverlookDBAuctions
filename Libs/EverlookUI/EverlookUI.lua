@@ -48,7 +48,7 @@
 -- for the window. UI.RegisterWindow(frame, { title = "Name" or fn(frame), icon = ..., noTaskbar = true }) adds to or
 -- changes that; UI.apps lists every app made by this copy or a later one (name, slash, pages for a Start menu).
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 16
+local MAJOR, MINOR = "EverlookUI-1", 17
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -3459,7 +3459,7 @@ local function SavePosition(app, f)
 	if point then
 		local w, h = f:GetWidth(), f:GetHeight()
 		holder.window = { point, rel or point, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5),
-			w and math.floor(w + 0.5) or nil, h and math.floor(h + 0.5) or nil }
+			w and math.floor(w + 0.5) or nil, h and math.floor(h + 0.5) or nil, 17 }
 	end
 end
 
@@ -3470,6 +3470,9 @@ local function RestorePosition(app, f)
 	if type(p) == "table" and type(p[1]) == "string" then
 		f:SetPoint(p[1], UIParent, p[2] or p[1], tonumber(p[3]) or 0, tonumber(p[4]) or 0)
 		local w, h = tonumber(p[5]), tonumber(p[6])
+		-- a size saved before EverlookUI 17 may be one the page list forced (it grew the window to fit every page);
+		-- that list scrolls now, so such a size is dropped once and the window opens at its own height
+		if (tonumber(p[7]) or 0) < 17 then h = nil end
 		if w and h then f:SetSize(math.max(app.minW or w, w), math.max(MIN_H, h)) end
 	else
 		f:SetPoint("CENTER")
@@ -3706,16 +3709,23 @@ function App:CreateWindow()
 			navTop = headBottom + 14 + 26 + 14
 		end
 
-		-- the pages, group by group; a titled group under a small heading (EverlookUI 13)
+		-- the pages, group by group; a titled group under a small heading (EverlookUI 13). They sit in a scroll area
+		-- between the search and the tools (EverlookUI 17), so a long list scrolls instead of making the window tall.
+		local navScroll = CreateFrame("ScrollFrame", nil, side)
+		navScroll:SetPoint("TOPLEFT", side, "TOPLEFT", 0, -navTop)
+		local nav = CreateFrame("Frame", nil, navScroll)
+		nav:SetSize(SIDEBAR_W - 4, 1)
+		navScroll:SetScrollChild(nav)
+		f.navScroll, f.nav = navScroll, nav
 		f.navButtons, f.navHeads = {}, {}
-		local y, lastGroup = navTop, nil
+		local y, lastGroup = 0, nil
 		for i, id in ipairs(self.order) do
 			local s = self.sections[id]
 			local g = self:GroupOf(id)
 			if g ~= lastGroup then
 				if g and g.title then
 					if i > 1 then y = y + 8 end
-					local head = Text(side, T.fontSmall, T.muted)
+					local head = Text(nav, T.fontSmall, T.muted)
 					head:SetPoint("TOPLEFT", 18, -y - 4)
 					head:SetText(tostring(g.title):upper())
 					f.navHeads[#f.navHeads + 1] = head
@@ -3723,7 +3733,7 @@ function App:CreateWindow()
 				end
 				lastGroup = g
 			end
-			local b = CreateFrame("Button", nil, side)
+			local b = CreateFrame("Button", nil, nav)
 			b:SetHeight(30)
 			b:SetPoint("TOPLEFT", 8, -y)
 			y = y + 32
@@ -3777,8 +3787,17 @@ function App:CreateWindow()
 		line:SetHeight(1)
 		line:SetPoint("BOTTOMLEFT", 14, 30 + #tools * 26 + 6)
 		line:SetPoint("RIGHT", side, "RIGHT", -14, 0)
-		-- tall enough that the last page never runs into the tools (EverlookUI 14): grow, and never resize smaller
-		local need = math.ceil(y + 14 + 30 + #tools * 26 + 6 + 8)
+		-- the scroll area ends above the line over the tools; a slim bar shows when the list is longer than the room
+		nav:SetHeight(math.max(1, y))
+		navScroll:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", -2, 30 + #tools * 26 + 10)
+		local track, navUpdate = AttachScrollBar(navScroll, nav, side, 32)
+		track:SetPoint("TOPRIGHT", navScroll, "TOPRIGHT", 0, 0)
+		track:SetPoint("BOTTOMRIGHT", navScroll, "BOTTOMRIGHT", 0, 0)
+		navScroll:SetScript("OnSizeChanged", navUpdate)
+		navScroll:SetScript("OnShow", navUpdate)
+		f.navUpdate = navUpdate
+		-- never so short that fewer than about four pages show
+		local need = math.ceil(navTop + 4 * 32 + 30 + #tools * 26 + 18)
 		if need > MIN_H then
 			if f.SetResizeBounds then f:SetResizeBounds(W, need) elseif f.SetMinResize then f:SetMinResize(W, need) end
 		end
@@ -4209,6 +4228,13 @@ function App:PaintNav()
 		b.bar:SetShown(active)
 		b.text:SetTextColor(rgba(active and self.T.text or self.T.muted))
 		b.icon:SetVertexColor(rgba(active and self.T.accent or self.T.muted))
+		if active and f.navScroll and f.navScroll.ScrollBy and b.GetTop and f.navScroll.GetTop then
+			local top, bottom, vt, vb = b:GetTop(), b:GetBottom(), f.navScroll:GetTop(), f.navScroll:GetBottom()
+			if top and bottom and vt and vb then
+				if top > vt then f.navScroll:ScrollBy(-(top - vt) - 4)
+				elseif bottom < vb then f.navScroll:ScrollBy(vb - bottom + 4) end
+			end
+		end
 	end
 end
 
