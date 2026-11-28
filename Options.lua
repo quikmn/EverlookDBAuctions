@@ -49,7 +49,7 @@ local function build()
     position = function() return ns.db() end,
     feedbackURL = FEEDBACK_URL,
     -- the main window: the addon's pages (Hub.lua), then the settings under their own heading, search box top centre
-    searchTop = true, width = 1020, height = 580,
+    searchTop = true, width = 1020, height = 670,
     groups = { { id = "main" }, { id = "settings", title = "Settings" } },
     windowDesc = "the main window: Home, the AH log, Advanced search and the rest, and the settings",
     onPage = function(a, id) if ns.hub then ns.hub.onPage(a, id) end end,

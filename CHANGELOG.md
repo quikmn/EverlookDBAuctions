@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- The window is about 20% shorter: the list of pages on the left scrolls when it doesn't fit, instead of making the window taller. The window opens at its new size once; drag its corner to resize it as before.
+
 ## v0.36.9 (2026-11-28)
 - Search: items new characters start with now say so. `source is starter` (or `source has "starting gear"`) finds them, as on everlookdb.com.
 
