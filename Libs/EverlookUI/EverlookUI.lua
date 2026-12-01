@@ -562,10 +562,11 @@ UI.WatchCombatKeys = WatchCombat
 -- changes on a protected frame (one with a secure button anywhere inside it) and in combat, and a window that
 -- listens without passing keys on would swallow movement and every key binding. (EverlookUI 18)
 function UI.TakeEscape(frame)
-	local ok = not InCombatLockdown()
+	local ok = not (InCombatLockdown and InCombatLockdown())
 	if ok then
 		pcall(frame.SetPropagateKeyboardInput, frame, true)
-		ok = frame:GetPropagateKeyboardInput() and true or false
+		local got, passes = pcall(frame.GetPropagateKeyboardInput, frame)
+		ok = got and passes and true or false
 	end
 	frame:EnableKeyboard(ok)
 	return ok
@@ -579,7 +580,7 @@ function UI.CloseOnEscape(frame)
 		local esc = key == "ESCAPE"
 		-- frame.eluiKey(frame, key) -> true takes a key for the window (Ctrl+F); every other key reaches the game
 		local taken = not esc and self.eluiKey and self.eluiKey(self, key) and true or false
-		if not InCombatLockdown() then
+		if not (InCombatLockdown and InCombatLockdown()) then
 			pcall(self.SetPropagateKeyboardInput, self, not esc and not taken)
 			-- a key that should reach the game but couldn't be passed on: let go of the keyboard
 			if not esc and not taken and not self:GetPropagateKeyboardInput() then self:EnableKeyboard(false) end
