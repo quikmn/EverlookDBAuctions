@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Price updates ask first: when your prices are 30 minutes old or more, the bar at the bottom of the auction house asks "Update them now?" with Yes, update / Not now, instead of scanning by itself. "Not now" keeps it quiet for 30 minutes. Options: Ask first (new default), Update by themselves, or Never; also /eah auto ask, on or off.
+
 ## v0.36.11 (2026-12-01)
 - Tooltips: for items vendors sell, a clear "Don't buy it on the AH" warning when auctions ask more than the vendor price (for example "29x the vendor price"), and "AH is cheaper" when they ask less. The confusing "AH pays more" note is gone.
 

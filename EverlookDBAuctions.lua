@@ -20,6 +20,11 @@ local SCAN_COOLDOWN = 15 * 60   -- the server allows one full scan about every 1
 -- scan, and the server allows one per 15 minutes for everyone, so ours runs every 30 and theirs fit in between.
 local AUTO_EVERY = 30 * 60
 local AUTO_DELAY = 8            -- seconds the auction house is open before an automatic update starts
+-- Old prices ask first (db.autoAsk, on by default): the bar says "Update prices now?" with Yes / Not now, and nothing
+-- scans until you say yes. "Not now" keeps it quiet on this house for AUTO_EVERY. db.autoAsk == false: scans start by
+-- themselves as before; db.auto == false: never.
+local asking = false
+local declined = {}             -- [house] = time "Not now" was pressed (this session)
 local SCAN_TIMEOUT = 90         -- no answer by then: the server refused (throttled) or the AH closed
 local BATCH = 1000              -- auctions read per frame, so a big scan doesn't freeze the game
 -- A slice of scan work also ends once it has used this much of its frame (milliseconds, by debugprofilestop): 1000
@@ -400,6 +405,7 @@ local function refreshPanel()
     fitBarText()
     panel.text:SetTextColor(unpack(T.text))
     panel.button:Hide()
+    panel.no:Hide()
     local bar = panel.bar
     bar:Show()
     bar.fill:SetWidth(math.max(1, (bar:GetWidth() - 2) * pct))
@@ -409,6 +415,23 @@ local function refreshPanel()
   end
   panel.bar:Hide()
   panel.button:Show()
+  local wait0 = scanWait(h)
+  if asking and wait0 <= 0 then
+    panel.button:ClearAllPoints()
+    panel.button:SetPoint("RIGHT", panel.no, "LEFT", -6, 0)
+    panel.no:Show()
+    local when = h.scanned and ("Your prices are from " .. ago(h.scanned) .. ".") or "No prices for this auction house yet."
+    panel.text:SetText(when .. " Update them now?")
+    fitBarText()
+    panel.text:SetTextColor(unpack(T.places.prices))
+    panel.button:Enable()
+    panel.button:SetText("Yes, update")
+    return
+  end
+  asking = false
+  panel.no:Hide()
+  panel.button:ClearAllPoints()
+  panel.button:SetPoint("RIGHT", -2, 0)
   local bad = unfinished(h)
   -- (each branch below sets the text, then fitBarText; the colour after, as a font change resets it)
   if flash and GetTime() < flash.till then
@@ -490,6 +513,9 @@ end
 local function tipText()
   local h = house and getHouse(house)
   local secs = h and expected(h) or 30
+  if db.auto ~= false and db.autoAsk ~= false then
+    return ("When your prices are 30 minutes old or more, this bar asks before updating them. An update reads every auction on this auction house in about %d seconds, and you can keep buying and selling meanwhile. The server allows one about every 15 minutes. /eah auto on: update without asking."):format(secs)
+  end
   if db.auto == false then
     return ("Automatic updates are off: press Update prices, or type /eah auto on. An update reads every auction on this auction house in about %d seconds, and you can keep buying and selling meanwhile. The server allows one about every 15 minutes."):format(secs)
   end
@@ -540,8 +566,18 @@ local function makePanel(parent)
   -- a small quiet button: updating prices is housekeeping, not a money action like Buy or Post
   f.button = UI.button(f, "Update prices", 128, 18, "quiet")
   f.button:SetPoint("RIGHT", -2, 0)
-  f.button:SetScript("OnClick", function() startScan() end)
+  f.button:SetScript("OnClick", function() asking = false; startScan() end)
   UI.tip(f.button, "Update prices", tipText)
+  -- "Not now" beside it while the bar asks
+  f.no = UI.button(f, "Not now", 70, 18, "quiet")
+  f.no:SetPoint("RIGHT", -2, 0)
+  f.no:SetScript("OnClick", function()
+    asking = false
+    if house then declined[house] = time() end
+    refreshPanel()
+  end)
+  UI.tip(f.no, "Not now", "Keeps your prices as they are. The bar asks again in 30 minutes, or press Update prices any time.")
+  f.no:Hide()
   f.mark = mark
 
   -- the Price Feed may hold newer prices than the game read at login: one click reloads (shown by refreshFeedLine)
@@ -603,9 +639,15 @@ local function makePanel(parent)
     acc = 0
     if ns.dropStalled then ns.dropStalled() end
     refreshPanel()
-    if db.auto ~= false and not scan and house then
+    if db.auto ~= false and not scan and house and not asking then
       local h = getHouse(house)
-      if h.tried and time() - h.tried >= AUTO_EVERY then startScan(true) end
+      if h.tried and time() - h.tried >= AUTO_EVERY and time() - (declined[house] or 0) >= AUTO_EVERY then
+        if db.autoAsk ~= false then
+          if scanWait(h) <= 0 then asking = true; refreshPanel() end
+        else
+          startScan(true)
+        end
+      end
     end
   end)
   return f
@@ -1750,6 +1792,7 @@ local function onShow(retried)
   -- Blizzard loads the auction house UI on this same event; if it isn't there yet, look again next frame
   if not parent and not retried then C_Timer.After(0, function() if house then onShow(true) end end); return end
   if parent and not panel then panel = makePanel(parent) end
+  asking = false
   setStatus(nil)
   refreshPanel()
   -- once per account, without the Price Feed's data: one quiet chat line saying where it comes from
@@ -1759,7 +1802,14 @@ local function onShow(retried)
   -- per 15 minutes on a list nobody waits for, and the window finishes opening before the list comes in.
   if db.auto ~= false and not scan then
     local h = getHouse(house)
-    if not h.tried or time() - h.tried >= AUTO_EVERY then
+    local quiet = time() - (declined[house] or 0) < AUTO_EVERY
+    if db.autoAsk ~= false then
+      -- ask at once; nothing starts until you press Yes
+      if not quiet and (not h.tried or time() - h.tried >= AUTO_EVERY) and scanWait(h) <= 0 then
+        asking = true
+        refreshPanel()
+      end
+    elseif not h.tried or time() - h.tried >= AUTO_EVERY then
       local visit = visits
       C_Timer.After(AUTO_DELAY, function()
         if visit == visits and house and not scan and ahFrame() and ahFrame():IsShown() then startScan(true) end
@@ -2059,15 +2109,17 @@ SlashCmdList.EVERLOOKAUCTIONS = function(msg)
   if msg == "debug" then ns.debugReport() return end
   if msg == "tipdebug" then tipDebug = true; print("|cff4fc3f7EverlookDB Auctions|r: hover an item; its tooltip prints what the vendor line saw.") return end
   if msg == "test" then ns.toggleTestMode() return end
-  if msg == "auto off" or msg == "auto on" then
-    db.auto = msg == "auto on"
+  if msg == "auto off" or msg == "auto on" or msg == "auto ask" then
+    db.auto = msg ~= "auto off"
+    db.autoAsk = msg == "auto ask"
     if ns.optionsRefresh then ns.optionsRefresh() end   -- the options window shows the change if it is open
-    say(db.auto and "prices update by themselves (when you open the auction house, then every 30 minutes while it is open)."
+    say(msg == "auto ask" and "when your prices are old, the price bar asks before updating them."
+      or db.auto and "prices update by themselves (when you open the auction house, then every 30 minutes while it is open)."
       or "automatic price updates are off. Press Update prices or type /eah scan when you want one.")
     return
   end
   if msg == "auto" then
-    say(("automatic price updates are %s. Set them with /eah auto on or /eah auto off."):format(db.auto == false and "off" or "on"))
+    say(("price updates: %s. Set them with /eah auto ask, /eah auto on or /eah auto off."):format(ns.autoMode()))
     return
   end
   if msg == "" then
@@ -2086,7 +2138,7 @@ SlashCmdList.EVERLOOKAUCTIONS = function(msg)
     print("  /eah status  which auction houses have prices, and how old")
     print("  /eah scan  update prices now (auction house open)")
     if ns.help then ns.help() end
-    print(("  /eah auto on  or  /eah auto off  update prices by themselves while the auction house is open (now %s)"):format(db.auto == false and "off" or "on"))
+    print(("  /eah auto ask, on or off  ask before updating old prices, update without asking, or never (now %s)"):format(ns.autoMode()))
     return
   end
   say(("unknown command \"%s\". /eah help lists the commands, for example /eah scan or /eah undercut 1s."):format(plain(msg)))
@@ -2151,7 +2203,12 @@ ns.scanProgress = function()
   if not scan.reading or not scan.total or scan.total <= 0 then return 0 end
   return math.min(0.99, (scan.done or 0) / scan.total)
 end
-ns.startScan = function() startScan() end
+ns.startScan = function() asking = false; startScan() end
+-- "ask" (default), "on" or "off"
+function ns.autoMode()
+  if db.auto == false then return "off" end
+  return db.autoAsk == false and "on" or "ask"
+end
 
 -- Shared with Sell.lua, Search.lua and Skin.lua
 ns.db = function() return db end
