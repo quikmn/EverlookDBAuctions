@@ -121,10 +121,20 @@ local function build()
 
   -- general
   app:Setting({
-    key = "auto", type = "bool", label = "Update prices by themselves while the auction house is open (every 30 minutes)",
-    chatLabel = "Automatic price updates", keywords = { "scan", "automatic", "refresh", "auto" },
-    get = function() return db().auto ~= false end,
-    set = function(v) db().auto = v end,
+    key = "auto", type = "choice", label = "When your prices are 30 minutes old", width = 180,
+    chatLabel = "Price updates", keywords = { "scan", "automatic", "refresh", "auto", "ask", "update" },
+    desc = "Ask first: the price bar at the bottom of the auction house asks \"Update them now?\" with Yes / Not now.",
+    choices = { { value = "ask", text = "Ask first" }, { value = "on", text = "Update by themselves" }, { value = "off", text = "Never (button only)" } },
+    get = function()
+      local d = db()
+      if d.auto == false then return "off" end
+      return d.autoAsk == false and "on" or "ask"
+    end,
+    set = function(v)
+      local d = db()
+      if v == true then v = "on" elseif v == false then v = "off" end
+      if v == "ask" or v == "on" or v == "off" then d.auto = v ~= "off"; d.autoAsk = v == "ask" end
+    end,
   })
   app:Setting({
     key = "openon", type = "choice", label = "Open the auction house on", width = 180,

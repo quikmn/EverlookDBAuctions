@@ -3449,13 +3449,16 @@ C_AuctionHouse = {
 """
 
 
-def scan_lua(extra=""):
+def scan_lua(extra="", ask=False):
     """The core with a fake replicate list, timers that run when ADVANCE says and a stand-in skin; the auction house
-    is open. `extra` is Lua run before the addon loads (a different realm, saved data)."""
+    is open. `extra` is Lua run before the addon loads (a different realm, saved data). Old prices update without
+    asking unless `ask` (the default in game asks first)."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(source_of("tests/mock.lua"))
     lua.execute(CORE_SETUP)
     lua.execute(SCAN_SETUP)
+    if not ask:
+        lua.execute("EverlookAuctionsDB.autoAsk = false")
     if extra:
         lua.execute(extra)
     lua.execute("local h = EverlookAuctionsDB.houses['Test-Alliance']; if h then h.items[99] = { 5, 1, 1, 1 } end")
@@ -3684,6 +3687,27 @@ def full_scan():
     check(h["items"][1] is not None and h["items"][1][2] == 200 and h["items"][99] is None, "tooltip prices from the new scan")
     check("done" in h.log[1].how and "closed" in h.log[1].how, f"the log says it finished after closing: {h.log[1].how}")
     check("full scan done" not in printed(lua), f"an automatic update says nothing in chat: {printed(lua)}")
+
+    # asking first (the default): nothing scans until Yes; Not now keeps it quiet for 30 minutes
+    lua, ns, fire = scan_lua(ask=True)
+    G = lua.globals()
+    G.ADVANCE(20)
+    check(G.REPLICATED == 0, f"asks instead of scanning ({G.REPLICATED})")
+    panel = G.EverlookAuctionsBar
+    check(panel is not None and "Update them now?" in str(panel.text.GetText(panel.text)), "the bar asks")
+    panel.no.scripts.OnClick(panel.no)
+    G.ADVANCE(5)
+    check(G.REPLICATED == 0 and "Update them now?" not in str(panel.text.GetText(panel.text)), "Not now: no scan, no question")
+    fire("AUCTION_HOUSE_CLOSED")
+    fire("AUCTION_HOUSE_SHOW")
+    G.ADVANCE(20)
+    check(G.REPLICATED == 0 and "Update them now?" not in str(panel.text.GetText(panel.text)), "Not now holds on the next visit")
+    lua, ns, fire = scan_lua(ask=True)
+    G = lua.globals()
+    G.ADVANCE(1)
+    panel = G.EverlookAuctionsBar
+    panel.button.scripts.OnClick(panel.button)
+    check(G.REPLICATED == 1, f"Yes starts the update ({G.REPLICATED})")
 
     # by hand, AH open all along: the retries load the items, and chat says it is done
     lua, ns, fire = scan_lua()
