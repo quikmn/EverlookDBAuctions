@@ -1623,15 +1623,23 @@ local function vendorLine(t, id, tt)
   if sell and sell > 0 then
     t:Line("|cffffd100Sell to vendor|r" .. (stack > 1 and (" x" .. stack) or ""), Tip.Money(sell * stack), { big = true })
   end
-  -- what a vendor sells it for (ns.VENDORBUY, from EverlookDB: every item some vendor sells), also in large print;
-  -- "AH pays more" when the auction house's lowest, after its cut, beats that price clearly
+  -- what a vendor sells it for (ns.VENDORBUY, from EverlookDB: every item some vendor sells), also in large print.
+  -- A buyer's view (the owner's ask: "don't buy this from the AH, it's a vendor item"): when the auction house's lowest
+  -- is clearly above the vendor's price, a warning line under it; when the AH is cheaper, a note saying so.
   local buy = ns.VENDORBUY and ns.VENDORBUY[id]
   if type(buy) == "number" and buy > 0 then
     local note
     local it = ns.itemFor and ns.itemFor(id)
     local ah = it and it[1]
-    if type(ah) == "number" and ah * 0.95 >= buy * 1.2 and ah * 0.95 - buy >= 50 then note = "AH pays more" end
+    local over = type(ah) == "number" and ah > buy * 1.1 and ah - buy >= 10
+    if type(ah) == "number" and ah < buy then note = "AH is cheaper" end
     t:Line("|cffffd100Buy from vendor|r" .. (stack > 1 and (" x" .. stack) or ""), Tip.Money(buy * stack), { big = true, note = note })
+    if over then
+      local times = ah / buy
+      local how = times >= 2 and ("%dx the vendor price"):format(math.floor(times + 0.5)) or "more than the vendor"
+      local warn = { 0.98, 0.75, 0.30 }
+      t:Line("Don't buy it on the AH", how, { labelColor = warn, color = warn })
+    end
   end
 end
 
