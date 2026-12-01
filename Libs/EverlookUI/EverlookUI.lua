@@ -48,7 +48,7 @@
 -- for the window. UI.RegisterWindow(frame, { title = "Name" or fn(frame), icon = ..., noTaskbar = true }) adds to or
 -- changes that; UI.apps lists every app made by this copy or a later one (name, slash, pages for a Start menu).
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 17
+local MAJOR, MINOR = "EverlookUI-1", 18
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -550,8 +550,7 @@ local function WatchCombat()
 				if entering then
 					f:EnableKeyboard(false)
 				else
-					f:SetPropagateKeyboardInput(true)
-					f:EnableKeyboard(true)
+					UI.TakeEscape(f)
 				end
 			end
 		end
@@ -559,19 +558,32 @@ local function WatchCombat()
 end
 UI.WatchCombatKeys = WatchCombat
 
+-- Listen for Escape only when every other key is sure to pass through: the game blocks keyboard propagation
+-- changes on a protected frame (one with a secure button anywhere inside it) and in combat, and a window that
+-- listens without passing keys on would swallow movement and every key binding. (EverlookUI 18)
+function UI.TakeEscape(frame)
+	local ok = not InCombatLockdown()
+	if ok then
+		pcall(frame.SetPropagateKeyboardInput, frame, true)
+		ok = frame:GetPropagateKeyboardInput() and true or false
+	end
+	frame:EnableKeyboard(ok)
+	return ok
+end
+
 function UI.CloseOnEscape(frame)
 	escFrames[frame] = true
 	WatchCombat()
-	frame:HookScript("OnShow", function(self)
-		local ok = not InCombatLockdown()
-		if ok then self:SetPropagateKeyboardInput(true) end
-		self:EnableKeyboard(ok)
-	end)
+	frame:HookScript("OnShow", function(self) UI.TakeEscape(self) end)
 	frame:SetScript("OnKeyDown", function(self, key)
 		local esc = key == "ESCAPE"
 		-- frame.eluiKey(frame, key) -> true takes a key for the window (Ctrl+F); every other key reaches the game
 		local taken = not esc and self.eluiKey and self.eluiKey(self, key) and true or false
-		if not InCombatLockdown() then self:SetPropagateKeyboardInput(not esc and not taken) end
+		if not InCombatLockdown() then
+			pcall(self.SetPropagateKeyboardInput, self, not esc and not taken)
+			-- a key that should reach the game but couldn't be passed on: let go of the keyboard
+			if not esc and not taken and not self:GetPropagateKeyboardInput() then self:EnableKeyboard(false) end
+		end
 		if not esc then return end
 		-- an open dropdown list closes first, then frame.eluiEscape gets a go (a search clears); then the window closes
 		if UI.IsPopupShown and UI.IsPopupShown() then UI.ClosePopup() return end
