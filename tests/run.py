@@ -2589,10 +2589,11 @@ def shared_tooltip():
     lines = show(2589)
     check("x14" not in lines[2], f"Ctrl with no stack under the mouse: one: {lines[2]}")
     lua.execute("IsControlKeyDown = nil")
-    # what a vendor sells it for, under what a vendor pays; "AH pays more" when the AH's lowest after its cut beats it
+    # what a vendor sells it for, under what a vendor pays; a warning when the AH asks clearly more than the vendor
     ns.VENDORBUY = lua.eval("{ [2589] = 20 }")
     lines = show(2589)
-    check(lines[3] == "Buy from vendor  AH pays more = 20c", f"buy from vendor: {lines[3]}")
+    check(lines[3] == "Buy from vendor = 20c", f"buy from vendor: {lines[3]}")
+    check(lines[4].startswith("Don't buy it on the AH = ") and "x the vendor price" in lines[4], f"vendor item dearer on the AH: {lines[4]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 90 }")
     lines = show(2589)
     check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no better: {lines[3]}")

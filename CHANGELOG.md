@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Tooltips: for items vendors sell, a clear "Don't buy it on the AH" warning when auctions ask more than the vendor price (for example "29x the vendor price"), and "AH is cheaper" when they ask less. The confusing "AH pays more" note is gone.
+
 ## v0.36.10 (2026-11-28)
 - The window is about 20% shorter: the list of pages on the left scrolls when it doesn't fit, instead of making the window taller. The window opens at its new size once; drag its corner to resize it as before.
 
