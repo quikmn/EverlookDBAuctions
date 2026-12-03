@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.13 (2026-12-03)
 - Advanced search: find what to disenchant. New columns: `deinto` (or `de`: every material it disenchants into), `demain` (the most likely one), `dechance` (its chance) and `permat` (what one of that material costs you: the price divided by how many a disenchant gives on average). Example: `demain is "Greater Eternal Essence" and dechance ge 60 sort by permat`. Results then show a "DE %" column.
 
 ## v0.36.12 (2026-12-01)
