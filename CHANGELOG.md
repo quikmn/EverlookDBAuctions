@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.21 (2026-12-03)
 - Upgrades: a Refresh button next to Make shopping list reads the upgrades again right away.
 
 ## v0.36.20 (2026-12-03)
