@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Tooltips: "Craft and sell" under the Craft line: what buying the materials, crafting one and selling it on the AH makes, after the AH cut. Green when it pays, red (with a minus) when it loses.
+
 ## v0.36.14 (2026-12-03)
 - Selling grey items at a vendor (/eah up junk, or on its own when turned on) now keeps enchanted grey items.
 
