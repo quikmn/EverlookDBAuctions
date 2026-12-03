@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- "Compare with what I wear: only while holding Shift" now works everywhere: bags, loot and other addons' windows show the item you hover on its own, and Shift shows what you wear beside it. Turn the setting off and the game's own "always compare items" choice is back.
+
 ## v0.36.23 (2026-12-03)
 - Upgrades checks its picks on the auction house: while it's open, each slot's best upgrade is looked up live. One that sold since the scan (or now costs more than your max price) gives way to the next best, which is checked too, until every slot shows something you can buy now, at today's price. The status line says how far the check is and how many were replaced; sold ones show greyed out in the list.
 - Best value or Biggest: two buttons in place of Rich mode. Best value picks the most upgrade for your gold, Biggest the biggest upgrade; MAX PRICE caps what one slot may cost either way.

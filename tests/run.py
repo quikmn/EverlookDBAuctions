@@ -7185,6 +7185,22 @@ def item_tip():
     gt.SetOwner(gt, elsewhere, "ANCHOR_RIGHT")
     check(gt.anchor[1] == "ANCHOR_RIGHT" and gt.suppressAutomaticCompareItem == "game", "outside the auction house: the game's way")
     gt.Hide(gt)
+    # everywhere: the game's "always compare items" goes off while the setting is on, back when off and at logout
+    lua.execute("""
+        CVARS = { alwaysCompareItems = "1" }
+        C_CVar = { GetCVar = function(k) return CVARS[k] end, SetCVar = function(k, v) CVARS[k] = tostring(v) end }
+    """)
+    G.DB.compareShift = None
+    G.DB.savedCompare = None
+    ns.itemTip.applyCompare()
+    check(G.CVARS.alwaysCompareItems == "0", "always compare: off")
+    check(G.DB.savedCompare == "1", "the player's value kept")
+    ns.itemTip.applyCompare(True)
+    check(G.CVARS.alwaysCompareItems == "1", "logout: back")
+    ns.itemTip.applyCompare()
+    G.DB.compareShift = False
+    ns.itemTip.applyCompare()
+    check(G.CVARS.alwaysCompareItems == "1" and G.DB.savedCompare is None, "setting off: the game's value back")
     return failures
 
 
