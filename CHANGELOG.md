@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Upgrades: a Refresh button next to Make shopping list reads the upgrades again right away.
+
 ## v0.36.20 (2026-12-03)
 - Buying an item: hover its icon at the top of the auctions for its tooltip.
 
