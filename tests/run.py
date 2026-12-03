@@ -7698,6 +7698,15 @@ def buy_list():
     def click(b):
         b.scripts.OnClick(b)
 
+    # random-stat names: the item behind them, so Buy this list buys them (Upgrades' lists)
+    id_of = lua.eval('function(n) local t = { ["Bandit Cloak"] = 9785, ["Robe of the Archmage"] = 14152 }; return t[n] end')
+    check(W.baseOf("Bandit Cloak of the Bear", id_of) == 9785, "base of a suffix name")
+    check(W.baseOf("Robe of the Archmage of Power", id_of) == 14152, "base: the last of first")
+    check(W.baseOf("Linen Cloth", id_of) is None, "no base for a plain unknown name")
+    sl = lua.eval("{ queries = { [[name is \"Bandit Cloak of the Bear\"]] }, want = { [ [[name is \"Bandit Cloak of the Bear\"]] ] = 1 } }")
+    es = W.entries(sl, id_of)
+    check(len(list(es.values())) == 1 and es[1].id == 9785 and es[1].name == "Bandit Cloak of the Bear", "a suffix row is an item to buy")
+
     def auction(aid, buyout, qty=1):
         return lua.table(auctionID=aid, buyoutAmount=buyout, quantity=qty, containsOwnerItem=False, timeLeft=3)
 

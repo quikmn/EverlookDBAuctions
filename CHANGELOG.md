@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Shopping lists: random-stat items ("Bandit Cloak of the Bear", what Upgrades' Make shopping list puts in) get a Buy button like any material, and Buy this list buys them one by one. Lists made earlier work too. It only ever buys the exact version on the list, never another one in its place.
+
 ## v0.36.18 (2026-12-03)
 - Where is it? and enchants: with Syndicator (Baganator's bag data) installed, every character's enchanted gear is found at once, also in the mail and on the auction house, without logging in on each one.
 
