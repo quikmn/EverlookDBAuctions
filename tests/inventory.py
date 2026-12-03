@@ -21,7 +21,7 @@ C_Container = {
   GetContainerItemInfo = function(bag, slot)
     local s = BAGS[bag] and BAGS[bag][slot]
     if not s then return nil end
-    return { itemID = s[1], stackCount = s[2] }
+    return { itemID = s[1], stackCount = s[2], hyperlink = s[3] }
   end,
 }
 WORN = { [16] = 3000 }
@@ -211,6 +211,23 @@ def inventory(source_of, vendor_setup):
     check(ns.queryParse("have gt 0 and name has cloth") is not None, "the scan search knows have too")
     holders = ns.where.holdersText(2589)
     check(holders.startswith("You ") and "Mara 40 (40 bank)" in holders, f"holders: {holders}")
+
+    # enchanted gear on every character (any realm): enchant has "fiery blaze", and who has it where
+    run("local ns = ...; ns.enchantName = function(e) return e == 36 and 'Enchant: Fiery Blaze' or ('Enchant ' .. e) end", "en", ns)
+    check(I.enchantOf("|Hitem:7001:36::::|h[x]|h") == 36 and I.enchantOf("|Hitem:7001::::|h[x]|h") is None, "enchant read from a link")
+    G.BAGS[1] = lua.eval('{ { 7001, 1, "|Hitem:7001:36::::::::|h[Boots]|h" } }')
+    fire("BAG_UPDATE_DELAYED")
+    check(me.enchBags is not None and me.enchBags[7001][1] == 36, "an enchanted item in the bags is remembered")
+    lua.execute('EverlookTestInv.chars["Far-1111"].enchWorn = { [3000] = { 36 } }')
+    I.changed()
+    out, _ = srch('enchant has "fiery blaze"')
+    ids = sorted(out[i].id for i in range(1, len(out) + 1)) if out else _
+    check(ids == [3000, 7001], f"enchant has fiery blaze: yours and a character on another realm: {ids}")
+    h = ns.where.holdersText(3000)
+    check("Fiery Blaze on Far (worn)" in h, f"who has it where: {h}")
+    G.BAGS[1] = lua.eval("{ { 7001, 1 } }")
+    fire("BAG_UPDATE_DELAYED")
+    check(me.enchBags is None, "gone from the bags: forgotten")
 
     # Buy this list counts your mail and your alts' bags, bank and mail on top of the game's count
     lua.execute("MOCK_BAGS[2589] = 28")

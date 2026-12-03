@@ -1248,7 +1248,7 @@ local function test(row, e)
     r = v ~= nil and a ~= nil and b ~= nil and v >= a and v <= b
   else
     local one = function(want)
-      if LIST[col] then return listMatch(get(row, col), op, want, col == "deinto") end
+      if LIST[col] then return listMatch(get(row, col), op, want, col == "deinto" or col == "enchant") end
       if kind == "text" or op == "has" or op == "starts" or op == "ends" or op == "like" or op == "notlike" then
         return textMatch(get(row, col), op, want)
       end
