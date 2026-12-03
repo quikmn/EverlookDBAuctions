@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Upgrades checks its picks on the auction house: while it's open, each slot's best upgrade is looked up live. One that sold since the scan (or now costs more than your max price) gives way to the next best, which is checked too, until every slot shows something you can buy now, at today's price. The status line says how far the check is and how many were replaced; sold ones show greyed out in the list.
+- Best value or Biggest: two buttons in place of Rich mode. Best value picks the most upgrade for your gold, Biggest the biggest upgrade; MAX PRICE caps what one slot may cost either way.
+
 ## v0.36.22 (2026-12-03)
 - Upgrades: a new Bought card (under Ranged) lists the gear you bought at the auction house, newest first, with what you paid and when.
 - Right-click an upgrade to buy it: Advanced search shows a Back to upgrades button, and once you've bought it you're taken back to Upgrades, on the Bought list.

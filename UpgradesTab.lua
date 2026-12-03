@@ -266,6 +266,102 @@ function V.boughtList()
   return out
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- Live check: the scan says what was listed; the auction house says what is listed now. Each slot's pick is asked
+-- about live (one at a time, while the auction house is open): gone, or now above your max price, and the next one
+-- in that slot's list takes its place (up to 6 tried per slot). The live price replaces the scan's.
+
+V.live = {}                -- [scan row key] = { at, gone = true } or { at, price, qty }
+local LIVE_FRESH = 180     -- seconds a live answer counts
+local LIVE_TRIES = 6       -- picks tried per slot
+local liveBusy
+
+local function liveOf(e)
+  local l = e and V.live[e.key]
+  if l and time() - l.at < LIVE_FRESH then return l end
+end
+V.liveOf = liveOf
+
+local function goneLive(e)
+  local l = liveOf(e)
+  if not l then return false end
+  if l.gone then return true end
+  local max = U.get("max")
+  return max and l.price and l.price > max or false
+end
+
+-- Each slot's pick after the live answers, and the footer's count and total again.
+function V.applyLive(r)
+  if not r or not r.slots then return end
+  local total, n = 0, 0
+  for _, g in ipairs(U.ORDER) do
+    local slot = r.slots[g]
+    local pick
+    for i, e in ipairs(slot and slot.list or {}) do
+      local l = liveOf(e)
+      e.livePrice = l and not l.gone and l.price or nil
+      e.sold = l and l.gone or nil
+      if not pick and not goneLive(e) then pick = e end
+      if i >= LIVE_TRIES and not pick then break end
+    end
+    if slot then
+      slot.best = pick
+      if pick then total, n = total + (pick.livePrice or pick.price), n + 1 end
+    end
+  end
+  r.total, r.count = total, n
+end
+
+local function ahOpen() return _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() and true or false end
+
+-- Asks about the next unchecked pick; calls itself until every slot's pick is checked.
+function V.liveNext()
+  local r = U.result
+  if liveBusy or not F or not F:IsShown() or not ahOpen() or not ns.ahq or not r or not r.done or r.none then return end
+  if ns.scanning and ns.scanning() then return end
+  V.applyLive(r)
+  local e
+  for _, g in ipairs(U.ORDER) do
+    local b = r.slots[g] and r.slots[g].best
+    if b and not liveOf(b) then e = b; break end
+  end
+  if not e then return end
+  liveBusy = e.key
+  local info = ns.itemInfo and ns.itemInfo(e.id)
+  ns.ahq.browse(info and info[1] or e.name, e.id, { owner = "upgrades", background = true, confirmEmpty = true }, function(answer)
+    if liveBusy ~= e.key then return end
+    liveBusy = nil
+    local got = ns.ahq.liveFromBrowse({ { name = e.name, suffix = e.suffix } }, answer, ns.ahq.nameOf)[1]
+    if got and got.gone then V.live[e.key] = { at = time(), gone = true }
+    elseif got and got.price then V.live[e.key] = { at = time(), price = got.price, qty = got.qty }
+    else V.live[e.key] = { at = time(), unclear = true } end   -- no clear answer: keep the scan's price
+    V.applyLive(U.result)
+    render()
+    C_Timer.After(0.2, V.liveNext)
+  end)
+end
+
+function V.liveStop()
+  liveBusy = nil
+  if ns.ahq then ns.ahq.cancel("upgrades") end
+end
+
+-- How the live check is going, for the status line: "checked live: 7 of 9 picks" or nil.
+function V.liveText(r)
+  if not r or not r.slots or not ahOpen() then return nil end
+  local n, done, sold = 0, 0, 0
+  for _, g in ipairs(U.ORDER) do
+    local slot = r.slots[g]
+    for _, e in ipairs(slot and slot.list or {}) do if liveOf(e) and liveOf(e).gone then sold = sold + 1 end end
+    local b = slot and slot.best
+    if b then n = n + 1; if liveOf(b) then done = done + 1 end end
+  end
+  if n == 0 then return nil end
+  local s = done < n and ("checking the auction house: %d of %d picks"):format(done, n) or "every pick checked on the auction house just now"
+  if sold > 0 then s = s .. (" \194\183 %d sold since the scan, replaced by the next best"):format(sold) end
+  return s
+end
+
 local function makeCard(parent, group)
   local b = UI.row(parent, CARD_H)
   b:SetWidth(CARD_W)
@@ -324,7 +420,7 @@ local function fillCard(b, slot)
     b.icon:SetAlpha(1)
     b.name:SetText(qualityHex(e.quality) .. plain(e.name) .. "|r")
     b.pct:SetText(UI.hex(GOOD) .. upText(e) .. "|r")
-    b.price:SetText(money(e.price))
+    b.price:SetText(money(e.livePrice or e.price))
   else
     b.icon:EdbSet(nil)
     b.icon:SetAlpha(0.5)
@@ -368,10 +464,19 @@ local function fillOption(b, e, i)
     b:EdbStripe(i % 2 == 0)
     return
   end
+  if e.sold then
+    b.name:SetText(UI.hex(T.mute) .. plain(e.name) .. "|r")
+    b.pct:SetText(UI.hex(T.mute) .. "sold|r")
+    b.price:SetText("")
+    b.best:SetShown(false)
+    b:EdbStripe(i % 2 == 0)
+    return
+  end
   b.pct:SetText(UI.hex(GOOD) .. upText(e) .. "|r")
-  b.price:SetText(money(e.price))
-  b.best:EdbSet(i == 1 and "BEST" or nil, T.accent)
-  b.best:SetShown(i == 1)
+  b.price:SetText(money(e.livePrice or e.price))
+  local pick = V.pickOf == e
+  b.best:EdbSet(pick and "BEST" or nil, T.accent)
+  b.best:SetShown(pick)
   b:EdbStripe(i % 2 == 0)
 end
 
@@ -629,11 +734,17 @@ local function make(parent)
   f.headHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   -- filters, top right, on the spec buttons' row
-  f.rich = UI.check(f, "Rich mode", function(_, on) U.set("rich", on); V.refresh() end)
-  f.rich:SetPoint("TOPRIGHT", -12, -10)
-  UI.tip(f.rich, "Rich mode", "On: the biggest upgrade within your max price. Off: the most upgrade per gold.")
+  -- what "best" means: the most upgrade per gold, or the biggest upgrade (within MAX PRICE either way)
+  f.modeBig = UI.button(f, "Biggest", 64, 20, "small")
+  f.modeBig:SetPoint("TOPRIGHT", -12, -10)
+  f.modeBig:SetScript("OnClick", function() U.set("rich", true); V.refresh() end)
+  UI.tip(f.modeBig, "Biggest upgrade", "Picks the biggest upgrade in every slot, whatever it costs (up to MAX PRICE).")
+  f.modeValue = UI.button(f, "Best value", 76, 20, "small")
+  f.modeValue:SetPoint("RIGHT", f.modeBig, "LEFT", -4, 0)
+  f.modeValue:SetScript("OnClick", function() U.set("rich", false); V.refresh() end)
+  UI.tip(f.modeValue, "Best value", "Picks the most upgrade for your gold in every slot.")
   f.min = UI.input(f, 40, 20, { hint = "0", max = 3, numeric = true, right = true })
-  f.min:SetPoint("RIGHT", f.rich, "LEFT", -18, 0)
+  f.min:SetPoint("RIGHT", f.modeValue, "LEFT", -18, 0)
   local minL = UI.label(f, "MIN %")
   minL:SetPoint("RIGHT", f.min, "LEFT", -6, 0)
   f.max = UI.input(f, 74, 20, { hint = "any", max = 14 })
@@ -656,7 +767,7 @@ local function make(parent)
     box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     box:HookScript("OnEditFocusLost", saveFilters)
   end
-  UI.tip(f.max, "Max price per item", "Upgrades that cost more aren't suggested. 25g, 5s or 1g 50s; empty for any price.")
+  UI.tip(f.max, "Max price per slot", "The most you want to pay for one item: upgrades that cost more aren't suggested. 25g, 5s or 1g 50s; empty for any price.")
   UI.tip(f.min, "Smallest upgrade", "Upgrades smaller than this many percent of your gear aren't shown.")
 
   -- slots, two columns like the character window
@@ -735,6 +846,7 @@ local function make(parent)
   f.status:SetPoint("RIGHT", f.refresh, "LEFT", -12, 0)
 
   f:SetScript("OnShow", function() V.wasScanning = nil; V.refresh() end)
+  f:SetScript("OnHide", function() V.liveStop() end)
   -- once a second while shown: the scan's % while a price update runs, and the slots read again by themselves when
   -- it ends (saved or not), when a scan arrives some other way (the Price Feed), or when items were still loading
   local tick = 0
@@ -817,7 +929,8 @@ local function renderNow()
   for _, b in ipairs(f.specs) do b:EdbActive(spec and b.spec.key == spec.key) end
   if not f.max:HasFocus() then f.max:SetText(U.get("max") and U.moneyShort(U.get("max")) or "") end
   if not f.min:HasFocus() then f.min:SetText((tonumber(U.get("min")) or 0) > 0 and tostring(U.get("min")) or "") end
-  f.rich:EdbChecked(U.get("rich"))
+  f.modeBig:EdbActive(U.get("rich") and true or false)
+  f.modeValue:EdbActive(not U.get("rich"))
   local r = U.result
   local kind, title, body = V.state(r, spec)
   V.kind = kind
@@ -832,6 +945,9 @@ local function renderNow()
   local line, tip = V.headText(r, spec)
   f.head:SetText(line)
   V.headTip = tip
+  V.applyLive(r)
+  local live = V.liveText(r)
+  if live then f.head:SetText(line .. " \194\183 " .. live) end
   for _, g in ipairs(U.ORDER) do fillCard(f.cards[g], r.slots[g]) end
   local bought = V.boughtList()
   fillBoughtCard(f.boughtCard, bought)
@@ -846,6 +962,7 @@ local function renderNow()
   end
   local sel = V.sel or "head"
   local slot = r.slots[sel]
+  V.pickOf = slot and slot.best
   local n = slot and #slot.list or 0
   f.optTitle:SetText(("%s: %d %s"):format(U.SLOT_NAME[sel], n, n == 1 and "upgrade" or "upgrades"))
   local note
@@ -914,7 +1031,8 @@ function V.poll()
     V.refresh()
     return
   end
-  if scanning then render() end
+  if scanning then render() return end
+  V.liveNext()
 end
 
 -- The best upgrade per slot as a shopping list ("Gear upgrades: Fury"), in the Shopping tab.

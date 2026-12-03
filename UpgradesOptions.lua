@@ -265,7 +265,7 @@ function O.slash(rest)
     if on == "" then on = U.get("rich") and "off" or "on" end
     if on ~= "on" and on ~= "off" then say("/eah up rich on|off"); return end
     U.set("rich", on == "on")
-    say(on == "on" and "rich mode: the biggest upgrade within your max price." or "the most upgrade per gold.")
+    say(on == "on" and "Biggest: the biggest upgrade within your max price." or "Best value: the most upgrade per gold.")
   elseif word == "solo" or word == "group" then
     U.set("scenario", word)
     say("stat weights for " .. U.SCENARIOS[word]:lower() .. ".")
@@ -298,7 +298,7 @@ local SETTINGS = {
   { "armor", "Only suggest the best armor type for my class", "For example only plate for a warrior from level 40, mail for a hunter. Casters and healers see every armor type they can wear.", { "armor", "plate", "mail", "leather", "cloth" } },
   { "talents", "Adjust weights to my talents", "Talents that raise a stat (or turn one stat into another) change the estimated weights; the changed weights get a *. Simulated weights already include your build's talents.", { "talent", "weights", "star" } },
   { "pawn", "Use Pawn's scale for my spec", "When Pawn is installed: its scale named like your spec instead of the built-in weights. A profile of your own comes first.", { "pawn", "scale", "weights" } },
-  { "rich", "Rich mode", "On: the biggest upgrade within your max price. Off: the most upgrade per gold. /eah up rich on|off.", { "rich", "gold", "biggest", "cheap", "per gold" } },
+  { "rich", "Biggest upgrade (else best value)", "On: the biggest upgrade within your max price (Biggest). Off: the most upgrade per gold (Best value). /eah up rich on|off.", { "rich", "gold", "biggest", "cheap", "per gold" } },
 }
 
 function ns.upgradesSettings(app, UI)
