@@ -537,10 +537,19 @@ end
 
 -- The poor-quality items worth something: items = { { bag, slot, quality, sell, count, noValue, locked, id } }.
 -- Only quality 0 (grey), never anything else.
+-- An item link with an enchant on it ("item:2214:15:..."): the field after the item ID is the enchant.
+function X.enchanted(link)
+  local e = type(link) == "string" and link:match("item:%-?%d+:(%d*)")
+  return e ~= nil and e ~= "" and e ~= "0"
+end
+
 function X.junkList(items)
   local out = {}
   for _, it in ipairs(items or {}) do
-    if it.quality == 0 and not it.noValue and not it.locked and (it.sell or 0) > 0 then out[#out + 1] = it end
+    -- never an enchanted one: someone paid for that enchant on purpose
+    if it.quality == 0 and not it.noValue and not it.locked and not it.enchanted and (it.sell or 0) > 0 then
+      out[#out + 1] = it
+    end
   end
   return out
 end
@@ -556,7 +565,8 @@ local function bagItems()
       if okI and type(info) == "table" and info.itemID then
         local okS, sell = pcall(function() return select(11, C_Item.GetItemInfo(info.itemID)) end)
         out[#out + 1] = { bag = bag, slot = slot, id = info.itemID, quality = info.quality, count = info.stackCount or 1,
-          noValue = info.hasNoValue, locked = info.isLocked, sell = okS and sell or 0 }
+          noValue = info.hasNoValue, locked = info.isLocked, sell = okS and sell or 0,
+          enchanted = X.enchanted(info.hyperlink) }
       end
     end
   end
@@ -588,7 +598,8 @@ function X.sellJunk(manual)
     job.i = job.i + 1
     -- the slot is checked again right before: still that item, still grey
     local okI, info = pcall(C_Container.GetContainerItemInfo, it.bag, it.slot)
-    if okI and type(info) == "table" and info.itemID == it.id and info.quality == 0 and not info.isLocked then
+    if okI and type(info) == "table" and info.itemID == it.id and info.quality == 0 and not info.isLocked
+      and not X.enchanted(info.hyperlink) then
       C_Container.UseContainerItem(it.bag, it.slot)
       job.n = job.n + 1
       job.copper = job.copper + (it.sell or 0) * (info.stackCount or 1)
