@@ -95,11 +95,40 @@ W.DEFAULT_SORT = { { col = "have", desc = true }, { col = "name" } }
 
 -- Every item your characters have as rows of the query language, then the query over them: rows, a head line, how
 -- many items the game is still loading, or nil and the error.
+-- The enchants on your copies of an item, as the enchant column: "Enchant: Fiery Blaze, Crusader" ("" for none).
+function W.enchantText(id)
+  local seen, names = {}, {}
+  for _, h in ipairs(I.enchanted and I.enchanted(id) or {}) do
+    if not seen[h.enchant] then
+      seen[h.enchant] = true
+      names[#names + 1] = ns.enchantName and ns.enchantName(h.enchant) or ("Enchant " .. h.enchant)
+    end
+  end
+  return table.concat(names, ", ")
+end
+-- "Fiery Blaze on You (worn) · Mara (bank)": who has an enchanted copy, where.
+function W.enchantHolders(id)
+  local by, order = {}, {}
+  for _, h in ipairs(I.enchanted and I.enchanted(id) or {}) do
+    local name = ns.enchantName and ns.enchantName(h.enchant) or ("Enchant " .. h.enchant)
+    name = name:gsub("^Enchant: ", "")
+    if not by[name] then by[name] = {}; order[#order + 1] = name end
+    table.insert(by[name], ("%s (%s)"):format(h.me and "You" or nameOf(h), h.place))
+  end
+  local out = {}
+  for _, name in ipairs(order) do out[#out + 1] = name .. " on " .. table.concat(by[name], ", ") end
+  return table.concat(out, SEP)
+end
+
 function W.search(query)
   local rows, missing = {}, 0
-  for id in pairs(I.items()) do
+  local ids = {}
+  for id in pairs(I.items()) do ids[id] = true end
+  for id in pairs(I.enchantedItems and I.enchantedItems() or {}) do ids[id] = true end
+  for id in pairs(ids) do
     local row = ns.queryItemRow and ns.queryItemRow(id)
     if row then
+      row.enchant = W.enchantText(id)
       rows[#rows + 1] = row
     else
       missing = missing + 1
@@ -124,12 +153,14 @@ end
 -- What a result row says under its name: "You 40 (bags) · Mara 12 (bank) · Guild bank 3"
 function W.holdersText(id)
   local r = I.count(id)
-  if not r then return "" end
+  if not r then return W.enchantHolders(id) end
   local out = {}
   for _, e in ipairs(r.chars) do
     if e.total > 0 then out[#out + 1] = ("%s %s (%s)"):format(e.me and "You" or nameOf(e), count(e.total), W.detailText(e)) end
   end
   for _, g in ipairs(r.guilds) do out[#out + 1] = ("%s %s (guild bank)"):format(g.name, count(g.n)) end
+  local ench = W.enchantHolders(id)
+  if ench ~= "" then out[#out + 1] = ench end
   return table.concat(out, SEP)
 end
 

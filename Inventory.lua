@@ -13,6 +13,8 @@
 --                                         of yours and not seen in its mailbox yet (counted as mail)
 --     listed = { { id, q, ends } }, listedAt   its auctions, as the auction house last listed them (ended ones drop)
 --     worn = { [item] = n }               what it wears (slots 1-19)
+--     enchBags, enchBank, enchWorn = { [item] = { enchant ID, ... } }   the enchants on its gear in those places
+--                                         (one entry per enchanted copy), read with them
 --     guild = guild key } }
 --   guilds = { ["Guild-<realm ID>"] = { name, realmID, at, tabs = { [tab] = { [item] = n } } } }  the guild bank, per
 --     tab, from the last time each tab was looked at
@@ -274,6 +276,44 @@ function I.items()
   return out
 end
 
+-- Enchanted gear is found on every character of the account, on any realm or faction (not only this auction house's):
+-- "which of my things has Fiery Blaze" is about all of them.
+I.ENCH_PLACES = { { "enchWorn", "worn" }, { "enchBags", "bags" }, { "enchBank", "bank" } }
+local function allChars()
+  local s = I.store()
+  local meKey = I.meKey()
+  local out = {}
+  for key, rec in pairs(s and s.chars or {}) do
+    if type(rec) == "table" then out[#out + 1] = { key = key, rec = rec, me = key == meKey } end
+  end
+  table.sort(out, function(a, b)
+    if a.me ~= b.me then return a.me end
+    return tostring(a.rec.name or a.key) < tostring(b.rec.name or b.key)
+  end)
+  return out
+end
+-- Who has an enchanted copy of an item, and where: { { name, realm, class, me, place ("bags", "bank", "worn"),
+-- enchant } }, you first.
+function I.enchanted(id)
+  local out = {}
+  for _, c in ipairs(allChars()) do
+    for _, pl in ipairs(I.ENCH_PLACES) do
+      for _, e in ipairs(c.rec[pl[1]] and c.rec[pl[1]][id] or {}) do
+        out[#out + 1] = { name = c.rec.name, realm = c.rec.realm, class = c.rec.class, me = c.me, place = pl[2], enchant = e }
+      end
+    end
+  end
+  return out
+end
+-- Every item with an enchanted copy on any character: { [item] = true }
+function I.enchantedItems()
+  local out = {}
+  for _, c in ipairs(allChars()) do
+    for _, pl in ipairs(I.ENCH_PLACES) do for id in pairs(c.rec[pl[1]] or {}) do out[id] = true end end
+  end
+  return out
+end
+
 -- One column of the query language for an item (Search.lua): have (your characters), mine, alts, bags, bank, mail,
 -- listed, worn, guildbank, char (who holds it, "Mara, Thorn") and place (where: "bags, bank").
 function I.column(id, col)
@@ -381,26 +421,62 @@ function I.countBags(list)
   return any and out or nil, true
 end
 
+-- The enchant in an item link ("item:2214:36:..." -> 36); nil for none.
+function I.enchantOf(link)
+  local e = type(link) == "string" and tonumber(link:match("item:%-?%d+:(%d+)"))
+  return e and e > 0 and e or nil
+end
+local function addEnch(out, id, e)
+  if not (id and e) then return end
+  out[id] = out[id] or {}
+  table.insert(out[id], e)
+end
+local function slotLink(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local info = try(C_Container.GetContainerItemInfo, bag, slot)
+    return type(info) == "table" and text(info.hyperlink) or nil, type(info) == "table" and num(info.itemID) or nil
+  end
+  local link = text(try(GetContainerItemLink, bag, slot))
+  return link, link and tonumber(link:match("item:(%d+)")) or nil
+end
+-- { [item] = { enchant, ... } } for the enchanted gear in some bags; nil when there is none.
+function I.enchBags(list)
+  local out, any = {}, false
+  for _, bag in ipairs(list) do
+    for slot = 1, containerSlots(bag) do
+      local link, id = slotLink(bag, slot)
+      local e = I.enchantOf(link)
+      if e and id then addEnch(out, id, e); any = true end
+    end
+  end
+  return any and out or nil
+end
+
 local function readBags(rec)
   local bags = I.bagIDs()
   local t, done = I.countBags(bags)
-  if t or done then rec.bags, rec.bagsAt = t, now() end
+  if t or done then rec.bags, rec.bagsAt, rec.enchBags = t, now(), I.enchBags(bags) end
 end
 local function readBank(rec)
   local _, bank = I.bagIDs()
   local t, done = I.countBags(bank)
-  if t or done then rec.bank, rec.bankAt = t, now() end
+  if t or done then rec.bank, rec.bankAt, rec.enchBank = t, now(), I.enchBags(bank) end
 end
 local function readWorn(rec)
-  local out, any = {}, false
+  local out, any, ench = {}, false, nil
   for slot = 1, 19 do
     local okI, id = pcall(GetInventoryItemID, "player", slot)
     if okI then
       if isSecret(id) then return end
-      if type(id) == "number" then out[id] = (out[id] or 0) + 1; any = true end
+      if type(id) == "number" then
+        out[id] = (out[id] or 0) + 1; any = true
+        local okL, link = pcall(GetInventoryItemLink, "player", slot)
+        local e = okL and I.enchantOf(text(link))
+        if e then ench = ench or {}; addEnch(ench, id, e) end
+      end
     end
   end
-  rec.worn = any and out or nil
+  rec.worn, rec.enchWorn = any and out or nil, ench
 end
 local function readMoney(rec)
   local m = num(try(GetMoney))

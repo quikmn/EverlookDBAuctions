@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Where is it? finds your enchanted gear: `enchant has "fiery blaze"` lists every item with that enchant on any of your characters (any realm), and says who has it where ("Fiery Blaze on Mara (worn)"). Each character is remembered the next time you log in on it; open the bank once for what's in it. `has` on enchants now also matches part of the name in the auction search.
+
 ## v0.36.16 (2026-12-03)
 - New page "Level a profession" in the main window: a button for every profession, yours (with your skill) and the ones you don't have. A click opens EverlookDB Crafting's Skill-up planner on it, next to the window: set from and to, press Calculate. Needs EverlookDB Crafting 0.11.8.
 
