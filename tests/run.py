@@ -2656,6 +2656,12 @@ def shared_tooltip():
     ns.houseOrFaction = keep
     which, diff, stale, cut = ns.sellVerdict(2589)
     check(diff == 90 - 13 and cut == 5, f"faction house: 5% cut: {diff} {cut}")
+    # craft and sell: the lowest auction after the cut minus the materials (AH 95c here: 90c after 5%)
+    p, old = ns.craftProfit(2589, 36, None)
+    check(p == 90 - 36 and not old, f"craft and sell: a profit: {p}")
+    p, old = ns.craftProfit(2589, 120, None)
+    check(p == 90 - 120, f"craft and sell: a loss is below 0: {p}")
+    check(ns.craftProfit(2589, 0, None) is None, "craft and sell: no material cost, no line")
     # close prices: the vendor wins (sure, instant money); the AH only when clearly worth it (20% and 50c more)
     keepItem = ns.itemFor
     for ah, want in ((60, "vendor"), (16, "vendor"), (2000, "auction")):

@@ -1612,6 +1612,18 @@ local function disenchantLine(t, id)
   t:Line("Disenchant value", value and Tip.Money(value) or nil, { note = age, stale = stale, tone = tone })
 end
 
+-- What buying the materials, crafting one and selling it on the AH makes, in copper (below 0: a loss): the lowest
+-- auction after the house's cut (5%, 15% at the neutral houses; the deposit comes back) minus cost, what the
+-- materials cost for one. Also whether a price in it is old. nil while the item has no auction price.
+function ns.craftProfit(id, cost, oldest)
+  local it = ns.itemFor and ns.itemFor(id)
+  local ah = it and it[1]
+  if type(ah) ~= "number" or ah <= 0 or type(cost) ~= "number" or cost <= 0 then return nil end
+  local cut = tostring(ns.houseOrFaction and ns.houseOrFaction() or ""):match("%-Neutral$") and 15 or 5
+  local old = time() - (it[4] or 0) >= STALE or (oldest ~= nil and time() - oldest >= STALE)
+  return math.floor(ah * (1 - cut / 100)) - cost, old
+end
+
 -- What crafting one costs from the latest AH prices, for items you know a recipe for (Purchases.lua reads your
 -- recipes when a profession window opens).
 local function craftLine(t, id)
@@ -1623,6 +1635,12 @@ local function craftLine(t, id)
     local ah = it and it[1]
     local tone = type(ah) == "number" and ah > 0 and (cost < ah and "good" or cost > ah and "bad") or nil
     t:Line("Craft", Tip.Money(cost), { note = join(makes and makes > 1 and "each" or nil, oldest and tago(oldest) or nil), stale = oldest ~= nil and time() - oldest >= STALE, tone = tone or nil })
+    -- "Craft and sell": buy the materials, craft, sell on the AH: its lowest after the cut minus the materials, each
+    local profit, old = ns.craftProfit(id, cost, oldest)
+    if profit then
+      t:Line("Craft and sell", Tip.Money(profit, { sign = true }),
+        { note = makes and makes > 1 and "each" or nil, stale = old, tone = profit > 0 and "good" or profit < 0 and "bad" or nil })
+    end
   elseif missing and missing > 0 then
     t:Line("Craft", missing .. " unpriced", { stale = true })
   end
