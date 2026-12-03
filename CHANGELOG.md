@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.22 (2026-12-03)
 - Upgrades: a new Bought card (under Ranged) lists the gear you bought at the auction house, newest first, with what you paid and when.
 - Right-click an upgrade to buy it: Advanced search shows a Back to upgrades button, and once you've bought it you're taken back to Upgrades, on the Bought list.
 - Upgrades keeps reading items the game is still loading for as long as more of them load, instead of giving up after three tries. Items like Gloves of the Fang no longer go missing from the list.
