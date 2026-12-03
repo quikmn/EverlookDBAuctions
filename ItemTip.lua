@@ -117,3 +117,44 @@ local function hookBlizzard()
 end
 tip.hookBlizzard = hookBlizzard
 hookBlizzard()
+
+-- Everywhere else too (bags, loot, other addons' windows): with "only while holding Shift" on, the game's own
+-- "always compare items" setting (alwaysCompareItems) is switched off, so a tooltip shows the hovered item alone and
+-- Shift shows what you wear. What you had is put back when the setting is turned off and at every logout (so with this
+-- addon disabled the game behaves as before); the next login switches it off again.
+local CMP = "alwaysCompareItems"
+local function getCVar(k)
+  local f = (_G.C_CVar and _G.C_CVar.GetCVar) or _G.GetCVar
+  if not f then return nil end
+  local ok, v = pcall(f, k)
+  return ok and type(v) == "string" and v or nil
+end
+local function setCVar(k, v)
+  local f = (_G.C_CVar and _G.C_CVar.SetCVar) or _G.SetCVar
+  if f then pcall(f, k, v) end
+end
+function tip.applyCompare(leaving)
+  local db = ns.db and ns.db()
+  if not db then return end
+  if leaving then
+    if db.savedCompare ~= nil then setCVar(CMP, db.savedCompare) end
+    return
+  end
+  local now = getCVar(CMP)
+  if now == nil then return end
+  if onlyWithShift() then
+    if now ~= "0" then
+      if db.savedCompare == nil then db.savedCompare = now end
+      setCVar(CMP, "0")
+    end
+  elseif db.savedCompare ~= nil then
+    setCVar(CMP, db.savedCompare)
+    db.savedCompare = nil
+  end
+end
+do
+  local ev = CreateFrame("Frame")
+  pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
+  pcall(ev.RegisterEvent, ev, "PLAYER_LOGOUT")
+  ev:SetScript("OnEvent", function(_, e) tip.applyCompare(e == "PLAYER_LOGOUT") end)
+end
