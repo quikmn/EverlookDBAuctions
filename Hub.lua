@@ -24,6 +24,7 @@ H.PAGES = {
   { id = "crafts", title = "Crafting profit", icon = "hammer" },
   { id = "gear", title = "Gear upgrades", icon = "sword" },
   { id = "favor", title = "Merchant's Favor", icon = "star" },
+  { id = "skillup", title = "Level a profession", icon = "flask" },
 }
 H.FAVOR_CURRENCY = 3402   -- Merchant's Favor (WoW Forever)
 
@@ -591,6 +592,65 @@ local function fillFavor()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
+-- Level a profession: a button per profession, each opening EverlookDB Crafting's Skill-up planner on it (next to
+-- this window), where you pick from and to and press Calculate. Yours first, with your skill; then the others.
+
+-- The buttons' words: "Leatherworking", and "150 / 225" for one you have, "not yours" for one you don't.
+function H.profButtons(list)
+  local out = {}
+  for i, p in ipairs(list or {}) do
+    out[i] = { id = p.id, title = p.name or "?",
+      sub = p.rank and (("yours: %s / %s"):format(p.rank, p.max or "?")) or "not yours" }
+  end
+  return out
+end
+
+local skill = { buttons = {} }
+local SKILL_COLS, SKILL_W, SKILL_H = 3, 196, 44
+local function buildSkill(holder)
+  skill.head = H.head(holder, "flask", "Level a profession",
+    "The cheapest way to level a profession at your auction house's prices, any profession, yours or not.")
+  skill.note = text(holder, T.font, T.muted)
+  skill.note:SetPoint("TOPLEFT", PAD, -76)
+  skill.note:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
+  skill.note:SetWordWrap(true)
+  skill.holder = holder
+end
+
+local function fillSkill()
+  local api = rawget(_G, "EverlookCraftAPI")
+  local list = api and (api.version or 0) >= 9 and api.professions and H.profButtons(try(api.professions)) or nil
+  for _, b in ipairs(skill.buttons) do b:Hide() end
+  if not list then
+    skill.note:SetText(api and "Update EverlookDB Crafting to plan from here."
+      or "The planner is in EverlookDB Crafting. Get it on CurseForge or with the EverlookDB App.")
+    return
+  end
+  skill.note:SetText("Pick a profession: the planner opens next to this window. Set From skill and Target skill, then press Calculate for the route, its shopping list and what it costs.")
+  for i, d in ipairs(list) do
+    local b = skill.buttons[i]
+    if not b then
+      b = card(skill.holder, nil, "", function(self)
+        local a = rawget(_G, "EverlookCraftAPI")
+        if self.profId and a then try(a.openPlanner, self.profId) end
+      end)
+      b:SetSize(SKILL_W, SKILL_H)
+      b.title:ClearAllPoints(); b.title:SetPoint("TOPLEFT", 14, -7)
+      b.line1:ClearAllPoints(); b.line1:SetPoint("TOPLEFT", 14, -25); b.line1:SetPoint("RIGHT", -28, 0)
+      b.line2:Hide()
+      skill.buttons[i] = b
+    end
+    local col, row = (i - 1) % SKILL_COLS, math.floor((i - 1) / SKILL_COLS)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", skill.holder, "TOPLEFT", PAD + col * (SKILL_W + 8), -118 - row * (SKILL_H + 8))
+    b.profId = d.id
+    b.title:SetText(d.title)
+    b.line1:SetText(d.sub)
+    b:Show()
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- The pages that are the addon's existing views
 
 local search, gear = {}, {}
@@ -674,6 +734,7 @@ function H.addPages(a)
   page("crafts", buildCrafts, showCrafts, hideCrafts)
   page("gear", buildGear, showGear, hideGear)
   page("favor", buildFavor, function() fillFavor() end)
+  page("skillup", buildSkill, function() fillSkill() end)
   -- Disenchanting (DisenchantLog.lua): a page of cards like the settings pages, listed with the addon's own pages
   if ns.deLog and ns.deLog.page then ns.deLog.page(a, EUI) end
   -- Where is it? (Where.lua): what your characters have, and their gold

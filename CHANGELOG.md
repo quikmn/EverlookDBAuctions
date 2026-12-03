@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- New page "Level a profession" in the main window: a button for every profession, yours (with your skill) and the ones you don't have. A click opens EverlookDB Crafting's Skill-up planner on it, next to the window: set from and to, press Calculate. Needs EverlookDB Crafting 0.11.8.
+
 ## v0.36.15 (2026-12-03)
 - Tooltips: "Craft and sell" under the Craft line: what buying the materials, crafting one and selling it on the AH makes, after the AH cut. Green when it pays, red (with a minus) when it loses.
 
