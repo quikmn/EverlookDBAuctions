@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Where is it? and enchants: with Syndicator (Baganator's bag data) installed, every character's enchanted gear is found at once, also in the mail and on the auction house, without logging in on each one.
+
 ## v0.36.17 (2026-12-03)
 - Where is it? finds your enchanted gear: `enchant has "fiery blaze"` lists every item with that enchant on any of your characters (any realm), and says who has it where ("Fiery Blaze on Mara (worn)"). Each character is remembered the next time you log in on it; open the bank once for what's in it. `has` on enchants now also matches part of the name in the auction search.
 
