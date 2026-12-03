@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.14 (2026-12-03)
 - Selling grey items at a vendor (/eah up junk, or on its own when turned on) now keeps enchanted grey items.
 
 ## v0.36.13 (2026-12-03)
