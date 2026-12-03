@@ -828,7 +828,7 @@ function V.makeList()
   local rows = {}
   for _, g in ipairs(U.ORDER) do
     local e = r.slots[g].best
-    if e then rows[#rows + 1] = { name = e.name, buy = 1, tick = true } end
+    if e then rows[#rows + 1] = { name = e.name, id = e.id, buy = 1, tick = true } end
   end
   local d = ns.db and ns.db()
   if not d or not ns.recipeList then return end
@@ -839,7 +839,7 @@ function V.makeList()
   if not l then return end
   for i, x in ipairs(d.lists) do if x == l then d.listSel = i end end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
-  setStatus(("%s list %s with %d items. Open the Shopping tab to search them."):format(isNew and "Made the" or "Updated the",
+  setStatus(("%s list %s with %d items. In the Shopping tab, Buy this list buys them one by one."):format(isNew and "Made the" or "Updated the",
     plain(name), #rows), GOOD)
 end
 

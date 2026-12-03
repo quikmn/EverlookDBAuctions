@@ -76,6 +76,23 @@ function W.need(l, q, have)
   return math.max(0, want - got), want
 end
 
+-- The item behind a random-stat name ("Bandit Cloak of the Bear" is a Bandit Cloak): the name before an " of ",
+-- trying the last one first ("Robe of the Archmage of Power"). nil when no part is an item.
+function W.baseOf(name, idOf)
+  if not idOf or type(name) ~= "string" then return nil end
+  local cuts, from = {}, 1
+  while true do
+    local s = name:find(" of ", from, true)
+    if not s then break end
+    cuts[#cuts + 1] = s
+    from = s + 1
+  end
+  for i = #cuts, 1, -1 do
+    local id = idOf(name:sub(1, cuts[i] - 1))
+    if id then return id end
+  end
+end
+
 -- The list's items to buy, in its order: { { q, id, name, max } } (searches without an amount are left out).
 function W.entries(l, idOf)
   local out = {}
@@ -83,7 +100,7 @@ function W.entries(l, idOf)
     local want = l.want and l.want[q]
     local name = q:match('^name is "(.*)"$')
     if want and want > 0 and name then
-      local id = l.items and l.items[q] or (idOf and idOf(name))
+      local id = l.items and l.items[q] or (idOf and (idOf(name) or W.baseOf(name, idOf)))
       if id then
         local max, maxText = l.max and l.max[q], nil
         -- a price formula ("80% of median"): worked out for this item now; one that isn't known pays nothing
@@ -97,6 +114,15 @@ function W.entries(l, idOf)
     end
   end
   return out
+end
+
+-- Is the entry one version of an item (its name isn't the item's own: "Bandit Cloak of the Bear")? Unknown names
+-- count as a version, so nothing else is ever bought in its place.
+function W.versioned(e)
+  local info = ns.itemInfo and ns.itemInfo(e.id)
+  local base = info and info[1]
+  if not base and C_Item and C_Item.GetItemNameByID then base = try(C_Item.GetItemNameByID, e.id) end
+  return not base or tostring(base):lower() ~= tostring(e.name):lower()
 end
 
 -- The cheapest way to get `want` from the live auctions (rows cheapest first: { unit, qty or others, mine }).
@@ -363,7 +389,14 @@ function search()
       makePlan()
       return
     end
-    local keys = ns.ahq.pickKeys(answer.entries, c.e.name, ns.ahq.nameOf)
+    local keys, unnamed = ns.ahq.pickKeys(answer.entries, c.e.name, ns.ahq.nameOf)
+    -- a random-stat version ("of the Bear") that no listing is named as: never buy another version instead
+    if unnamed and W.versioned(c.e) then
+      c.err = ("No %s found: not listed right now, or the auction house hasn't named its versions yet."):format(c.e.name)
+      r.step = "plan"
+      render()
+      return
+    end
     local info = try(AH().GetItemKeyInfo, keys[1])
     if info and okv(info.isCommodity) ~= nil then c.commodity = okv(info.isCommodity) and true or false end
     local got, left = {}, #keys
