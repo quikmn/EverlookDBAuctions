@@ -228,6 +228,25 @@ def inventory(source_of, vendor_setup):
     G.BAGS[1] = lua.eval("{ { 7001, 1 } }")
     fire("BAG_UPDATE_DELAYED")
     check(me.enchBags is None, "gone from the bags: forgotten")
+    # with Syndicator: every character's bags, bank, gear, mail and auctions at once (a Stiletto in the mail)
+    lua.execute("""
+      local chars = {
+        ["Isa Insidejob-PvP"] = { details = { character = "Isa Insidejob", className = "PRIEST" },
+          bags = { { { itemLink = "|Hitem:4500::::|h[x]|h" } } }, bank = { {} }, equipped = { {} },
+          mail = { { itemID = 7001, itemLink = "|cnIQ1:|Hitem:7001:36:::::::10:1488::14:::::::|h[Stiletto]|h|r" } } },
+        ["Miy Sake-PvP"] = { details = { character = "Miy Sake" }, equipped = { {}, { itemLink = "|Hitem:3000:36::|h[y]|h" } } },
+      }
+      Syndicator = { API = {
+        GetAllCharacters = function() local o = {} for k in pairs(chars) do o[#o + 1] = k end return o end,
+        GetByCharacterFullName = function(k) return chars[k] end,
+        GetCurrentCharacter = function() return "Isa Insidejob-PvP" end } }
+    """)
+    out, _ = srch('enchant has "fiery blaze"')
+    ids = sorted(out[i].id for i in range(1, len(out) + 1)) if out else _
+    check(ids == [3000, 7001], f"Syndicator: the Stiletto in the mail and Miy's worn item: {ids}")
+    h = ns.where.holdersText(7001)
+    check("Fiery Blaze on You (mail)" in h, f"Syndicator: who has it where: {h}")
+    G.Syndicator = None
 
     # Buy this list counts your mail and your alts' bags, bank and mail on top of the game's count
     lua.execute("MOCK_BAGS[2589] = 28")

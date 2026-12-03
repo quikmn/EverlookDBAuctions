@@ -292,10 +292,64 @@ local function allChars()
   end)
   return out
 end
--- Who has an enchanted copy of an item, and where: { { name, realm, class, me, place ("bags", "bank", "worn"),
--- enchant } }, you first.
-function I.enchanted(id)
+-- Syndicator (the bag addon Baganator uses), when it is there, already keeps the full item of every character's bags,
+-- bank, gear, mail and auctions: its enchants count at once, without logging in on each character. Read through its
+-- API only, never written. { [item] = { { name, class, me, place, enchant } } }, or nil without Syndicator.
+local SYN_PLACES = { bags = "bags", bank = "bank", bankTabs = "bank", equipped = "worn", mail = "mail", auctions = "AH" }
+local synCache, synAt
+function I.syndicatorEnchants()
+  local S = rawget(_G, "Syndicator")
+  local api = type(S) == "table" and S.API
+  if type(api) ~= "table" or not api.GetAllCharacters or not api.GetByCharacterFullName then return nil end
+  local t = now()
+  if synCache and synAt and t - synAt < 5 then return synCache end
   local out = {}
+  local cur = api.GetCurrentCharacter and try(api.GetCurrentCharacter)
+  local function walk(tbl, depth, who, place)
+    for _, v in pairs(tbl) do
+      if type(v) == "table" then
+        local link = text(v.itemLink)
+        if link then
+          local e, id = I.enchantOf(link), tonumber(link:match("item:(%d+)"))
+          if e and id then
+            out[id] = out[id] or {}
+            table.insert(out[id], { name = who.name, class = who.class, me = who.me, place = place, enchant = e })
+          end
+        elseif depth < 3 then
+          walk(v, depth + 1, who, place)
+        end
+      end
+    end
+  end
+  for _, full in ipairs(try(api.GetAllCharacters) or {}) do
+    local c = try(api.GetByCharacterFullName, full)
+    if type(c) == "table" then
+      local d = type(c.details) == "table" and c.details or {}
+      local who = { name = text(d.character) or tostring(full):match("^(.-)%-") or tostring(full),
+        class = text(d.className), me = full == cur }
+      for key, place in pairs(SYN_PLACES) do
+        if type(c[key]) == "table" then walk(c[key], 0, who, place) end
+      end
+    end
+  end
+  synCache, synAt = out, t
+  return out
+end
+
+-- Who has an enchanted copy of an item, and where: { { name, class, me, place ("bags", "bank", "worn", "mail",
+-- "AH"), enchant } }, you first. From Syndicator when it is there (every character, every place), else from what
+-- this addon read itself (each character once it logs in; bags, bank and gear).
+function I.enchanted(id)
+  local syn = I.syndicatorEnchants()
+  local out = {}
+  if syn then
+    for _, h in ipairs(syn[id] or {}) do out[#out + 1] = h end
+    table.sort(out, function(a, b)
+      if a.me ~= b.me then return a.me end
+      return tostring(a.name) < tostring(b.name)
+    end)
+    return out
+  end
   for _, c in ipairs(allChars()) do
     for _, pl in ipairs(I.ENCH_PLACES) do
       for _, e in ipairs(c.rec[pl[1]] and c.rec[pl[1]][id] or {}) do
@@ -308,6 +362,11 @@ end
 -- Every item with an enchanted copy on any character: { [item] = true }
 function I.enchantedItems()
   local out = {}
+  local syn = I.syndicatorEnchants()
+  if syn then
+    for id in pairs(syn) do out[id] = true end
+    return out
+  end
   for _, c in ipairs(allChars()) do
     for _, pl in ipairs(I.ENCH_PLACES) do for id in pairs(c.rec[pl[1]] or {}) do out[id] = true end end
   end
