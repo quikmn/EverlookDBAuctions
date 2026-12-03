@@ -6738,6 +6738,16 @@ def start_tab():
     lua2.execute("time = time or os.time")
     now = lua2.eval("time()")
     check(V.agoText(now - 30) == "just now" and "h ago" in V.agoText(now - 7200), "ago text")
+    # live check: a pick sold since the scan gives way to the next; a live price replaces the scan's
+    rr = lua2.eval("""function(ns) local r = { done = true, slots = {} }
+      for _, g in ipairs(ns.up.ORDER) do r.slots[g] = { list = {} } end
+      r.slots.hands = { list = { { key = "1:0", price = 400, name = "A" }, { key = "2:0", price = 900, name = "B" } } }
+      return r end""")(ns2)
+    V.live["1:0"] = lua2.eval("{ gone = true }"); V.live["1:0"].at = now
+    V.live["2:0"] = lua2.eval("{ price = 850 }"); V.live["2:0"].at = now
+    V.applyLive(rr)
+    check(rr.slots.hands.best is not None and rr.slots.hands.best.name == "B" and rr.slots.hands.best.livePrice == 850,
+          "a sold pick gives way to the next, with its live price")
     return failures
 
 
