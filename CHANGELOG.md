@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.19 (2026-12-03)
 - Shopping lists: random-stat items ("Bandit Cloak of the Bear", what Upgrades' Make shopping list puts in) get a Buy button like any material, and Buy this list buys them one by one. Lists made earlier work too. It only ever buys the exact version on the list, never another one in its place.
 
 ## v0.36.18 (2026-12-03)
