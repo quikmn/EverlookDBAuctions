@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.18 (2026-12-03)
 - Where is it? and enchants: with Syndicator (Baganator's bag data) installed, every character's enchanted gear is found at once, also in the mail and on the auction house, without logging in on each one.
 
 ## v0.36.17 (2026-12-03)
