@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.20 (2026-12-03)
 - Buying an item: hover its icon at the top of the auctions for its tooltip.
 
 ## v0.36.19 (2026-12-03)
