@@ -4274,6 +4274,9 @@ def hub():
     check(H.startPage(None, known) == "home", "nothing used yet: Home")
     check(H.startPage("log", known) == "log", "the page used last")
     check(H.startPage("gear", known) == "home", "never Gear upgrades by itself")
+    pb = H.profButtons(lua.eval("{ { id = 197, name = 'Tailoring', rank = 150, max = 225 }, { id = 165, name = 'Leatherworking' } }"))
+    check(pb[1].title == "Tailoring" and pb[1].sub == "yours: 150 / 225" and pb[2].sub == "not yours" and pb[2].id == 165,
+          f"Level a profession: yours with your skill, the others not yours: {pb[1].sub} / {pb[2].sub}")
     check(H.startPage("gone", known) == "home", "a page that no longer exists: Home")
     check(H.startPage("general", known) == "general", "a settings page is remembered too")
 
