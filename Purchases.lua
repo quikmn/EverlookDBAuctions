@@ -134,7 +134,10 @@ local function write(e)
   local d = db()
   if not d or d.logBuys == false then return end
   e.t, e.h = time(), houseKey()
-  if P.add(list(), e) and B.frame and B.frame:IsShown() then B.render() end
+  if P.add(list(), e) then
+    if B.frame and B.frame:IsShown() then B.render() end
+    if ns.onBought then pcall(ns.onBought, e) end
+  end
 end
 
 if AH.PlaceBid then
