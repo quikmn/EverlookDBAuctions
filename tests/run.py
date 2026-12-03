@@ -6726,6 +6726,18 @@ def start_tab():
     ask = ask[:ask.index("\nend\n")]
     check("upgradesView.open" not in ask and "openTab" not in ask, "saving the spec question doesn't switch to the Upgrades tab")
     check('noteTab("upgrades")' not in source_of("UpgradesTab.lua"), "the Upgrades tab isn't noted as the last tab")
+    # Bought: gear from the purchase log, newest first; materials left out
+    lua2.execute("""C_Item = C_Item or {}
+      C_Item.GetItemInfoInstant = function(id) if id == 2000 then return id, 'Armor', 'Leather', 'INVTYPE_HAND', 1 end return id, 'Trade Goods', '', '', 2 end""")
+    G2.DB.bought = lua2.eval("""{ { t = 100, id = 2000, q = 1, c = 420, link = [[|cff1eff00|Hitem:2000::::::::|h[Bard's Gloves of the Boar]|h|r]] },
+      { t = 200, id = 2318, q = 20, c = 900 }, { t = 300, id = 2000, q = 1, c = 500 } }""")
+    ns2.db = lua2.eval("function() return DB end")
+    bl = V.boughtList()
+    check(len(list(bl.values())) == 2 and bl[1].t == 300 and bl[2].name == "Bard's Gloves of the Boar",
+          "Bought lists gear only, newest first, named from the link")
+    lua2.execute("time = time or os.time")
+    now = lua2.eval("time()")
+    check(V.agoText(now - 30) == "just now" and "h ago" in V.agoText(now - 7200), "ago text")
     return failures
 
 

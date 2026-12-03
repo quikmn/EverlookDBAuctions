@@ -89,10 +89,16 @@ local function findInBuy(e)
   end
   if ns.openSearch then ns.openSearch() end
   if ns.query and ns.recipeList then ns.query(ns.recipeList.query(e.name)) end
+  ns.fromUpgrades = "item"   -- Advanced search shows Back to upgrades; a purchase brings you back here
+  if ns.backToUpgrades then ns.backToUpgrades() end
 end
 
 local function itemClick(e, button)
   if not e then return end
+  if e.bought then
+    if IsShiftKeyDown and IsShiftKeyDown() and e.link and ChatEdit_InsertLink then ChatEdit_InsertLink(e.link) end
+    return true
+  end
   if button == "RightButton" then findInBuy(e); return true end
   if IsShiftKeyDown and IsShiftKeyDown() then
     local link = linkOf(e)
@@ -103,6 +109,14 @@ end
 
 local function itemTip(owner, e)
   if not e then return end
+  if e.bought then
+    ns.itemTipOwner(owner)
+    local okT = pcall(GameTooltip.SetHyperlink, GameTooltip, e.link or ("item:" .. e.id))
+    if not okT then GameTooltip:SetText(e.name) end
+    GameTooltip:AddLine(("Bought %s for %s."):format(V.agoText(e.t), money(e.price)), T.dim[1], T.dim[2], T.dim[3], true)
+    GameTooltip:Show()
+    return
+  end
   ns.itemTipOwner(owner, function(o) itemTip(o, e) end)   -- next to the mouse; "Equipped" only with Shift (ItemTip.lua)
   local okT = pcall(GameTooltip.SetHyperlink, GameTooltip, U.linkOf(e.id, e.suffix))
   if not okT then GameTooltip:SetText(e.name) end
@@ -220,6 +234,38 @@ V.status = setStatus
 
 local render
 
+-- "5 min ago", "3 h ago", "2 days ago".
+function V.agoText(t)
+  local s = math.max(0, time() - (tonumber(t) or time()))
+  if s < 90 then return "just now" end
+  if s < 5400 then return ("%d min ago"):format(math.floor(s / 60 + 0.5)) end
+  if s < 129600 then return ("%d h ago"):format(math.floor(s / 3600 + 0.5)) end
+  return ("%d days ago"):format(math.floor(s / 86400 + 0.5))
+end
+
+-- The gear you bought at the auction house, newest first (50 at most): from the purchase log (db.bought), any
+-- character. { bought = true, id, link, name, icon, quality, price, q, t }.
+function V.boughtList()
+  local d = ns.db and ns.db()
+  local list = d and d.bought or {}
+  local out = {}
+  for i = #list, 1, -1 do
+    local b = list[i]
+    if type(b) == "table" and tonumber(b.id) then
+      local okI, _, _, _, equip, icon = pcall(C_Item.GetItemInfoInstant, b.id)
+      if okI and type(equip) == "string" and equip ~= "" and equip ~= "INVTYPE_BAG" and equip ~= "INVTYPE_NON_EQUIP_IGNORE"
+        and equip ~= "INVTYPE_QUIVER" and not equip:find("AMMO") then
+        local info = ns.itemInfo and ns.itemInfo(b.id)
+        local name = type(b.link) == "string" and b.link:match("%[(.-)%]") or (info and info[1]) or ("item " .. b.id)
+        out[#out + 1] = { bought = true, id = b.id, link = b.link, name = name, icon = icon or (info and info[8]),
+          quality = info and info[2], price = tonumber(b.c) or 0, q = tonumber(b.q) or 1, t = b.t }
+        if #out >= 50 then break end
+      end
+    end
+  end
+  return out
+end
+
 local function makeCard(parent, group)
   local b = UI.row(parent, CARD_H)
   b:SetWidth(CARD_W)
@@ -229,7 +275,7 @@ local function makeCard(parent, group)
   b.icon:SetPoint("LEFT", 7, 0)
   b.slot = UI.text(b, "head")
   b.slot:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 8, 1)
-  b.slot:SetText(U.SLOT_NAME[group]:upper())
+  b.slot:SetText((U.SLOT_NAME[group] or "Bought"):upper())
   b.pct = UI.text(b, "body")
   b.pct:SetPoint("TOPRIGHT", -8, -6)
   b.pct:SetJustifyH("RIGHT")
@@ -248,6 +294,25 @@ local function makeCard(parent, group)
   b:SetScript("OnEnter", function(self) if self.best then itemTip(self, self.best) end end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
   return b
+end
+
+local function fillBoughtCard(b, list)
+  b.best = nil
+  b:EdbSelect(V.sel == "bought")
+  local e = list[1]
+  if e then
+    b.icon:EdbSet(e.icon, e.quality)
+    b.icon:SetAlpha(1)
+    b.name:SetText(qualityHex(e.quality) .. plain(e.name) .. "|r")
+    b.pct:SetText(UI.hex(T.dim) .. V.agoText(e.t) .. "|r")
+    b.price:SetText("")
+  else
+    b.icon:EdbSet(nil)
+    b.icon:SetAlpha(0.5)
+    b.name:SetText(UI.hex(T.mute) .. "Nothing yet" .. "|r")
+    b.pct:SetText("")
+    b.price:SetText("")
+  end
 end
 
 local function fillCard(b, slot)
@@ -296,6 +361,13 @@ end
 local function fillOption(b, e, i)
   b.icon:EdbSet(e.icon, e.quality)
   b.name:SetText(qualityHex(e.quality) .. plain(e.name) .. "|r")
+  if e.bought then
+    b.pct:SetText(UI.hex(T.dim) .. V.agoText(e.t) .. "|r")
+    b.price:SetText(money(e.price))
+    b.best:SetShown(false)
+    b:EdbStripe(i % 2 == 0)
+    return
+  end
   b.pct:SetText(UI.hex(GOOD) .. upText(e) .. "|r")
   b.price:SetText(money(e.price))
   b.best:EdbSet(i == 1 and "BEST" or nil, T.accent)
@@ -599,6 +671,10 @@ local function make(parent)
     c:SetPoint("TOPLEFT", col * (CARD_W + 8), -row * (CARD_H + 4))
     f.cards[g] = c
   end
+  -- what you bought: the free spot under the right column
+  f.boughtCard = makeCard(area, "bought")
+  f.boughtCard:SetPoint("TOPLEFT", CARD_W + 8, -(#U.ORDER - 8) * (CARD_H + 4))
+  UI.tip(f.boughtCard, "Bought", "The gear you bought at the auction house lately, newest first, with what you paid. Click to see the list.")
 
   -- the picked slot's options
   local R = UI.panel(CreateFrame("Frame", nil, f), T.surface, T.edge)
@@ -649,7 +725,7 @@ local function make(parent)
   -- read again now (it also does by itself after a price update, a gear change or items that were loading)
   f.refresh = UI.button(f, "Refresh", 80, 26)
   f.refresh:SetPoint("RIGHT", f.make, "LEFT", -8, 0)
-  f.refresh:SetScript("OnClick", function() V.wasScanning, V.retryAt, V.retries = nil, nil, 0; V.refresh() end)
+  f.refresh:SetScript("OnClick", function() V.wasScanning, V.retryAt, V.retries, V.lastPending = nil, nil, 0, nil; V.refresh() end)
   UI.tip(f.refresh, "Refresh", "Reads the upgrades again now: the newest scan (yours or the Price Feed's) against the gear you wear. It also does this by itself after a price update.")
   f.sum = UI.text(f, "body")
   f.sum:SetPoint("BOTTOMLEFT", 12, 24)
@@ -757,6 +833,17 @@ local function renderNow()
   f.head:SetText(line)
   V.headTip = tip
   for _, g in ipairs(U.ORDER) do fillCard(f.cards[g], r.slots[g]) end
+  local bought = V.boughtList()
+  fillBoughtCard(f.boughtCard, bought)
+  if V.sel == "bought" then
+    f.optTitle:SetText(("Bought: %d %s"):format(#bought, #bought == 1 and "item" or "items"))
+    f.optNote:SetText("Gear you bought at the auction house, newest first, with what you paid. It waits in your mailbox until you take it.")
+    f.opts.empty:SetText("Nothing bought yet. Right-click an upgrade to buy it.")
+    f.opts:SetItems(bought)
+    f.sum:SetText(V.footer(r))
+    if r.count and r.count > 0 then f.make:Enable() else f.make:Disable() end
+    return
+  end
   local sel = V.sel or "head"
   local slot = r.slots[sel]
   local n = slot and #slot.list or 0
@@ -794,11 +881,15 @@ function V.refresh()
   V.reading = nil
   U.collect(spec, function(r)
     V.reading = nil
-    -- items the game hadn't loaded: read again in a few seconds, three times at most per scan
-    if V.retryScan ~= r.scan then V.retryScan, V.retries = r.scan, 0 end
-    if (r.pending or 0) > 0 and (V.retries or 0) < 3 and not r.none then
-      V.retries = (V.retries or 0) + 1
-      V.retryAt = (GetTime and GetTime() or 0) + 5
+    -- items the game hadn't loaded: read again in a few seconds, for as long as each round loads more of them (the
+    -- game loads a few hundred at a time: a fixed three rounds left 2,000 items, blues among them, unread). Three
+    -- rounds in a row without progress end it; Refresh starts it again.
+    if V.retryScan ~= r.scan then V.retryScan, V.retries, V.lastPending = r.scan, 0, nil end
+    local p = r.pending or 0
+    if p > 0 and not r.none then
+      if V.lastPending and p >= V.lastPending then V.retries = (V.retries or 0) + 1 else V.retries = 0 end
+      V.lastPending = p
+      if V.retries < 3 then V.retryAt = (GetTime and GetTime() or 0) + 4 end
     end
     render()
   end, nil, V.ctx())
@@ -841,6 +932,7 @@ function V.makeList()
   local ctx = V.ctx()
   local name = "Gear upgrades: " .. (ctx and (tostring(ctx.name) .. ", ") or "") .. (r.spec and r.spec.name or "")
   local l, isNew = ns.recipeList.save(d.lists, name, rows)
+  ns.fromUpgrades = "list"
   if not l then return end
   for i, x in ipairs(d.lists) do if x == l then d.listSel = i end end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
@@ -887,6 +979,8 @@ function V.openTab()
   if win then win:Hide() end
   local f = place(ah, true)
   V.inAH, V.inHub = true, nil
+  ns.fromUpgrades = nil
+  if ns.backToUpgrades then ns.backToUpgrades() end
   if ns.closeSearch then ns.closeSearch() end
   if ns.closeSelling then ns.closeSelling() end
   if ns.closeOthers then ns.closeOthers("upgrades") end
@@ -1012,4 +1106,25 @@ function ns.onScan(...)
     V.wasScanning = nil
     if F and F:IsShown() then V.refresh() end
   end)
+end
+
+-- A purchase went through (Purchases.lua): when its buying started from Upgrades (right-click on an upgrade), come
+-- back here a moment later, on the Bought list. A list being bought (Buy this list) is left to finish.
+function ns.onBought(e)
+  if ns.fromUpgrades ~= "item" then return end
+  local okI, _, _, _, equip = pcall(C_Item.GetItemInfoInstant, e and e.id)
+  if not okI or type(equip) ~= "string" or equip == "" then return end
+  C_Timer.After(1.5, function()
+    if ns.fromUpgrades ~= "item" then return end
+    if not (_G.AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
+    V.sel = "bought"
+    V.openTab()
+  end)
+end
+
+-- the auction house closed: a later search no longer counts as coming from Upgrades
+if CreateFrame then
+  local closer = CreateFrame("Frame")
+  pcall(closer.RegisterEvent, closer, "AUCTION_HOUSE_CLOSED")
+  closer:SetScript("OnEvent", function() ns.fromUpgrades = nil end)
 end

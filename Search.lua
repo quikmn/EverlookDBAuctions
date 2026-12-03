@@ -2167,7 +2167,11 @@ local function makeResults(where)
   UI.panel(f, T.bg, T.edge)   -- the blue edge: you are in Advanced search
   UI.placeEdge(f, PLACE)
   f:EnableMouse(true)
-  f:SetScript("OnShow", function() if not Q.away then blizzardList(false); blizzardSearch(false) end; modeButton() end)
+  f:SetScript("OnShow", function()
+    if not Q.away then blizzardList(false); blizzardSearch(false) end
+    modeButton()
+    if ns.backToUpgrades then ns.backToUpgrades() end
+  end)
   f:SetScript("OnHide", function()
     blizzardList(true); blizzardSearch(true); modeButton()
     if Q.away and Q.host and not Q.inHub then Q.host:Hide() end
@@ -2177,10 +2181,18 @@ local function makeResults(where)
   -- where you are: "Advanced search", and "Advanced search > item" while buying (Buy.lua sets it)
   f.crumb = UI.text(f, "title")
   f.crumb:SetPoint("TOPLEFT", 12, -8)
-  f.crumb:SetPoint("RIGHT", -12, 0)
   f.crumb:SetJustifyH("LEFT")
   f.crumb:SetWordWrap(false)
   f.crumb:SetText(C_PLACE .. "Advanced search|r")
+  -- came here from Upgrades (right-click on an upgrade, or its shopping list): the way back, top right
+  f.backUp = UI.button(f, "Back to upgrades", 130, 20, "small")
+  f.backUp:SetPoint("TOPRIGHT", -8, -5)
+  f.backUp:SetScript("OnClick", function()
+    if ns.upgradesView and ns.upgradesView.openTab then ns.upgradesView.openTab() end
+  end)
+  UI.tip(f.backUp, "Back to upgrades", "Back to Gear upgrades, where Bought lists what you bought.")
+  f.backUp:Hide()
+  f.crumb:SetPoint("RIGHT", f.backUp, "LEFT", -8, 0)
 
   -- the query box across the whole top, two lines tall; under it the status line, with the buttons on the right
   local search   -- Enter and the Search button
@@ -2723,3 +2735,9 @@ ev:SetScript("OnEvent", function(_, e, arg)
     warm()
   end)
 end)
+
+-- Shows Back to upgrades while the search was opened from Upgrades (ns.fromUpgrades, set there).
+function ns.backToUpgrades()
+  local b = Q.frame and Q.frame.backUp
+  if b then b:SetShown(ns.fromUpgrades ~= nil and ns.upgradesView ~= nil) end
+end
