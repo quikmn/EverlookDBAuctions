@@ -583,6 +583,17 @@ local function makeFrame()
 
   f.icon = UI.icon(f, 36)
   f.icon:SetPoint("TOPLEFT", 12, -10)
+  -- hover the item's icon: its tooltip (the exact version when an auction of it has a link)
+  f.icon:EnableMouse(true)
+  f.icon:SetScript("OnEnter", function(self)
+    if not B.id then return end
+    local link
+    for _, r in ipairs(B.rows or {}) do if r.link then link = r.link; break end end
+    ns.itemTipOwner(self)
+    if link then pcall(GameTooltip.SetHyperlink, GameTooltip, link) else pcall(GameTooltip.SetItemByID, GameTooltip, B.id) end
+    GameTooltip:Show()
+  end)
+  f.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
   f.name = UI.text(f, "big")
   f.name:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 10, -2)
   f.name:SetPoint("RIGHT", f, "RIGHT", -296, 0)
