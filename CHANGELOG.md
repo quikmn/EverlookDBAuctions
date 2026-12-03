@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.24 (2026-12-04)
 - "Compare with what I wear: only while holding Shift" now works everywhere: bags, loot and other addons' windows show the item you hover on its own, and Shift shows what you wear beside it. Turn the setting off and the game's own "always compare items" choice is back.
 
 ## v0.36.23 (2026-12-03)
