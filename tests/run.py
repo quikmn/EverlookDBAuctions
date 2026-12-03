@@ -568,6 +568,33 @@ def price_formulas():
     got = ids("price lt devalue - 50s and avgbuy gt 0")
     check(got == [], f"avgbuy unknown in the fixture: {got}")
     check(ids("price lt vendor sort by -price") == [5], "price lt vendor with sort by -price")
+    # disenchanting: deinto, demain, dechance, permat (the price per main material)
+    run("""local ns = ...
+    local DE = {
+      [101] = { { 16203, 75, 2, 3, 2.5 }, { 16204, 20, 2, 5, 3.5 }, { 14343, 5, 1, 1, 1 } },
+      [102] = { { 16203, 75, 1, 2, 1.5 }, { 16204, 20, 2, 5, 3.5 } },
+      [103] = { { 16204, 75, 2, 5, 3.5 }, { 16203, 20, 1, 2, 1.5 } },
+      [104] = { { 16203, 75, 2, 3, 2.5 } },
+    }
+    local NAMES = { [16203] = "Greater Eternal Essence", [16204] = "Illusion Dust", [14343] = "Small Brilliant Shard" }
+    ns.deMaterials = function(id) return DE[id] end
+    ns.deMatName = function(id) return NAMES[id] end""", "de", ns)
+    de_rows = lua.table(*[lua.table(id=i, name=f"item {i}", key=f"{i}:0", stack=1, price=pr)
+                          for i, pr in [(101, 30000), (102, 20000), (103, 1000), (104, 50000), (105, 100)]])
+
+    def de_ids(q):
+        out, err = ns.queryRows(q, de_rows)
+        if out is None:
+            return "error: " + str(err)
+        return [out[i].id for i in range(1, len(out) + 1)]
+    got = de_ids('demain is "greater eternal essence" and dechance ge 60 sort by permat')
+    check(got == [101, 102, 104], f"cheapest Greater Eternal Essence per essence first: {got}")
+    got = de_ids('de has "greater eternal" sort by price')
+    check(got == [103, 102, 101, 104], f"de has: every item that can give it: {got}")
+    got = de_ids('deinto is "Small Brilliant Shard"')
+    check(got == [101], f"deinto is one of its materials: {got}")
+    got = de_ids("permat lt 1g")
+    check(got == [103], f"permat: 10s / (0.75 x 3.5) is under 1g: {got}")
     # My prices: checked before they are saved
     okSet, why = ns.formula.parseMy("myfloor = max(vendor, ", None)
     check(okSet is None and "myfloor:" in why, f"a broken My price is refused: {why}")

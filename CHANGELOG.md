@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Advanced search: find what to disenchant. New columns: `deinto` (or `de`: every material it disenchants into), `demain` (the most likely one), `dechance` (its chance) and `permat` (what one of that material costs you: the price divided by how many a disenchant gives on average). Example: `demain is "Greater Eternal Essence" and dechance ge 60 sort by permat`. Results then show a "DE %" column.
+
 ## v0.36.12 (2026-12-01)
 - Price updates ask first: when your prices are 30 minutes old or more, the bar at the bottom of the auction house asks "Update them now?" with Yes, update / Not now, instead of scanning by itself. "Not now" keeps it quiet for 30 minutes. Options: Ask first (new default), Update by themselves, or Never; also /eah auto ask, on or off.
 

@@ -99,6 +99,11 @@ local KIND = {   -- text, number, enum or money
   low30 = "money", median30 = "money", craftcost = "money", devalue = "money", avgbuy = "money", avgsell = "money",
 }
 for k in pairs(STATS) do KIND[k] = "number" end
+-- What it disenchants into (ns.deMaterials: players' disenchants, else measured in vanilla, else estimates):
+-- deinto every material, most likely first ("Greater Eternal Essence, Illusion Dust, Large Brilliant Shard"), demain
+-- the most likely one, dechance its chance in %, and permat what one of it costs you this way: the price divided by
+-- how many of it a disenchant gives on average (chance x average count).
+KIND.deinto, KIND.demain, KIND.dechance, KIND.permat = "text", "text", "number", "money"
 KIND.stats = "text"   -- every stat on the item as text, e.g. "Stamina 5, Agility 3": `stats has agility`
 KIND.effect = "text"  -- "Equip: ... / Use: ...": `effect has "run speed"`
 KIND.text = "text"    -- everything on the tooltip: `text has "fire damage"`, or `has "fire damage"` on its own
@@ -123,9 +128,11 @@ local ALIAS = {
   posted = "listed", onah = "listed", selling = "listed", equipped = "worn", wearing = "worn", gbank = "guildbank",
   guild = "guildbank", who = "char", character = "char", characters = "char", toon = "char", location = "place",
   places = "place", now = "price", disenchant = "devalue", craft = "craftcost",
+  de = "deinto", disenchantsinto = "deinto", demat = "demain", mainmat = "demain", dep = "dechance",
+  dechances = "dechance", matcost = "permat", permaterial = "permat", costpermat = "permat",
 }
 -- Columns that hold a comma list ("vendor, drop"): is, has, in, startswith... compare each element, as on the site.
-local LIST = { source = true, enchant = true, char = true, place = true }
+local LIST = { source = true, enchant = true, char = true, place = true, deinto = true }
 -- The ways to get an item, in Data.lua's order (ns.SOURCES bits); kept here so a shorter ns.SOURCES can't make a
 -- valid word an error. Other words for them, typed only: never shown.
 local SOURCES = { "vendor", "crafted", "drop", "quest", "skinning", "pickpocket", "fishing", "herbalism", "mining",
@@ -970,8 +977,38 @@ local function formulaPrice(row, col)
 end
 local FORMULA_PRICE = { low30 = true, median30 = true, craftcost = true, devalue = true, avgbuy = true, avgsell = true }
 
+-- What a row disenchants into, worked out once per search: { into, main, chance, avg } or false.
+local function deOf(row)
+  if row.deRun ~= Q.run then
+    row.deRun = Q.run
+    local info = false
+    local okM, mats = pcall(ns.deMaterials or function() end, row.id)
+    if okM and type(mats) == "table" and type(mats[1]) == "table" then
+      local names = {}
+      for i, m in ipairs(mats) do
+        local okN, n = pcall(ns.deMatName or tostring, m[1])
+        names[i] = okN and n or tostring(m[1])
+      end
+      local m = mats[1]
+      info = { into = table.concat(names, ", "), main = names[1], chance = math.floor(m[2] * 10 + 0.5) / 10,
+        avg = m[5] or ((m[3] or 1) + (m[4] or 1)) / 2 }
+    end
+    row.deInfo = info
+  end
+  return row.deInfo or nil
+end
+
 local function get(row, col)
   if FORMULA_PRICE[col] then return formulaPrice(row, col) end
+  if col == "deinto" or col == "demain" or col == "dechance" or col == "permat" then
+    local d = deOf(row)
+    if col == "deinto" then return d and d.into or "" end
+    if col == "demain" then return d and d.main or "" end
+    if col == "dechance" then return d and d.chance or nil end
+    local price = get(row, "price")
+    if not d or type(price) ~= "number" or price <= 0 or d.chance <= 0 or d.avg <= 0 then return nil end
+    return math.floor(price / (d.chance / 100 * d.avg) + 0.5)
+  end
   if INV[col] then
     if not ns.inventory then return KIND[col] == "text" and "" or 0 end
     return ns.inventory.column(row.id, col)
@@ -1003,7 +1040,7 @@ end
 -- A name in a price formula: a My price (parsed), else a number or money column as function(row) -> number or nil.
 -- Prices of 0 or less and a vendor price of a quest item or one vendors don't buy are unknown, as on EverlookDB.com.
 local POSITIVE = { price = true, median = true, low30 = true, median30 = true, craftcost = true, devalue = true,
-  avgbuy = true, avgsell = true }
+  avgbuy = true, avgsell = true, permat = true }
 local GETTER = {}
 local function getterOf(col)
   local g = GETTER[col]
@@ -1129,10 +1166,11 @@ end
 
 -- A list column ("vendor, drop"): want compared with each element; ne and notlike are the opposite of a match.
 -- An empty want compares the whole text: `source is ""` is no source at all.
-local function listMatch(have, op, want)
-  want = sourceWord(want)
+-- part: has looks inside each element (deinto: `de has "eternal"`), not for a whole one.
+local function listMatch(have, op, want, part)
+  want = part and tostring(want):lower() or sourceWord(want)
   if want == "" then return textMatch(have, op, want) end
-  local elOp = (op == "ne" or op == "has") and "eq" or op == "notlike" and "like" or op
+  local elOp = op == "ne" and "eq" or op == "has" and (part and "has" or "eq") or op == "notlike" and "like" or op
   local found = false
   for el in tostring(have or ""):gmatch("[^,]+") do
     el = el:match("^%s*(.-)%s*$")
@@ -1210,7 +1248,7 @@ local function test(row, e)
     r = v ~= nil and a ~= nil and b ~= nil and v >= a and v <= b
   else
     local one = function(want)
-      if LIST[col] then return listMatch(get(row, col), op, want) end
+      if LIST[col] then return listMatch(get(row, col), op, want, col == "deinto") end
       if kind == "text" or op == "has" or op == "starts" or op == "ends" or op == "like" or op == "notlike" then
         return textMatch(get(row, col), op, want)
       end
@@ -1389,11 +1427,18 @@ end
 ns.sortRows = sortRows
 ns.queryParse = function(text) return parse(text) end   -- for the offline tests
 
+local DE_COLS = { deinto = true, demain = true, dechance = true, permat = true }   -- a search with one shows "DE %"
 local function run(text)
   Q.run = Q.run + 1
   local lower = " " .. (text or ""):lower() .. " "
   Q.extra = lower:find("[^%w_]slots[^%w_]") and "slots" or lower:find("[^%w_]skill[^%w_]") and "skill"
-    or lower:find("[^%w_]droprate[^%w_]") and "droprate" or nil
+    or lower:find("[^%w_]droprate[^%w_]") and "droprate"
+    or nil
+  if not Q.extra then
+    for w in lower:gmatch("[%w_]+") do
+      if DE_COLS[column(w) or ""] then Q.extra = "dechance"; break end
+    end
+  end
   local okParse, steps = pcall(parse, text)
   if not okParse then
     return nil, type(steps) == "table" and steps.query or tostring(steps)
@@ -1603,6 +1648,10 @@ local COLS = {
   { "Last scan", "scanprice", -68, 112, scanCell },
   { "Now", "price", -186, 112, lowestCell },
   { "Req lvl", "reqlevel", -304, 50, function(r)
+    if Q.extra == "dechance" then
+      local v = get(r, "dechance")
+      return v and (ns.deChanceText and ns.deChanceText(v) or (v .. "%")) or ""
+    end
     local v = r[Q.extra or "reqlevel"] or 0
     return v > 0 and v or ""
   end },
@@ -1677,9 +1726,11 @@ local function render()
   end
   for _, h in ipairs(Q.headers) do
     if h.mode then h:SetShown(h.mode == (Q.vendor and "vendor" or "normal")) end
-    if h.mode == "normal" and (h.col == "reqlevel" or h.col == "slots" or h.col == "skill" or h.col == "droprate") then
+    if h.mode == "normal" and (h.col == "reqlevel" or h.col == "slots" or h.col == "skill" or h.col == "droprate"
+      or h.col == "dechance") then
       h.col = Q.extra or "reqlevel"
-      h.label = Q.extra == "slots" and "Slots" or Q.extra == "skill" and "Skill" or Q.extra == "droprate" and "Drop %" or "Req lvl"
+      h.label = Q.extra == "slots" and "Slots" or Q.extra == "skill" and "Skill" or Q.extra == "droprate" and "Drop %"
+        or Q.extra == "dechance" and "DE %" or "Req lvl"
     end
     local mark = ""
     if Q.sortCol == h.col then mark = Q.sortDesc and " v" or " ^" end
@@ -1779,6 +1830,7 @@ local EXAMPLES = {
   { "slot is trinket sort by price", "Every trinket, cheapest first" },
   { "price lt 60% of median sort by median - price desc", "Under 60% of the usual price, biggest bargain first" },
   { "price lt devalue - 50s", "Cheaper than disenchanting it is worth, by 50s or more" },
+  { 'demain is "Greater Eternal Essence" and dechance ge 60 sort by permat', "Cheapest way to Greater Eternal Essences by disenchanting" },
   { "slot is back and agi ge 5 sort by price", "Cloaks with 5+ agility" },
   { "name like \"*of the eagle\" and reqlevel le 40", "Every \"of the Eagle\" item you can wear by 40" },
   { "type has wand and reqlevel le 29 sort by dps desc", "Best wands up to level 29" },
@@ -1810,6 +1862,7 @@ local GUIDE = table.concat({
   "slot: head, neck, shoulder, back, chest, robe, shirt, tabard, wrist, hands, waist, legs, feet, finger, trinket, onehand, twohand, mainhand, offhand, holdable, shield, ranged, wand, thrown, relic, ammo, quiver, bag",
   "price (the cheapest buyout for one), median (the usual price: half the auctions cheaper, half dearer), qty (how many are up), auctions, sell (what a vendor pays), stack (how many fit in a stack)",
   "slots (bag size), profession, skill, droprate (best drop %)",
+  "Disenchanting: " .. C_INFO .. "deinto|r (or de: every material it gives), " .. C_INFO .. "demain|r (the most likely one), " .. C_INFO .. "dechance|r (its chance in %) and " .. C_INFO .. "permat|r (what one of it costs you this way: the price divided by how many a disenchant gives on average):  " .. C_GOOD .. "demain is \"Greater Eternal Essence\" and dechance ge 60 sort by permat|r   " .. C_GOOD .. "de has \"nexus\"|r",
   "What your characters have: " .. C_INFO .. "have|r (all of them), mine, alts, bags, bank, mail, listed, worn, guildbank, " .. C_INFO .. "char|r (who) and " .. C_INFO .. "place|r (where):  " .. C_GOOD .. "have gt 0 and price gt 1g|r  (/eah where searches only what you own)",
   C_INFO .. "source|r (or " .. C_INFO .. "from|r): every way you get it: vendor, crafted, drop, quest, skinning, pickpocket, fishing, herbalism, mining, object, world drop, container, disenchant, class, starting gear (new characters start with it). " .. C_GOOD .. "source is vendor|r finds every item vendors sell, also ones you can get other ways too:  " .. C_GOOD .. "source is vendor and profession is tailoring|r   " .. C_GOOD .. "source has \"world drop\"|r",
   "Money: 5g, 50s, 1g50s, 1g 50s, 2.5g, 20c. Or another column: " .. C_GOOD .. "price lt vendor|r",
