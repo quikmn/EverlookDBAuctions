@@ -6337,6 +6337,11 @@ def upgrades():
       { quality = 0, sell = 3, noValue = true }, { quality = 4, sell = 999 }, { quality = 0, sell = 7, locked = true }, { quality = 0, sell = 9 } }""")
     junk = X.junkList(items)
     check(len(junk) == 2 and junk[1].sell == 5 and junk[2].sell == 9, "only grey items worth something are sold")
+    items = lua.eval("""{ { quality = 0, sell = 5, enchanted = true }, { quality = 0, sell = 9 } }""")
+    junk = X.junkList(items)
+    check(len(junk) == 1 and junk[1].sell == 9, "an enchanted grey item is never sold")
+    check(X.enchanted("|Hitem:2214:15::::::::60:::::|h[Bracers]|h") and not X.enchanted("|Hitem:2214::::::::60:::::|h[Bracers]|h")
+          and not X.enchanted("|Hitem:2214:0:::::|h[x]|h"), "enchant read from the item link")
 
     # tooltip lines
     lines = X.tipLines("item:13", 13)
