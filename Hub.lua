@@ -737,6 +737,8 @@ function H.addPages(a)
   page("skillup", buildSkill, function() fillSkill() end)
   -- Disenchanting (DisenchantLog.lua): a page of cards like the settings pages, listed with the addon's own pages
   if ns.deLog and ns.deLog.page then ns.deLog.page(a, EUI) end
+  -- Shard flips (Flips.lua): gear worth more disenchanted than its price
+  if ns.flips and ns.flips.page then ns.flips.page(a, EUI) end
   -- Where is it? (Where.lua): what your characters have, and their gold
   if ns.where and ns.where.page then ns.where.page(a, EUI) end
   -- open on the page used last (never Gear upgrades by itself)
