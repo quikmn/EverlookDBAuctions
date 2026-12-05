@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.38.0 (2026-12-05)
 - Shard flips: a new page that finds gear worth more disenchanted than its price. Each one shows what it disenchants into, what the shards, dust and essences sell for after the auction house's cut, your profit and how sure that is. Filter by smallest profit, quality and what your Enchanting skill can disenchant. Search now checks the auction house live; Buy all profitable goes through them one by one (nothing is bought without your click), and Sell mats takes you to Sell all for the materials. `/eah flips` opens it.
 
 ## v0.37.0 (2026-12-05)
