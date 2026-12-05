@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.37.0 (2026-12-05)
 - Consumables: on the Shopping tab, the Consumables button lists the flasks, elixirs, food, scrolls, weapon stones and potions for you or one of your alts, all of which work together. Pick a character (or any class, spec and level), then Value, Normal or Sweat, and how many hours it should last. Each item shows its price; change any amount. Buy all goes through them one by one, and nothing is bought without your click. `/eah consumables` opens it at the auction house.
 
 ## v0.36.25 (2026-12-05)
