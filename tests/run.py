@@ -149,6 +149,7 @@ def main() -> int:
     failures += disenchanting()
     failures += list_import()
     failures += buy_list()
+    failures += consumables()
     failures += reload_nudge()
     failures += sell_all()
     failures += deals_list()
@@ -7701,6 +7702,143 @@ def list_import():
     io.go.scripts.OnClick(io.go)
     check(db.lists[1].want[q] == 100 and not io.shown, f"fixed and imported again: added up, box closed")
     check(f.buyBtn.shown and not f.runPrimary.shown, "a list with amounts: Buy this list is the one gold button")
+    return failures
+
+
+CONS_DATA = """
+local ns = ...
+ns.CONSUMABLES = {
+  levels = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 },
+  items = {
+    [13510] = { 7200, "F", 0 },   -- Flask of the Titans
+    [13452] = { 1800, "", 0 },    -- Elixir of the Mongoose
+    [9187] = { 3600, "", 0 },     -- Elixir of Greater Agility
+    [12451] = { 1800, "q", 0 },   -- Juju Power: a quest gives it
+    [20452] = { 900, "", 0 },     -- Smoked Desert Dumplings
+    [10309] = { 1800, "v", 0 },   -- Scroll of Agility IV
+    [13446] = { 0, "f", 0 },      -- Major Healing Potion
+  },
+  picks = {
+    DRUID = {
+      feral = {
+        [55] = { value = { 9187 }, value_fight = { 13446 }, normal = { 9187 }, normal_fight = { 13446 }, sweat = { 9187 }, sweat_fight = {} },
+        [60] = { value = { 9187, 20452, 10309 }, value_fight = { 13446 }, normal = { 13452, 20452, 10309 }, normal_fight = { 13446 },
+                 sweat = { 13510, 13452, 12451, 20452, 10309 }, sweat_fight = { 13446 } },
+      },
+      bear = { [60] = { value = {}, value_fight = {}, normal = {}, normal_fight = {}, sweat = {}, sweat_fight = {} } },
+    },
+  },
+}
+MOCK_ITEMS[13510] = "Flask of the Titans"; MOCK_ITEMS[13452] = "Elixir of the Mongoose"; MOCK_ITEMS[9187] = "Elixir of Greater Agility"
+MOCK_ITEMS[12451] = "Juju Power"; MOCK_ITEMS[20452] = "Smoked Desert Dumplings"; MOCK_ITEMS[10309] = "Scroll of Agility IV"
+MOCK_ITEMS[13446] = "Major Healing Potion"
+PRICES = { [13452] = 9700, [9187] = 3200, [20452] = 1500, [10309] = 650, [13446] = 1300, [13510] = 36000 }
+ns.itemFor = function(id) return PRICES[id] and { PRICES[id], 5, 1, 0 } end
+ns.itemInfo = function(id) return MOCK_ITEMS[id] and { MOCK_ITEMS[id], 1, 1, 0, "", "", "", 134400, 0, 20 } end
+ns.listImport = { nameOf = function(id) return NAMES_SENT ~= false and MOCK_ITEMS[id] or nil end }
+BEGUN = nil
+ns.buyList = { begin = function(l) BEGUN = l; return true end, usual = function() return nil end }
+ns.up = { specs = function(class) if class == "DRUID" then return { { key = "balance", name = "Balance" }, { key = "feral", name = "Feral" }, { key = "bear", name = "Bear" } } end return {} end }
+CHARS = { { key = "Me-1", name = "Me", class = "WARRIOR", level = 60, me = true }, { key = "Alt-1", name = "Kitty", class = "DRUID", level = 60 } }
+ns.upChars = { list = function() return CHARS end, shown = function(key) if key == "Alt-1" then return "feral" end end,
+  colored = function(n) return n end }
+UnitClass = function() return "Warrior", "WARRIOR" end
+UnitLevel = function() return 60 end
+UnitName = function() return "Me" end
+"""
+
+
+def consumables():
+    """Consumables (Consumables.lua): the level band, picks per tier from the generated data, amounts for a few hours,
+    quest-only items shown but never bought, the shopping list Buy all makes (and hands to Buy this list), and the
+    panel: a character fills class, spec and level, tiers switch, an amount can be changed. The generated
+    ConsumablesData.lua: every class, never a flask in Value or Normal."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(VENDOR_SETUP, "setup", ns)
+    run(CONS_DATA, "consdata", ns)
+    for name in ["Skin.lua", "Consumables.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    G = lua.globals()
+    C = ns.consumables
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("consumables: " + what)
+
+    ids = lambda t: [t[i] for i in range(1, len(t) + 1)]
+    check(C.band(60) == 60 and C.band(59) == 55 and C.band(3) == 5 and C.band(23) == 20, "level bands")
+    p = C.picks("DRUID", "feral", 60, "sweat")
+    check(ids(p.buffs) == [13510, 13452, 12451, 20452, 10309] and ids(p.fight) == [13446], "sweat picks at 60")
+    check(ids(C.picks("DRUID", "feral", 57, "normal").buffs) == [9187], "57 uses the 55 band")
+    check(len(C.picks("MAGE", "frost", 60, "normal").buffs) == 0, "no data: nothing")
+    check(C.amount(13452, 2) == 4 and C.amount(9187, 2) == 2 and C.amount(20452, 2) == 8 and C.amount(13446, 2) == 6,
+          "amounts for 2 hours: 30 min x4, 1 h x2, 15 min x8, per fight 3 an hour")
+    check(C.amount(13510, 1) == 1 and C.amount(13452, 0.5) == 1, "at least one")
+
+    rows = C.rows("DRUID", "feral", 60, "sweat", 2, lua.table())
+    heads = [rows[i].head for i in range(1, len(rows) + 1) if rows[i].head]
+    check(heads == ["Always on", "Per fight"], f"headings: {heads}")
+    juju = [rows[i] for i in range(1, len(rows) + 1) if rows[i].id == 12451][0]
+    check(juju.quest, "Juju Power is quest-only")
+    total, unpriced = C.total(rows)
+    check(total == 36000 * 1 + 9700 * 4 + 1500 * 8 + 650 * 4 + 1300 * 6 and unpriced == 0, f"total {total} {unpriced}")
+    changed = lua.table()
+    changed[13452] = 2
+    rows2 = C.rows("DRUID", "feral", 60, "sweat", 2, changed)
+    check([rows2[i].n for i in range(1, len(rows2) + 1) if rows2[i].id == 13452] == [2], "a changed amount sticks")
+
+    l, missing = C.toList(rows, "Consumables: Kitty", lua.eval("function(id) return MOCK_ITEMS[id] end"))
+    qs = ids(l.queries)
+    check(missing == 0 and 'name is "Juju Power"' not in qs and len(qs) == 5, f"quest-only items left out: {qs}")
+    check(l.want['name is "Elixir of the Mongoose"'] == 4 and l["items"]['name is "Elixir of the Mongoose"'] == 13452,
+          "amounts and item IDs in the list")
+    l2, missing2 = C.toList(rows, "x", lua.eval("function(id) if id == 13510 then return nil end return MOCK_ITEMS[id] end"))
+    check(missing2 == 1 and len(l2.queries) == 4, "an item whose name hasn't come yet is counted as missing")
+    lists = lua.eval('{ { name = "Bags" }, { name = "Consumables: Kitty", got = { x = 1 } } }')
+    _, i = C.save(lists, l)
+    check(i == 2 and len(lists) == 2 and lists[2].got is None, "Buy all replaces the list of the same name")
+
+    # the panel
+    lua.execute("AuctionHouseFrame = CreateFrame('Frame', 'AuctionHouseFrame'); C_Timer = { After = function(_, fn) fn() end }")
+    parent = lua.eval("CreateFrame('Frame', nil, AuctionHouseFrame)")
+    ns.CONS_PARENT = parent
+    lua.eval("function(C, p) C.make(p).list.SetItems = function() end end")(C, parent)
+    C.open(parent)
+    S = C.state
+    check(S["class"] == "WARRIOR" and S.level == 60, "opens for you")
+    C.pickChar("Alt-1")
+    C.render()
+    check(S["class"] == "DRUID" and S.spec == "feral" and S.level == 60 and S.tier == "normal",
+          f"the alt fills class, spec and level: {S['class']} {S.spec} {S.level} {S.tier}")
+    rows = S.rows
+    check([rows[i].id for i in range(1, len(rows) + 1) if rows[i].id] == [13452, 20452, 10309, 13446], "normal rows")
+    C.buyAll()
+    B = G.BEGUN
+    check(B is not None and B.name == "Consumables: Kitty" and len(B.queries) == 4, "Buy all hands the list to Buy this list")
+    db = ns.db()
+    check(db.lists[db.listSel].name == "Consumables: Kitty", "and saves it among the shopping lists")
+    check(not C.shown(), "the panel closes for the buying panel")
+
+    # the generated data: every class, sane shapes, no flask outside Sweat
+    real = lua.table()
+    run((ROOT / "ConsumablesData.lua").read_text(encoding="utf-8"), "ConsumablesData.lua", "EverlookDBAuctions", real)
+    D = real.CONSUMABLES
+    classes = [k for k, _ in D.picks.items()]
+    check(len(classes) == 9, f"nine classes: {classes}")
+    bad = []
+    for cls, specs in D.picks.items():
+        for spec, levels in specs.items():
+            for lv, e in levels.items():
+                for tier in ("value", "normal"):
+                    for k in ids(e[tier]):
+                        it = D["items"][k]
+                        if it is None or "F" in it[2] or "q" in it[2]:
+                            bad.append(f"{cls} {spec} {lv} {tier} {k}")
+    check(not bad, f"a flask or a quest-only item outside Sweat: {bad[:5]}")
     return failures
 
 
