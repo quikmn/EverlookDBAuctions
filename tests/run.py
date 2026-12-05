@@ -150,6 +150,7 @@ def main() -> int:
     failures += list_import()
     failures += buy_list()
     failures += consumables()
+    failures += shard_flips()
     failures += reload_nudge()
     failures += sell_all()
     failures += deals_list()
@@ -7746,6 +7747,155 @@ UnitClass = function() return "Warrior", "WARRIOR" end
 UnitLevel = function() return 60 end
 UnitName = function() return "Me" end
 """
+
+
+def shard_flips():
+    """Shard flips (Flips.lua): the skill an item level needs, the materials' worth after the AH cut (the deposit
+    doesn't count), a material without a price (counts nothing, unsure), the filters (smallest profit, quality, skill,
+    unsure), biggest profit first, live rows over the scan's, the shopping list Buy all makes and what was bought."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    lua.execute("time = os.time")
+    run(source_of("DisenchantOdds.lua"), "DisenchantOdds.lua", "EverlookDBAuctions", ns)
+    run(source_of("Flips.lua"), "Flips.lua", "EverlookDBAuctions", ns)
+    F = ns.flips
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("shard flips: " + what)
+
+    # Enchanting skill by item level
+    got = [F.skillFor(x) for x in (5, 20, 21, 25, 26, 35, 40, 45, 50, 55, 56, 60, 61, 70)]
+    check(got == [1, 1, 25, 25, 50, 75, 100, 125, 150, 175, 200, 200, 225, 225], f"skill by item level: {got}")
+
+    # the worth: 100% of 1 shard at 1g, after a 5% cut; a missing material counts nothing
+    prices = lua.eval("{ [11178] = { price = 10000, days = 12, steady = 0.9 }, [11176] = { price = 2000, days = 0, steady = 0 } }")
+    priceOf = lua.eval("function(p) return function(id) return p[id] end end")(prices)
+    v = F.value(lua.eval("{ { 11178, 100, 1, 1, 1 } }"), priceOf, 0.05)
+    check(v.gross == 10000 and v.net == 9500 and len(v.missing) == 0, f"one shard: {v.gross} {v.net}")
+    v = F.value(lua.eval("{ { 11176, 80, 1, 2, 1.5 }, { 11175, 20, 1, 2, 1.5 } }"), priceOf, 0.15)
+    check(v.gross == 2400 and v.net == 2040, f"neutral house cut 15%: {v.gross} {v.net}")
+    check(len(v.missing) == 1 and v.missing[1] == 11175, "the essence without a price is missing")
+    check(v.parts[1].id == 11176 and v.parts[2].price is None, "most likely first; the missing one has no price")
+
+    # rows: price 5000 for a 9500 shard; a blue that disenchants into a dust without a price; a stack; a white
+    mats = lua.eval("""{
+      [100] = { { { 11178, 100, 1, 1, 1 } }, "measured" },
+      [101] = { { { 11176, 80, 1, 2, 1.5 }, { 11175, 20, 1, 2, 1.5 } }, "measured" },
+      [102] = { { { 11178, 100, 1, 1, 1 } }, "rough" },
+      [103] = { { { 11178, 100, 2, 2, 2 } }, "measured" },
+    }""")
+    o = lua.eval("""function(mats, priceOf) return {
+      min = 1000, cut = 0.05, priceOf = priceOf,
+      matsOf = function(id) local m = mats[id]; if m then return m[1], m[2] end end,
+    } end""")(mats, priceOf)
+    rows = lua.eval("""{
+      { key = "100:0", id = 100, name = "Green Helm", quality = "uncommon", ilvl = 48, price = 5000, stack = 1 },
+      { key = "100:7", id = 100, name = "Green Helm of the Bear", quality = "uncommon", ilvl = 48, price = 8000, stack = 1 },
+      { key = "101:0", id = 101, name = "Blue Ring", quality = "rare", ilvl = 50, price = 500, stack = 1 },
+      { key = "102:0", id = 102, name = "Rough Sword", quality = "rare", ilvl = 30, price = 100, stack = 1 },
+      { key = "103:0", id = 103, name = "Purple Axe", quality = "epic", ilvl = 62, price = 4000, stack = 1 },
+      { key = "104:0", id = 104, name = "Cloth", quality = "uncommon", ilvl = 50, price = 1, stack = 20 },
+      { key = "100:9", id = 100, name = "White Helm", quality = "common", ilvl = 48, price = 1, stack = 1 },
+      { key = "999:0", id = 999, name = "Unmeasured", quality = "rare", ilvl = 40, price = 1, stack = 1 },
+    }""")
+    out, hidden = F.build(rows, o)
+    names = [out[i].name for i in range(1, len(out) + 1)]
+    check(names == ["Purple Axe", "Green Helm", "Green Helm of the Bear"], f"profitable and sure, biggest profit first: {names}")
+    check(out[1].profit == 19000 - 4000 and out[2].profit == 4500, f"profit after the cut: {out[1].profit} {out[2].profit}")
+    check(out[2].limit == 8500, f"most to pay keeps the smallest profit: {out[2].limit}")
+    check(out[1].sure == "sure", "measured odds and steady prices: sure")
+    check(hidden.unsure == 2, f"the missing-price ring and rough-odds sword are unsure: {hidden.unsure}")
+
+    o.unsure = True
+    out, hidden = F.build(rows, o)
+    ring = [out[i] for i in range(1, len(out) + 1) if out[i].name == "Blue Ring"]
+    check(len(ring) == 1 and ring[0].profit == math_floor(2400 * 0.95) - 500 and ring[0].sure == "unsure",
+          "with unsure shown: the ring counts only the priced dust")
+    check("no price" in F.matsText(ring[0], lua.eval("function(id) return 'm' .. id end")), "the material says it has no price")
+    check("no price for" in F.confText(ring[0], lua.eval("function(id) return 'm' .. id end")), "how sure says why")
+
+    o.skill = 150
+    out, hidden = F.build(rows, o)
+    names = [out[i].name for i in range(1, len(out) + 1)]
+    check("Purple Axe" not in names and "Green Helm" in names and hidden.skill == 1, f"skill 150 leaves out ilvl 62: {names}")
+    o.skill = None
+    o.quality = lua.eval("{ epic = true }")
+    out, hidden = F.build(rows, o)
+    check(len(out) == 1 and out[1].name == "Purple Axe" and hidden.quality >= 2, "purple only")
+    o.quality = None
+    o.min = 10000
+    out, _ = F.build(rows, o)
+    check([out[i].name for i in range(1, len(out) + 1)] == ["Purple Axe"], "smallest profit 1g")
+    o.min = 1000
+
+    # live rows over the scan's: the helm went up to 9000, a new axe only the live search found
+    live = lua.eval("""{
+      ["100:0"] = { key = "100:0", id = 100, name = "Green Helm", quality = "uncommon", ilvl = 48, price = 9000, stack = 1, live = true },
+      ["103:5"] = { key = "103:5", id = 103, name = "Purple Axe of Power", quality = "epic", ilvl = 62, price = 1000, stack = 1, live = true },
+    }""")
+    o.override = live
+    out, _ = F.build(rows, o)
+    names = [out[i].name for i in range(1, len(out) + 1)]
+    check(names[0] == "Purple Axe of Power" and "Green Helm" not in names, f"live prices win: {names}")
+    o.override = None
+
+    # the shopping list and what was bought
+    out, _ = F.build(rows, o)
+    l = F.toList(out)
+    qs = [l.queries[i] for i in range(1, len(l.queries) + 1)]
+    check(l.name == "Shard flips" and 'name is "Purple Axe"' in qs, f"the list: {qs}")
+    check(l.want['name is "Green Helm"'] == 1 and l.max['name is "Green Helm"'] == 8500 and l["items"]['name is "Green Helm"'] == 100,
+          "amount, most to pay and item ID")
+    l.scanAt = 5
+    lists = lua.eval('{ { name = "Shard flips", scanAt = 5, want = { [\'name is "Green Helm"\'] = 1 }, got = { [\'name is "Green Helm"\'] = { n = 1 } } } }')
+    gone = F.boughtNames(lists, 5)
+    check(gone["green helm"] is True, "a bought helm is known")
+    check(F.boughtNames(lists, 6)["green helm"] is None, "a newer scan forgets it")
+    _, i = F.save(lists, l)
+    check(i == 1 and lists[1].got is not None, "the same scan keeps what was bought")
+    o.gone = gone
+    out, _ = F.build(rows, o)
+    check("Green Helm" not in [out[i].name for i in range(1, len(out) + 1)], "bought ones drop off")
+
+    # material prices: 30-day usual price, else the scan's; a lesser essence at most a third of its greater
+    usualOf = lua.eval("""function(days) local n = 0 for _ in pairs(days or {}) do n = n + 1 end
+      if n >= 3 then return days.mid, n, 0.8 end end""")
+    days = lua.eval("function(id) if id == 2 then return { 1, 2, 3, mid = 900 } end return {} end")
+    low = lua.eval("function(id) return ({ [1] = 500, [3] = 0 })[id] end")
+    lesser = lua.eval("{ [1] = 2 }")
+    p = F.matPriceWith(1, days, low, 10, usualOf, lesser, True)
+    check(p.price == 300, f"lesser capped at a third of the greater: {p.price}")
+    p = F.matPriceWith(1, days, low, 10, usualOf, lesser, False)
+    check(p.price == 500 and p.days == 0, "cap off: the scan's price")
+    p = F.matPriceWith(2, days, low, 10, usualOf, lesser, True)
+    check(p.price == 900 and p.days >= 3, "the usual price from history")
+    check(F.matPriceWith(3, days, low, 10, usualOf, lesser, True) is None, "no price: nil")
+
+    # the live browse answer as rows
+    entries = lua.eval("""{
+      { itemKey = { itemID = 100, itemLevel = 48, itemSuffix = 0 }, minPrice = 700, totalQuantity = 2 },
+      { itemKey = { itemID = 100, itemLevel = 48, itemSuffix = 0 }, minPrice = 600, totalQuantity = 1 },
+      { itemKey = { itemID = 103, itemLevel = 62, itemSuffix = 5 }, minPrice = 900, totalQuantity = 1 },
+      { itemKey = { itemID = 555, itemLevel = 1, itemSuffix = 0 }, minPrice = 900, totalQuantity = 1 },
+    }""")
+    info = lua.eval("""function(id) return ({ [100] = { "Green Helm", 2, 48, nil, nil, nil, nil, 1, nil, 1 },
+      [103] = { "Purple Axe", 4, 62, nil, nil, nil, nil, 2, nil, 1 } })[id] end""")
+    lrows, loading = F.liveRows(entries, info, lua.eval("function(k) return 'Purple Axe of Power' end"), 1)
+    check(loading == 1 and lrows["100:0"].price == 600 and lrows["103:5"].name == "Purple Axe of Power"
+          and lrows["103:5"].quality == "epic", "live rows: cheapest per version, names, still loading")
+
+    # the sell rule's search: every material by its exact name
+    q = F.matsQuery()
+    check('name is "Large Brilliant Shard"' in q and " or " in q, "the materials' sell rule")
+    return failures
+
+
+def math_floor(x):
+    import math
+    return math.floor(x)
 
 
 def consumables():

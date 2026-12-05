@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Shard flips: a new page that finds gear worth more disenchanted than its price. Each one shows what it disenchants into, what the shards, dust and essences sell for after the auction house's cut, your profit and how sure that is. Filter by smallest profit, quality and what your Enchanting skill can disenchant. Search now checks the auction house live; Buy all profitable goes through them one by one (nothing is bought without your click), and Sell mats takes you to Sell all for the materials. `/eah flips` opens it.
+
 ## v0.37.0 (2026-12-05)
 - Consumables: on the Shopping tab, the Consumables button lists the flasks, elixirs, food, scrolls, weapon stones and potions for you or one of your alts, all of which work together. Pick a character (or any class, spec and level), then Value, Normal or Sweat, and how many hours it should last. Each item shows its price; change any amount. Buy all goes through them one by one, and nothing is bought without your click. `/eah consumables` opens it at the auction house.
 

@@ -243,7 +243,9 @@ end
 
 -- A browse by name, as Blizzard's Search button sends it, keeping the rows of item `id`.
 -- cb({ ok = true, full = all pages came, entries = { { itemKey, minPrice, totalQuantity } } }) or cb({ ok = false }).
--- opts: owner, front, background, confirmEmpty (ask once more before believing "none"), onRetry.
+-- opts: owner, front, background, confirmEmpty (ask once more before believing "none"), onRetry; all (keep every
+-- row, not only item `id`'s) and filters / classes (the quality and item class filters to send, as Blizzard's own
+-- filter menu does: Shard flips' Search now).
 function Q.browse(text, id, opts, cb)
   opts = opts or {}
   local job = { kind = "browse", owner = opts.owner, background = opts.background, onRetry = opts.onRetry,
@@ -252,7 +254,8 @@ function Q.browse(text, id, opts, cb)
   function job.reset() entries, pages = {}, 0 end
   job.reset()
   function job.send()
-    AH().SendBrowseQuery({ searchString = text, minLevel = 0, maxLevel = 0, filters = {}, sorts = browseSorts() })
+    AH().SendBrowseQuery({ searchString = text, minLevel = 0, maxLevel = 0, filters = opts.filters or {},
+      itemClassFilters = opts.classes, sorts = browseSorts() })
   end
   function job.handles(e)
     return e == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or e == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED"
@@ -269,7 +272,7 @@ function Q.browse(text, id, opts, cb)
     end
     for _, r in ipairs(list) do
       local key = r.itemKey
-      if type(key) == "table" and okv(key.itemID) == id then
+      if type(key) == "table" and (opts.all or okv(key.itemID) == id) then
         entries[#entries + 1] = { itemKey = key, minPrice = okv(r.minPrice), totalQuantity = okv(r.totalQuantity) }
       end
     end
