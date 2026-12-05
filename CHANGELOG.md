@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.36.25 (2026-12-05)
 - Gear upgrades before you've picked a spec: the tooltip now follows the gear you wear. A druid in agility gear sees what an item does for Feral, not for Balance and Restoration (and a caster the other way round). Pick your spec any time with /eah up spec.
 
 ## v0.36.24 (2026-12-04)
