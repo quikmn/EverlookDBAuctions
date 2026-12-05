@@ -96,6 +96,7 @@ local function buildListRow(L)
     if not self.index then return end
     ns.db().listSel = self.index
     SH.deleteArmed = nil
+    if ns.consumables then ns.consumables.close() end
     render()
   end)
   b:SetScript("OnDoubleClick", function(self) runList(self.item) end)
@@ -380,6 +381,11 @@ local function makeFrame()
   local imp = UI.button(left, "Import", 76, 22, "small")
   imp:SetPoint("LEFT", new, "RIGHT", 4, 0)
   imp:SetScript("OnClick", function() showText("import") end)
+  -- Consumables (Consumables.lua): flasks, elixirs, food and potions for you or an alt, over the right side
+  local cons = UI.button(left, "Consumables", 92, 22, "small")
+  cons:SetPoint("LEFT", imp, "RIGHT", 4, 0)
+  cons:SetScript("OnClick", function() if ns.shoppingConsumables then ns.shoppingConsumables() end end)
+  UI.tip(cons, "Consumables", "Flasks, elixirs, food, scrolls and potions for you or one of your alts, all of which work together, bought in one go.")
   local sep = UI.line(left, true)
   sep:SetPoint("TOPLEFT", 1, -64)
   sep:SetPoint("TOPRIGHT", -1, -64)
@@ -391,6 +397,7 @@ local function makeFrame()
   local R = UI.panel(CreateFrame("Frame", nil, f), UI.tint(T.surface, PLACE, UI.WASH_INNER), UI.tint(T.edge, PLACE, UI.WASH_EDGE))
   R:SetPoint("TOPLEFT", left, "TOPRIGHT", 8, 0)
   R:SetPoint("BOTTOMRIGHT", -8, 30)
+  f.right = R
   f.needList = {}
   local function needs(w) f.needList[#f.needList + 1] = w; return w end
 
@@ -670,6 +677,14 @@ local function openShopping()
 end
 
 ns.openShopping = openShopping
+
+-- The Consumables panel over the right side of the Shopping tab (Consumables.lua).
+function ns.shoppingConsumables()
+  local f = SH.frame
+  if not (f and f.right and ns.consumables) then return end
+  f.io:Hide()
+  ns.consumables.open(f.right)
+end
 
 -- The other tabs close this one.
 function ns.closeOthers(except)

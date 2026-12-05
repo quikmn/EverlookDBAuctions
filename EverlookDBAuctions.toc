@@ -37,6 +37,8 @@ ListImport.lua
 Shopping.lua
 Buy.lua
 BuyList.lua
+ConsumablesData.lua
+Consumables.lua
 Deals.lua
 Watch.lua
 Market.lua
