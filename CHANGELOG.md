@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.38.1 (2026-12-06)
 - Most profit on the tooltip now weighs disenchanting too, if you're an enchanter with enough skill for the item: "Most profit: Disenchant" (consider disenchanting) when the materials sell for at least 10% and 50 copper more than the best sale, after the auction house's cut. When a disenchant pays only a little more, the note says by how much.
 - Items bound to you no longer show "Most profit: Auction": they can only go to a vendor (or be disenchanted).
 
