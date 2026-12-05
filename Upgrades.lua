@@ -551,11 +551,41 @@ function U.ticked()
   local out = {}
   for _, s in ipairs(U.specs()) do if c.specs[s.key] then out[#out + 1] = s end end
   if #out == 0 then
-    -- none picked: the talent-tree specs (levelling builds only when picked)
-    for _, s in ipairs(U.specs()) do if not s.build then out[#out + 1] = s end end
+    -- none picked: the talent-tree specs (levelling builds only when picked), narrowed to the kind of gear worn
+    local side = U.gearSide()
+    for _, s in ipairs(U.specs()) do
+      if not s.build and (not side or U.sideOf(s) == side) then out[#out + 1] = s end
+    end
+    if #out == 0 then
+      for _, s in ipairs(U.specs()) do if not s.build then out[#out + 1] = s end end
+    end
     return out, true
   end
   return out, false
+end
+
+-- "physical" (melee, tank, ranged) or "spell" (caster, healer).
+function U.sideOf(spec)
+  return (spec.role == "caster" or spec.role == "healer") and "spell" or "physical"
+end
+
+local PHYS = { str = 1, agi = 1, ap = 0.5, rap = 0.5, fap = 0.5 }
+local SPELL = { int = 1, spi = 1, sp = 1, heal = 0.5, mp5 = 1 }
+-- Which side the worn gear leans to, when nothing is picked: a feral druid in agility gear isn't shown what a cloak
+-- does for Balance and Restoration. nil while the gear says little (under 4 points) or is mixed (less than 2 to 1).
+function U.gearSide()
+  local p, s = 0, 0
+  for _, it in pairs(U.worn() or {}) do
+    for k, v in pairs(it.stats or {}) do
+      if type(v) == "number" then
+        if PHYS[k] then p = p + v * PHYS[k] end
+        if SPELL[k] then s = s + v * SPELL[k] end
+      end
+    end
+  end
+  if p >= 4 and p >= 2 * s then return "physical" end
+  if s >= 4 and s >= 2 * p then return "spell" end
+  return nil
 end
 
 function U.setSpecs(keys)

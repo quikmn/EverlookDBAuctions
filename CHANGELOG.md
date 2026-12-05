@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Gear upgrades before you've picked a spec: the tooltip now follows the gear you wear. A druid in agility gear sees what an item does for Feral, not for Balance and Restoration (and a caster the other way round). Pick your spec any time with /eah up spec.
+
 ## v0.36.24 (2026-12-04)
 - "Compare with what I wear: only while holding Shift" now works everywhere: bags, loot and other addons' windows show the item you hover on its own, and Shift shows what you wear beside it. Turn the setting off and the game's own "always compare items" choice is back.
 
