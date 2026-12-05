@@ -1744,26 +1744,98 @@ function ns.sellVerdict(id)
   return "vendor", math.max(0, sell - net), time() - (it[4] or 0) >= STALE, cut
 end
 
+-- Whether the item on this tooltip is bound to you (so it can't go on the auction house): bind on pickup, or a
+-- "Soulbound" line on the tooltip.
+local function tipBound(id, tt)
+  local okI, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, id)
+  if okI and ok(bindType) == 1 then return true end
+  local name = tt and tt.GetName and tt:GetName()
+  if not name then return false end
+  local words = {}
+  for _, w in ipairs({ ITEM_SOULBOUND, ITEM_ACCOUNTBOUND, ITEM_BNETACCOUNTBOUND }) do
+    if type(w) == "string" then words[w] = true end
+  end
+  for i = 1, math.min(6, tt.NumLines and tt:NumLines() or 0) do
+    local fs = _G[name .. "TextLeft" .. i]
+    local text = fs and fs.GetText and ok(fs:GetText())
+    if text and words[text] then return true end
+  end
+  return false
+end
+ns.tipBound = tipBound
+
+-- The best thing to do with an item: "vendor", "auction" or "disenchant", how much more it pays than the next best
+-- (copper, per item), whether a price in it is old, and the AH cut in percent. Like ns.sellVerdict, plus:
+--   * a bound item can't be auctioned, so the auction house is left out;
+--   * with your Enchanting skill high enough for the item (canDE), disenchanting it and selling the materials (after
+--     the AH cut) wins when it pays at least 10% and 50 copper more than the best sale; anything closer stays a sale,
+--     and the 5th value is how much more the disenchant would pay then (for "disenchant only +20s").
+-- nil when nothing is known.
+function ns.sellChoice(id, bound, canDE)
+  local which, diff, stale, cut = ns.sellVerdict(id)
+  local info = { pcall(C_Item.GetItemInfo, id) }
+  local sell = ok(info[1] and info[12])
+  sell = type(sell) == "number" and sell > 0 and sell or nil
+  if bound and which == "auction" or bound and not which then
+    which, diff, stale = sell and "vendor" or nil, 0, false
+  end
+  cut = cut or (tostring(ns.houseOrFaction and ns.houseOrFaction() or ""):match("%-Neutral$") and 15 or 5)
+  if not canDE or not ns.deMaterials then
+    if not which then return nil end
+    return which, diff, stale, cut
+  end
+  local _, value, oldest = ns.deMaterials(id)
+  if not value or value <= 0 then
+    if not which then return nil end
+    return which, diff, stale, cut
+  end
+  local deNet = math.floor(value * (1 - cut / 100))
+  local deStale = (oldest or 0) >= STALE
+  -- what the best sale pays per item
+  local best = sell or 0
+  if which == "auction" then best = best + diff end
+  if deNet >= best * 1.1 and deNet - best >= 50 then
+    return "disenchant", deNet - best, deStale or (which == "auction" and stale) or false, cut
+  end
+  if not which then return nil end
+  return which, diff, stale, cut, deNet > best and (deNet - best) or nil
+end
+
 local function verdictLine(t, id, tt)
   if not db or not tipOn("verdict") then return end
-  local which, diff, stale, cut = ns.sellVerdict(id)
+  -- disenchanting is an option only for an enchanter whose skill is high enough for this item
+  local canDE = false
+  local skill = ns.flips and ns.flips.enchantingSkill and ns.flips.enchantingSkill()
+  if skill then
+    local okI, _, _, _, ilvl = pcall(C_Item.GetItemInfo, id)
+    ilvl = okI and ok(ilvl) or nil
+    canDE = type(ilvl) == "number" and ns.flips.skillFor and skill >= ns.flips.skillFor(ilvl) or false
+  end
+  local which, diff, stale, cut, deMore = ns.sellChoice(id, tipBound(id, tt), canDE)
   if not which then return end
   local stack = tipMultiplier(id, tt)
-  -- "Auction beats vendor  after 5% cut   +1s 97c": how much more the better way pays, per item (or stack)
   -- The top line of our block (the owner's ask: "Most Profit: Vendor / Most Profit: Auction, top most, clearly
-  -- visible"): "Most profit: Auction  +1s 97c", how much more the better way pays after the AH cut, per item (or stack).
-  -- The whole line in the winner's colour (Auction green, Vendor gold) and 7% bigger, so it stands out; an old
-  -- auction price makes it grey.
-  local AUCTION, VENDOR = { 0.36, 0.88, 0.44 }, { 1, 0.82, 0 }
-  local c = stale and Tip.COLOR.stale or (which == "auction" and AUCTION or VENDOR)
+  -- visible"): "Most profit: Auction  +1s 97c", how much more the best way pays (after the AH cut) than the next best,
+  -- per item (or stack). The whole line in the winner's colour (Auction green, Vendor gold, Disenchant purple) and 7%
+  -- bigger, so it stands out; an old price makes it grey.
+  local AUCTION, VENDOR, DISENCHANT = { 0.36, 0.88, 0.44 }, { 1, 0.82, 0 }, { 0.78, 0.55, 1 }
+  local c = stale and Tip.COLOR.stale or (which == "auction" and AUCTION or which == "disenchant" and DISENCHANT or VENDOR)
   local opt = { labelColor = c, color = c, scale = 1.07, stale = stale }
+  if which == "disenchant" then
+    opt.note = "consider disenchanting"
+    t:Line("Most profit: Disenchant", Tip.Money(diff * stack, { sign = true }), opt)
+    return
+  end
   local word = which == "auction" and "Auction" or "Vendor"
+  -- a disenchant that pays a little more, but not enough to bother: said in the note
+  local deNote = deMore and ("disenchant only " .. Tip.Money(deMore * stack, { sign = true })) or nil
   if which == "vendor" and diff <= 0 then
-    -- the AH pays a little more, but not enough to be worth listing it
-    opt.note = "AH not worth it"
+    -- the AH pays a little more, but not enough to be worth listing it (or the item is bound)
+    opt.note = deNote or (not tipBound(id, tt) and "AH not worth it" or nil)
     t:Line("Most profit: Vendor", "", opt)
     return
   end
+  opt.note = deNote
   t:Line("Most profit: " .. word, Tip.Money(diff * stack, { sign = true }), opt)
 end
 
