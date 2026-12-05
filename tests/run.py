@@ -6450,6 +6450,28 @@ def upgrades():
             check(not bad, f"{c} {sp.key}: no negative weights {bad}")
     builds = [d.classes[c].specs[i].key for c in classes for i in range(1, len(d.classes[c].specs) + 1) if d.classes[c].specs[i].build]
     check({"hunter_bm_melee", "paladin_prot_sp", "priest_disc_leveling"} <= set(builds), f"levelling builds: {builds}")
+    # nothing picked: the specs follow the kind of gear worn (a feral druid in agility gear sees no Balance verdicts)
+    gear(950, "INVTYPE_CLOAK", 4, 1, T({"ITEM_MOD_AGILITY_SHORT": 3}), "Agi Cloak")
+    gear(951, "INVTYPE_CHEST", 4, 2, T({"ITEM_MOD_AGILITY_SHORT": 4, "ITEM_MOD_STRENGTH_SHORT": 2}), "Agi Vest")
+    gear(952, "INVTYPE_CLOAK", 4, 1, T({"ITEM_MOD_INTELLECT_SHORT": 3, "ITEM_MOD_SPIRIT_SHORT": 3}), "Int Cloak")
+    side = lua.eval("""function(ids)
+      local w = {}
+      for slot, id in pairs(ids) do local link = "item:" .. id
+        w[slot] = { link = link, id = id, key = id .. ":0", equipLoc = MOCK_GEAR[id][1], stats = ns_up.stats(link, id) } end
+      local cl = ns_up.classData and ns_up.classData("WARRIOR") and UPDATA.classes
+      cl.DRUID = cl.DRUID or { specs = { { key = "balance", name = "Balance", role = "caster" }, { key = "feral", name = "Feral (cat)", role = "melee" },
+        { key = "bear", name = "Feral (bear)", role = "tank" }, { key = "restoration", name = "Restoration", role = "healer" } } }
+      return ns_up.as({ class = "DRUID", worn = w }, function()
+        local s, all = ns_up.ticked(); local k = {}
+        for _, x in ipairs(s) do k[#k + 1] = x.key end
+        table.sort(k); return table.concat(k, ","), all end)
+    end""")
+    keys, allf = side(T({15: 950, 5: 951}))
+    check(keys == "bear,feral" and allf, f"druid in agility gear: feral specs only, got {keys}")
+    keys, _ = side(T({15: 952}))
+    check(keys == "balance,restoration", f"druid in caster gear: caster specs, got {keys}")
+    keys, _ = side(T({}))
+    check(keys == "balance,bear,feral,restoration", f"nothing worn: every spec, got {keys}")
     return failures
 
 
