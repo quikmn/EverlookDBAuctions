@@ -1768,8 +1768,7 @@ ns.tipBound = tipBound
 -- (copper, per item), whether a price in it is old, and the AH cut in percent. Like ns.sellVerdict, plus:
 --   * a bound item can't be auctioned, so the auction house is left out;
 --   * with your Enchanting skill high enough for the item (canDE), disenchanting it and selling the materials (after
---     the AH cut) wins when it pays at least 10% and 50 copper more than the best sale; anything closer stays a sale,
---     and the 5th value is how much more the disenchant would pay then (for "disenchant only +20s").
+--     the AH cut) wins whenever it pays more than the best sale.
 -- nil when nothing is known.
 function ns.sellChoice(id, bound, canDE)
   local which, diff, stale, cut = ns.sellVerdict(id)
@@ -1794,11 +1793,11 @@ function ns.sellChoice(id, bound, canDE)
   -- what the best sale pays per item
   local best = sell or 0
   if which == "auction" then best = best + diff end
-  if deNet >= best * 1.1 and deNet - best >= 50 then
+  if deNet > best then
     return "disenchant", deNet - best, deStale or (which == "auction" and stale) or false, cut
   end
   if not which then return nil end
-  return which, diff, stale, cut, deNet > best and (deNet - best) or nil
+  return which, diff, stale, cut
 end
 
 local function verdictLine(t, id, tt)
@@ -1811,7 +1810,7 @@ local function verdictLine(t, id, tt)
     ilvl = okI and ok(ilvl) or nil
     canDE = type(ilvl) == "number" and ns.flips.skillFor and skill >= ns.flips.skillFor(ilvl) or false
   end
-  local which, diff, stale, cut, deMore = ns.sellChoice(id, tipBound(id, tt), canDE)
+  local which, diff, stale, cut = ns.sellChoice(id, tipBound(id, tt), canDE)
   if not which then return end
   local stack = tipMultiplier(id, tt)
   -- The top line of our block (the owner's ask: "Most Profit: Vendor / Most Profit: Auction, top most, clearly
@@ -1827,15 +1826,12 @@ local function verdictLine(t, id, tt)
     return
   end
   local word = which == "auction" and "Auction" or "Vendor"
-  -- a disenchant that pays a little more, but not enough to bother: said in the note
-  local deNote = deMore and ("disenchant only " .. Tip.Money(deMore * stack, { sign = true })) or nil
   if which == "vendor" and diff <= 0 then
     -- the AH pays a little more, but not enough to be worth listing it (or the item is bound)
-    opt.note = deNote or (not tipBound(id, tt) and "AH not worth it" or nil)
+    opt.note = not tipBound(id, tt) and "AH not worth it" or nil
     t:Line("Most profit: Vendor", "", opt)
     return
   end
-  opt.note = deNote
   t:Line("Most profit: " .. word, Tip.Money(diff * stack, { sign = true }), opt)
 end
 
