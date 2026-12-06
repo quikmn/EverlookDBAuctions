@@ -2674,12 +2674,12 @@ def shared_tooltip():
     lines = show(2589)
     check(any("Most profit: Vendor" in lines[i] and "AH not worth it" in lines[i] for i in range(1, len(lines) + 1)),
           f"AH a hair above vendor: 'Most profit: Vendor', AH not worth it: {list(lines.values())}")
-    # bound: never "Auction"; disenchant (an enchanter's choice) wins at 10% and 50c over the best sale, after the cut
+    # bound: never "Auction"; disenchant (an enchanter's choice) wins whenever it pays more than the best sale, after the cut
     ns.itemFor = lua.eval("function() return { 2000, 5, 1, time() } end")
     which = ns.sellChoice(2589, True, False)[0]
     check(which == "vendor", f"bound: the AH is out: {which}")
     keepDE = ns.deMaterials
-    for gross, want in ((55, "vendor"), (1000, "disenchant")):
+    for gross, want in ((13, "vendor"), (15, "disenchant"), (1000, "disenchant")):
         ns.deMaterials = lua.eval(f"function() return {{}}, {gross}, 0 end")
         r = ns.sellChoice(2589, True, True)
         check(r[0] == want, f"bound, disenchant worth {gross}c vs vendor 13c: {r[0]}")
@@ -2687,7 +2687,13 @@ def shared_tooltip():
     check(ns.sellChoice(2589, True, False)[0] == "vendor", "no Enchanting: no disenchant verdict")
     ns.deMaterials = lua.eval("function() return {}, 60, 0 end")
     r = ns.sellChoice(2589, True, True)
-    check(r[0] == "vendor" and r[4] == 57 - 13, f"disenchant a little more: noted, vendor still wins: {r[0]} {r[4]}")
+    check(r[0] == "disenchant" and r[1] == 57 - 13, f"disenchant a little more: disenchant wins: {r[0]} {r[1]}")
+    # not bound: the auction pays 2000c (1900 after the cut); materials worth a bit more than that win
+    ns.deMaterials = lua.eval("function() return {}, 2010, 0 end")
+    r = ns.sellChoice(2589, False, True)
+    check(r[0] == "disenchant" and r[1] == 1909 - 1900, f"disenchant just above the auction: {r[0]} {r[1]}")
+    ns.deMaterials = lua.eval("function() return {}, 1990, 0 end")
+    check(ns.sellChoice(2589, False, True)[0] == "auction", "disenchant just below the auction: auction")
     ns.deMaterials = keepDE
     ns.itemFor = keepItem
     return failures

@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Most profit on the tooltip now says Disenchant whenever disenchanting pays more than selling (for an enchanter with enough skill for the item), even by a little.
+
 ## v0.38.2 (2026-12-06)
 - /eah consumables works again (it said "unknown command"). Open the auction house first; /eah cons works too.
 
