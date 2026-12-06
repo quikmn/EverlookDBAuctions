@@ -270,6 +270,8 @@ local function build()
   end, { "minimapbutton", "icon" })
   app:Command("sell", "sell", "open Quick sell (auction house open)", function() ns.slash("sell") end, { "selling", "quicksell", "quick" })
   app:Command("shop", "shop", "open Shopping (auction house open)", function() ns.slash("shop") end, { "shopping", "lists" })
+  app:Command("consumables", "consumables", "flasks, elixirs, food and potions for you or an alt, bought in one go (auction house open)",
+    function() ns.slash("consumables") end, { "cons", "consumable", "consumes", "buffs" })
   app:Command("bought", "bought", "your auction house purchases, and a recipe's cost from what you paid (works anywhere)", function()
     if ns.purchases then ns.purchases.toggle() end
   end, { "purchases", "buys", "log" })
