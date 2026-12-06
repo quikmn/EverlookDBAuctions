@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.38.2 (2026-12-06)
 - /eah consumables works again (it said "unknown command"). Open the auction house first; /eah cons works too.
 
 ## v0.38.1 (2026-12-06)
