@@ -18,6 +18,7 @@ EverlookDBAuctions.lua
 Health.lua
 SharedPrices.lua
 Skin.lua
+AHWidth.lua
 ItemTip.lua
 Data.lua
 EnchantData.lua

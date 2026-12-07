@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- The auction house window is wider, so long item names fit in its lists. Set the width you like in the settings (General, "Auction house window width") or with `/eah ahwidth 1100`; 800 is the game's own width.
+
 ## v0.38.4 (2026-12-07)
 - Upgrades for Feral (bear) no longer count a weapon's damage: in Cat and Bear Form only a weapon's stats matter, so a staff or mace with higher damage no longer looks like a bear upgrade.
 

@@ -176,6 +176,15 @@ local function build()
     set = function(v) db().skin = v end,
   })
   app:Setting({
+    key = "ahwidth", type = "number", label = "Auction house window width", chatLabel = "Auction house width",
+    keywords = { "wide", "wider", "width", "size", "names", "window", "auction house", "bigger" },
+    min = 800, max = 1500, step = 10,
+    desc = "Wider gives item names more room in the auction house's lists. 800 is the game's own width.",
+    get = function() return ns.ahWidth and ns.ahWidth.get() or 1000 end,
+    default = 1000,
+    set = function(v) if ns.ahWidth then ns.ahWidth.set(v) end end,
+  })
+  app:Setting({
     key = "compareshift", type = "bool", label = "Compare with what I wear: only while holding Shift",
     chatLabel = "Compare with equipped only with Shift",
     keywords = { "compare", "comparison", "equipped", "wear", "worn", "shift", "tooltip", "gear", "side by side" },
@@ -358,6 +367,7 @@ local function build()
     app:Widget(stack, "reloadafter")
     app:Widget(stack, "minimap")
     app:Widget(stack, "skin")
+    app:Widget(stack, "ahwidth")
     app:Widget(stack, "compareshift")
     UI.Header(stack, "Chat commands")
     UI.Note(stack, "/eah  this window (Home, or the page you used last)\n/eah help  every command in chat\n/eah status  which auction houses have prices, and how old\n/eah feed  the Price Feed (/eah feed off turns it off)\n/eah scan  update prices now (auction house open)\n/eah sell, /eah shop  open Quick sell or Shopping\n/eah rules  the Sell rules: what Sell all posts, and how\n/eah prices  Advanced search, anywhere\n/eah deals  the Deals: cheap auctions in the newest scan\n/eah flips  Shard flips: gear to buy, disenchant and sell as materials\n/eah watch <item>  a price alert when it gets cheap\n/eah where <item>  which of your characters has it, and where\n/eah bought, /eah forsale, /eah income, /eah results, /eah loot  the AH log\n/eah profit  Crafting profit\n/eah up  Gear upgrades (/eah up help for its commands)\n/eah minimap  show or hide the minimap button\n/eah run <list>  run a shopping list\n/eah myprices  your price formulas\n/eah undercut 1s  change a setting (/eah get lists them)\n/eah search <words>  find a setting\nKey Bindings, AddOns: a key for this window")
