@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.38.4 (2026-12-07)
 - Upgrades for Feral (bear) no longer count a weapon's damage: in Cat and Bear Form only a weapon's stats matter, so a staff or mace with higher damage no longer looks like a bear upgrade.
 
 ## v0.38.3 (2026-12-06)
