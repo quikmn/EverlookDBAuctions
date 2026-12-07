@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Upgrades for Feral (bear) no longer count a weapon's damage: in Cat and Bear Form only a weapon's stats matter, so a staff or mace with higher damage no longer looks like a bear upgrade.
+
 ## v0.38.3 (2026-12-06)
 - Most profit on the tooltip now says Disenchant whenever disenchanting pays more than selling (for an enchanter with enough skill for the item), even by a little.
 

@@ -478,6 +478,8 @@ def main():
                     else:
                         out[k] = lv
             out = {k: v for k, v in out.items() if v > 0}
+            if cls == "DRUID":   # forms ignore the weapon's damage: only its stats count
+                out.pop("mhdps", None)
             why = ("no simulation of ours for this level: Forever Leveling BiS' model (MIT)"
                    + (f", met to {anchor[1]}" if top else "")) if up_to < 60 else f"no simulation of ours: {anchor[1] or 'the model'}"
             if role == "tank" and up_to < 60:
