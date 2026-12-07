@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.38.5 (2026-12-07)
 - The auction house window is wider, so long item names fit in its lists. Set the width you like in the settings (General, "Auction house window width") or with `/eah ahwidth 1100`; 800 is the game's own width.
 
 ## v0.38.4 (2026-12-07)
