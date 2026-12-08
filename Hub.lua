@@ -815,6 +815,8 @@ function H.homePage()
     status = function() return H.homeStatus() end,
     badge = function() return H.homeBadge() end,
     rows = {
+      { label = "Search", icon = "search", desc = "Every price in the last scan, anywhere, with filters and your saved searches.",
+        page = true, onClick = function() H.searchPrices("") end },
       { label = "Gold and income", icon = "bars", desc = "Gold on all your characters, income and costs per week.",
         onClick = function()
           if ns.gold and H.open("gold") then return end
@@ -839,7 +841,6 @@ function H.homePage()
       { label = "Shopping lists", icon = "list", desc = "Your lists, ready to buy at the auction house.", shown = has("shopping"),
         onClick = function() H.open("shopping") end },
     },
-    primary = { label = "Search prices", onClick = function() H.searchPrices("") end },
     open = function() H.open() end,
     settings = function() H.open("general") end,
   }
