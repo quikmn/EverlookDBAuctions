@@ -51,3 +51,12 @@ Original project: https://www.curseforge.com/wow/addons/disenchant-helper
 Original work: Copyright (c) 2026 Rakuga
 Disenchantry modifications and additions: Copyright (c) 2026 x_Raven_x
 ```
+
+## Quest data (QuestNeeds.lua)
+
+Which items quests ask you to bring, in the generated `QuestNeeds.lua` (made by EverlookDB's
+`tools/auction_quest_needs.py`), come from:
+- classic-db (CMaNGOS, https://github.com/cmangos/classic-db), GPL-3.0;
+- Efficient Games' EG Link (https://github.com/JIVESCORP/eg-link-output-wowf), licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). Data from Efficient Games; changed by EverlookDB (selected fields,
+  newest build per record, merged with classic-db, only items that trade).

@@ -63,6 +63,8 @@ UpgradesExtras.lua
 UpgradesOptions.lua
 Options.lua
 ProfitWindow.lua
+QuestNeeds.lua
+Quests.lua
 Hub.lua
 Where.lua
 Gold.lua

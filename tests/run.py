@@ -150,6 +150,7 @@ def main() -> int:
     failures += list_import()
     failures += buy_list()
     failures += consumables()
+    failures += quests_tab()
     failures += shard_flips()
     failures += reload_nudge()
     failures += sell_all()
@@ -8010,6 +8011,151 @@ def consumables():
                         if it is None or "F" in it[2] or "q" in it[2]:
                             bad.append(f"{cls} {spec} {lv} {tier} {k}")
     check(not bad, f"a flask or a quest-only item outside Sweat: {bad[:5]}")
+    return failures
+
+
+QUESTS_SETUP = """
+local ns = ...
+MOCK_ITEMS[1015] = "Lean Wolf Flank"; MOCK_ITEMS[4371] = "Bronze Tube"; MOCK_ITEMS[159] = "Refreshing Spring Water"
+MOCK_BAGS[1015] = 3; MOCK_BAGS[4371] = 2
+MOCK_PRICES[1015] = 120; MOCK_PRICES[4371] = 900
+ns.itemFor = function(id) local p = MOCK_PRICES[id]; return p and { p } end
+ns.ITEMDATA = { [159] = { 1 } }   -- a vendor sells Refreshing Spring Water
+ns.QUEST_NEEDS = { [90] = { 1015, 10 }, [2609] = { 4371, 1 }, [16] = { 159, 1 } }
+QUESTS = {
+  { title = "Elwynn Forest", isHeader = true },
+  { title = "Seasoned Wolf Kabobs", questID = 90 },
+  { title = "The Touch of Zanzil", questID = 2609 },
+  { title = "Give Gerard a Drink", questID = 16 },
+}
+OBJ = {}
+C_QuestLog = {
+  GetNumQuestLogEntries = function() return #QUESTS end,
+  GetInfo = function(i) return QUESTS[i] end,
+  GetQuestObjectives = function(id) return OBJ[id] end,
+}
+AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
+TABS, BEGUN = {}, {}
+ns.makeTab = function(name, text, onClick, onBlizzard, place)
+  local t = CreateFrame("Button", name)
+  t:SetText(text)
+  TABS[#TABS + 1] = { tab = t, text = text, onClick = onClick, place = place }
+  return t
+end
+ns.buyList = { begin = function(l, only) BEGUN[#BEGUN + 1] = { list = l, only = only }; return true end }
+"""
+
+
+def quests_tab():
+    """The Quests tab (Quests.lua): the items the quests in your log ask you to bring, with what you have (bags and
+    bank), what's missing and what it costs; the tab says how many are missing; an empty log says so; Buy all
+    missing and a row's Buy hand the list to Buy this list; the setting turns the tab off. QuestNeeds.lua: only
+    items that trade, and Seasoned Wolf Kabobs wants 10 Lean Wolf Flank."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(VENDOR_SETUP, "setup", ns)
+    run(QUESTS_SETUP, "quests setup", ns)
+    for name in ["Skin.lua", "RecipeList.lua", "Quests.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    G = lua.globals()
+    Q = ns.quests
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("quests tab: " + what)
+
+    def seq(t):
+        return [t[i] for i in range(1, len(t) + 1)] if t is not None else []
+
+    log = Q.questLog()
+    check(len(log) == 3 and log[1].id == 90 and log[1].title == "Seasoned Wolf Kabobs", "the quest log, headers left out")
+    rows = seq(Q.rows(log))
+    check(len(rows) == 2, f"Lean Wolf Flank and Bronze Tube; the vendor's water never seen on the AH left out: {[r.id for r in rows]}")
+    wolf = rows[0]
+    check(wolf.id == 1015 and wolf.need == 10 and wolf.have == 3 and wolf.missing == 7 and not wolf.done,
+          f"10 Lean Wolf Flank with 3 in bags: short 7 ({wolf.need} {wolf.have} {wolf.missing})")
+    check(wolf.price == 120 and wolf.cost == 840, f"priced: 120 each, 840 for the 7 missing ({wolf.price} {wolf.cost})")
+    check(seq(wolf.quests) == ["Seasoned Wolf Kabobs"], "the quest it's for")
+    tube = rows[1]
+    check(tube.id == 4371 and tube.done and tube.missing == 0, "enough Bronze Tubes: ticked, at the bottom")
+    n, total = Q.missing(Q.rows(log))
+    check(n == 1 and total == 840, f"one item missing, 840 in all: {n} {total}")
+    check(Q.label(n) == "Quests (1)" and Q.label(0) == "Quests", "the tab's label")
+
+    # the quest's own objective wins over the data's count
+    lua.execute('OBJ[90] = { { text = "Lean Wolf Flank: 3/12", type = "item", numFulfilled = 3, numRequired = 12 } }')
+    r = seq(Q.rows(Q.questLog()))[0]
+    check(r.need == 12 and r.missing == 9, f"the objective's 12 counts: {r.need} {r.missing}")
+    lua.execute("OBJ[90] = nil")
+
+    # two quests wanting the same item: one row, added up
+    both = lua.eval("function(Q) local t = { [90] = { 1015, 10 }, [91] = { 1015, 5 } }; return Q.rows({ { id = 90, title = 'A' }, { id = 91, title = 'B' } }, t) end")(Q)
+    check(len(both) == 1 and both[1].need == 15 and len(both[1].quests) == 2, "the same item for two quests adds up")
+
+    # the tab: made when the auction house opens, says what's missing
+    fire = lua.eval("function(e) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e) end end end")
+    fire("AUCTION_HOUSE_SHOW")
+    tabs = seq(G.TABS)
+    check(len(tabs) == 1 and tabs[0].place == "quests", "the Quests tab is made when the auction house opens")
+    check(tabs[0].tab.text == "Quests (1)", f"the tab says one item is missing: {tabs[0].tab.text}")
+    f = Q.makeFrame()
+    lua.execute("ITEMS_SET = nil")
+    f.list.SetItems = lua.eval("function(_, items) ITEMS_SET = items end")   # the mock can't lay out rows
+    tabs[0].onClick()
+    check(f is not None and f.shown, "clicking the tab shows the list")
+    check(len(Q.state.rows) == 2, "the list's rows")
+    row = Q.buildRow(f.list)
+    Q.fillRow(row, Q.state.rows[1])
+    check("Lean Wolf Flank" in row.name.text and "Seasoned Wolf Kabobs" in row.quest.text, f"a row: {row.name.text} {row.quest.text}")
+    check("3" in row.have.text and "/ 10" in row.have.text, f"have / need: {row.have.text}")
+    check(row.each.text == "120c" and row.cost.text == "840c" and row.buy.shown, f"price and missing cost: {row.each.text} {row.cost.text}")
+    Q.fillRow(row, Q.state.rows[2])
+    check(not row.buy.shown and "you have them" in row.cost.text, "a row you have enough of: no Buy")
+
+    # Buy all missing and one row's Buy go through Buy this list
+    Q.buyAll()
+    b = seq(G.BEGUN)
+    check(len(b) == 1 and b[0].list.name == "Quest items" and b[0].only is None, "Buy all missing starts Buy this list")
+    want = b[0].list.want
+    check(want['name is "Lean Wolf Flank"'] == 7 and want['name is "Bronze Tube"'] is None,
+          "only what's missing, 7 Lean Wolf Flank")
+    db = ns.db()
+    check(db.lists[db.listSel].name == "Quest items", "saved among the shopping lists")
+    Q.buy(Q.state.rows[1])
+    b = seq(G.BEGUN)
+    check(len(b) == 2 and b[1].only == 'name is "Lean Wolf Flank"', "a row's Buy buys just that item")
+
+    # bought: the count drops
+    lua.execute("MOCK_BAGS[1015] = 10")
+    fire("BAG_UPDATE_DELAYED")
+    check(tabs[0].tab.text == "Quests", f"nothing missing: the tab says just Quests ({tabs[0].tab.text})")
+
+    # the empty state
+    lua.execute("QUESTS = {}")
+    Q.refresh()
+    check(len(Q.state.rows) == 0, "no quests: no rows")
+    check(f.list.empty.text == Q.EMPTY and Q.EMPTY == "None of your quests need anything from the auction house right now.",
+          f"the empty state: {f.list.empty.text}")
+
+    # the setting: off, no tab
+    db.questsTab = False
+    Q.apply()
+    check(not tabs[0].tab.shown, "the setting off hides the tab")
+    db.questsTab = None
+    Q.apply()
+    check(tabs[0].tab.shown, "and on brings it back")
+
+    # the generated data: Seasoned Wolf Kabobs wants 10 Lean Wolf Flank; nothing a quest-class item
+    real = lua.table()
+    run((ROOT / "QuestNeeds.lua").read_text(encoding="utf-8"), "QuestNeeds.lua", "EverlookDBAuctions", real)
+    D = real.QUEST_NEEDS
+    check(D[90] is not None and D[90][1] == 1015 and D[90][2] == 10, "Seasoned Wolf Kabobs: 10 Lean Wolf Flank")
+    check(D[2609] is not None and 4371 in seq(D[2609]), "Bronze Tube for The Touch of Zanzil")
+    count = sum(1 for _ in D.keys())
+    check(count > 300, f"hundreds of quests: {count}")
     return failures
 
 

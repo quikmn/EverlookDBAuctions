@@ -254,6 +254,14 @@ local function build()
     set = function(v) db().craft = v end,
     after = function() if ns.craftRefresh then ns.craftRefresh() end end,
   })
+  app:Setting({
+    key = "queststab", type = "bool", label = "Quests tab at the auction house: what your quests need from it",
+    chatLabel = "Quests tab", keywords = { "quest", "quests", "quest log", "objectives", "bring", "tab", "buy" },
+    desc = "Lists the items the quests in your log ask you to bring that the auction house sells, with what you have and what the rest costs. The tab shows how many are missing.",
+    get = function() return db().questsTab ~= false end,
+    set = function(v) db().questsTab = v end,
+    after = function() if ns.quests then ns.quests.apply() end end,
+  })
 
   -- the addon's own commands; the shared ones (help, get, set, search, status, version, feedback) come with the app
   app:StatusLines(function() return ns.statusLines and ns.statusLines() or {} end)
@@ -281,6 +289,8 @@ local function build()
   app:Command("shop", "shop", "open Shopping (auction house open)", function() ns.slash("shop") end, { "shopping", "lists" })
   app:Command("consumables", "consumables", "flasks, elixirs, food and potions for you or an alt, bought in one go (auction house open)",
     function() ns.slash("consumables") end, { "cons", "consumable", "consumes", "buffs" })
+  app:Command("quests", "quests", "what the quests in your log need from the auction house (auction house open)",
+    function() ns.slash("quests") end, { "quest", "questitems" })
   app:Command("bought", "bought", "your auction house purchases, and a recipe's cost from what you paid (works anywhere)", function()
     if ns.purchases then ns.purchases.toggle() end
   end, { "purchases", "buys", "log" })
