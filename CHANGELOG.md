@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Quests: a new tab at the auction house lists what the quests in your log ask you to bring that the auction house sells, like Lean Wolf Flank for Seasoned Wolf Kabobs or a Bronze Tube. Each row shows what you have in your bags and bank, what the quest needs, the price and what the rest costs. The tab says how many are missing ("Quests (2)") as soon as the auction house opens. Buy on a row, or Buy all missing, goes through them one at a time; nothing is bought without your click. `/eah quests` opens it; turn the tab off in the settings (General).
+
 ## v0.38.6 (2026-12-08)
 - The crafting cost box beside the profession window is off. Want it back? Switch on "Crafting cost beside the profession window" in the settings (General). An item's crafting cost still shows in its tooltip.
 
