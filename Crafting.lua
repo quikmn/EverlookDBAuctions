@@ -8,7 +8,7 @@
 --   Shopping list (the button at the bottom of the box) opens a small panel under it: the recipe's materials with a
 --   tick, how many you have and how many to buy. Create list saves the ticked ones as a list named after the recipe
 --   in the Shopping tab (RecipeList.lua has the logic).
---   db.craft = false hides both (Options, General).
+--   Off unless db.craft == true (Options, General: "Crafting cost beside the profession window").
 local _, ns = ...
 local UI = ns.UI
 local R = ns.recipeList
@@ -34,7 +34,7 @@ end
 
 local function enabled()
   local db = ns.db and ns.db()
-  return db and db.craft ~= false
+  return db and db.craft == true
 end
 
 -- The saved lowest price and when it was seen (nil when unknown).
