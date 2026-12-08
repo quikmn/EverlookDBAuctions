@@ -9,6 +9,12 @@
 --   Vendors         sell grey (poor quality) items when a vendor opens (off by default), or /eah up junk
 -- Everything waits while you're in combat where it can (PLAYER_REGEN_ENABLED).
 local ADDON, ns = ...
+
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
 local UI, T = ns.UI, ns.T
 local U = ns.up
 
@@ -206,12 +212,7 @@ function ns.upAsk()
   f:SetPoint("CENTER", 0, 120)
   f:SetFrameStrata("DIALOG")
   f:SetToplevel(true)
-  f:SetClampedToScreen(true)
-  f:SetMovable(true)
-  f:EnableMouse(true)
-  f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  movable(f, { name = "Auctions: spec question" }) -- the family's own mover (EverlookUI 30)
   UI.place(f, "upgrades")
   UI.panel(f, T.bg, T.edgeHi)
   if UI.shadow then UI.shadow(f) end

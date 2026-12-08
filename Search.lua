@@ -24,6 +24,12 @@
 -- `place is bank`. The same words work in /eah where and on the "Where is it?" page.
 
 local ADDON, ns = ...
+
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
 local UI, T = ns.UI, ns.T
 local V = ns.vendor
 local PLACE = T.places.search   -- Advanced search's colour (and its buy panel's): where you are
@@ -2084,20 +2090,19 @@ local function makeHost()
   local d = ns.db and ns.db()
   local pos = d and d.pricesPos
   if pos then h:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else h:SetPoint("CENTER", 0, 40) end
+  if pos then -- a place the game's mover saved by another corner: by its top left from now on
+    local lib = LibStub and LibStub("EverlookUI-1", true)
+    if lib and lib.HoldTopLeft then lib.HoldTopLeft(h) end
+  end
   h:SetFrameStrata("HIGH")
   h:SetToplevel(true)
-  h:SetClampedToScreen(true)
-  h:EnableMouse(true)
-  h:SetMovable(true)
-  -- the title bar on top (and any edge outside the list) moves the window; it stays where you leave it
-  h:RegisterForDrag("LeftButton")
-  h:SetScript("OnDragStart", h.StartMoving)
-  h:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
+  -- the title bar on top (and any edge outside the list) moves the window; it stays where you leave it. The
+  -- family's own mover (EverlookUI 30), never the game's
+  movable(h, { name = "Auctions: Search", onMoved = function(self)
     local p1, _, p2, x, y = self:GetPoint()
     local db = ns.db and ns.db()
     if db then db.pricesPos = { p1, p2, x, y } end
-  end)
+  end })
   local theme = EUI and EUI.MakeTheme and EUI.MakeTheme(T.accent)
   if EUI and EUI.WindowChrome and theme then
     h.eluiTheme = theme

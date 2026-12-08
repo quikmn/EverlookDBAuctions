@@ -27,6 +27,12 @@
 -- canMake, sort, desc, noCraft, pos }); the alts ticked are per character (EverlookAuctionsCharDB.profitAlts =
 -- { [character GUID, as EverlookDB Crafting keys them] = true }). Its settings page is "Crafting cost and profit" in /eah.
 local ADDON, ns = ...
+
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
 local Pr = ns.profit
 local R = ns.recipeList
 local UI = ns.UI
@@ -754,16 +760,12 @@ local function makeFrame()
   f:SetWidth(WIDTH)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
-  f:SetClampedToScreen(true)
-  f:EnableMouse(true)
-  f:SetMovable(true)
-  f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
-  f:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
+  -- moving: the family's own mover (EverlookUI 30). The window is held by its top left corner, so it never jumps
+  -- when its height follows the list
+  movable(f, { name = "Auctions: Crafting profit", onMoved = function(self)
     local p, _, rp, x, y = self:GetPoint()
     settings().pos = { p, rp, x, y }
-  end)
+  end })
   f:EnableMouseWheel(true)
   f:SetScript("OnMouseWheel", function(_, delta)
     W.offset = math.max(0, (W.offset or 0) - delta * 3)
@@ -1036,6 +1038,10 @@ local function makeFrame()
   EUI.CloseOnEscape(f)
   local pos = settings().pos
   if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("CENTER", 0, 40) end
+  if pos then -- a place the game's mover saved by another corner: by its top left from now on
+    local lib = LibStub and LibStub("EverlookUI-1", true)
+    if lib and lib.HoldTopLeft then lib.HoldTopLeft(f) end
+  end
   f:Hide()
   W.frame = f
   W.fillBoxes()

@@ -18,6 +18,12 @@
 -- Settings (General): "reloadhint" on/off, "reloadafter" the age in minutes. Saved in db.nudge.
 local _, ns = ...
 
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
+
 local N = {}
 ns.feedNudge = N
 
@@ -163,10 +169,7 @@ local function make()
   if UI and UI.own then UI.own(f) end
   f:SetSize(230, 22)
   f:SetFrameStrata("HIGH")
-  f:SetClampedToScreen(true)
-  f:SetMovable(true)
   f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  f:RegisterForDrag("LeftButton")
   if UI and UI.panel and T then UI.panel(f, T.surface, T.edge) end
   if UI and UI.line and T then
     local top = UI.line(f, true, T.places.prices, "BORDER")
@@ -196,12 +199,11 @@ local function make()
   f:SetScript("OnClick", function(_, which)
     if which == "RightButton" then N.dismiss() else N.reload() end
   end)
-  f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  f:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
+  -- moving: the family's own mover (EverlookUI 30), never the game's
+  movable(f, { name = "Auctions: newer prices hint", onMoved = function(self)
     local l, t = self:GetLeft(), self:GetTop()
     if l and t then state().pos = { math.floor(l + 0.5), math.floor(t + 0.5) } end
-  end)
+  end })
   f:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
     GameTooltip:SetText("Newer prices may be ready", 1, 1, 1)

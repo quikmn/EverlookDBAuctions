@@ -4,6 +4,12 @@
 -- other (the newest on top), and looting more of the same item while its card is up adds to it.
 --   db.lootCards = false turns them off; db.lootMin = the lowest quality that gets a card (0 Poor .. 4 Epic).
 local _, ns = ...
+
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
 local L = {}
 ns.lootCards = L
 
@@ -196,10 +202,6 @@ function L.move()
     mover = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     mover:SetSize(W, H)
     mover:SetFrameStrata("DIALOG")
-    mover:SetMovable(true)
-    mover:EnableMouse(true)
-    mover:RegisterForDrag("LeftButton")
-    mover:SetClampedToScreen(true)
     if mover.SetBackdrop then
       mover:SetBackdrop({ bgFile = "Interface\Buttons\WHITE8x8", edgeFile = "Interface\Buttons\WHITE8x8", edgeSize = 1 })
       mover:SetBackdropColor(0.2, 0.6, 0.3, 0.35)
@@ -210,9 +212,8 @@ function L.move()
     t:SetPoint("LEFT", 6, 0)
     t:SetPoint("RIGHT", -6, 0)
     t:SetText("Loot cards: drag me\nRight-click: done \194\183 Esc: put back")
-    mover:SetScript("OnDragStart", mover.StartMoving)
-    mover:SetScript("OnDragStop", function(self)
-      self:StopMovingOrSizing()
+    -- moving: the family's own mover (EverlookUI 30), never the game's
+    movable(mover, { name = "Auctions: loot cards", onMoved = function(self)
       local d = db()
       if d and self:GetRight() then
         d.lootPos = { math.floor(self:GetRight() - UIParent:GetRight() + 0.5), math.floor(self:GetTop() - UIParent:GetTop() + 0.5) }
@@ -221,7 +222,7 @@ function L.move()
       local x, y = anchorXY()
       self:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
       layout()
-    end)
+    end })
     mover:SetScript("OnMouseUp", function(self, button) if button == "RightButton" then self:Hide() end end)
     -- Escape: the cards go back to where they were before Move cards, and moving ends (every other key reaches the game)
     local EUI = LibStub and LibStub("EverlookUI-1", true)
