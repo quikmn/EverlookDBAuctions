@@ -1,7 +1,6 @@
 # EverlookDB Auctions
 
 ## Unreleased
-
 - Has its own page in the EverlookDB window (/edb): how fresh your prices are, and Gold and income, Looted today, Gear upgrades, Crafting profit, Deals and Shopping lists in one click, with Search prices right there.
 
 ## v0.39.1 (2026-12-08)
