@@ -48,10 +48,10 @@
 -- for the window. UI.RegisterWindow(frame, { title = "Name" or fn(frame), icon = ..., noTaskbar = true }) adds to or
 -- changes that; UI.apps lists every app made by this copy or a later one (name, slash, pages for a Start menu).
 --
--- The home (EverlookUI 19): UI.Family lists every EverlookDB addon, UI.AddonState says which are installed, and
+-- The home (EverlookUI 19, 20): UI.Family lists every EverlookDB addon, UI.AddonState says which are installed, and
 -- UI.RegisterHomePage hands an addon's page (status line, one-click rows, one gold button) to the /edb window.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 19
+local MAJOR, MINOR = "EverlookUI-1", 20
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -5270,7 +5270,8 @@ function UI.HomeView(parent, opts)
 	v.card = card
 	v.rows = {}
 
-	local primary = UI.Button(v, "", function() if v.primaryFn then v.primaryFn() end end, 180, "accent")
+	-- after a click the page redraws, so a label that follows state ("Done moving") is right
+	local primary = UI.Button(v, "", function() if v.primaryFn then v.primaryFn(); v:Refresh() end end, 180, "accent")
 	v.primary = primary
 	local links = {}
 	v.links = links
@@ -5325,6 +5326,7 @@ function UI.HomeView(parent, opts)
 			if self.fn then
 				local ok, err = pcall(self.fn)
 				if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(err) end end
+				v:Refresh()
 			end
 		end)
 		v.rows[i] = r
