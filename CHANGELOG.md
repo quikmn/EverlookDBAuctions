@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.43.2 (2026-12-08)
 - Gear upgrades: an item you bought is no longer recommended again while it waits in your mailbox or bags, not even a second copy for your other ring or trinket slot.
 
 ## v0.43.1 (2026-12-08)
