@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.38.6 (2026-12-08)
 - The crafting cost box beside the profession window is off. Want it back? Switch on "Crafting cost beside the profession window" in the settings (General). An item's crafting cost still shows in its tooltip.
 
 ## v0.38.5 (2026-12-07)
