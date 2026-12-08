@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- In /edb, Search is now the first tab of Auctions and the page it opens on: every price from the last scan, with filters and your saved searches, wherever you are.
+
 ## v0.43.2 (2026-12-08)
 - Gear upgrades: an item you bought is no longer recommended again while it waits in your mailbox or bags, not even a second copy for your other ring or trinket slot.
 

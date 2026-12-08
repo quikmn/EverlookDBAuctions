@@ -4426,9 +4426,10 @@ def home_page():
     if page is None:
         return failures
     labels = [page.rows[i].label for i in range(1, len(page.rows) + 1)]
-    check(labels == ["Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists"],
+    check(labels == ["Search", "Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists"],
           f"the rows: {labels}")
-    check(page.primary.label == "Search prices", f"the gold button: {page.primary.label}")
+    check(page.primary is None, "no Search prices link: Search is the first tab")
+    check(page.rows[1].page is True, "Search is the page shown when you open Auctions")
     check(UI.HomePageOf("EverlookDBAuctions").title == "Auctions", "the short name from the family")
 
     # status and badge from the price age
@@ -4453,29 +4454,29 @@ def home_page():
     ns.app = G.HUB_APP
     H.ready = True
     ns.purchases = lua.table()
-    want = ["log", "log", "gear", "crafts", "deals", "shopping"]
+    want = ["search", "log", "log", "gear", "crafts", "deals", "shopping"]
     for i, pid in enumerate(want, 1):
         page.rows[i].onClick()
         check(G.HUB_APP.current == pid, f"{labels[i - 1]} opens {pid} ({G.HUB_APP.current})")
-    page.rows[1].onClick()
+    page.rows[2].onClick()
     check(ns.purchases.mode == "income", "Gold and income without the Gold page: the AH log's Income")
     ns.gold = lua.table()
     G.HUB_APP.sections.gold = lua.table()
-    page.rows[1].onClick()
-    check(G.HUB_APP.current == "gold", f"Gold and income: the Gold page ({G.HUB_APP.current})")
     page.rows[2].onClick()
+    check(G.HUB_APP.current == "gold", f"Gold and income: the Gold page ({G.HUB_APP.current})")
+    page.rows[3].onClick()
     check(ns.purchases.mode == "looted", "Looted today: the AH log's Looted")
-    page.primary.onClick()
-    check(G.HUB_APP.current == "search", f"Search prices: Advanced search ({G.HUB_APP.current})")
+    page.rows[1].onClick()
+    check(G.HUB_APP.current == "search", f"Search: Advanced search ({G.HUB_APP.current})")
     page.settings()
     check(G.HUB_APP.current == "general", f"Settings: General ({G.HUB_APP.current})")
     G.HUB_APP.sections.deals = None
-    check(not page.rows[5].shown(), "Deals hidden when the page isn't there")
-    check(page.rows[6].shown(), "Shopping lists shown")
+    check(not page.rows[6].shown(), "Deals hidden when the page isn't there")
+    check(page.rows[7].shown(), "Shopping lists shown")
     ns.deals = lua.eval("{ list = { {}, {}, {} }, countText = function(n) return n .. ' deals' end }")
-    check(page.rows[5].value() == "3 deals", f"Deals value: {page.rows[5].value()}")
+    check(page.rows[6].value() == "3 deals", f"Deals value: {page.rows[6].value()}")
     ns.purchases.lootToday = lua.eval("function() return 4, 100, 5 end")
-    check(page.rows[2].value() == "4 items", f"Looted today value: {page.rows[2].value()}")
+    check(page.rows[3].value() == "4 items", f"Looted today value: {page.rows[3].value()}")
     return failures
 
 
