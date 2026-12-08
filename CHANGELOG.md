@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.42.0 (2026-12-08)
 - Crafting profit names the EverlookDB Crafting plan your recipes go to, when you have more than one.
 
 ## v0.41.0 (2026-12-08)
