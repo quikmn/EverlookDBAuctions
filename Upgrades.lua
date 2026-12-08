@@ -1469,6 +1469,13 @@ function U.collect(spec, onDone, sync, who)
     local okB, w2, h2 = pcall(U.withBought, worn, spec)
     if okB and w2 then worn, have = w2, h2 or {} end
   end
+  -- an item you bought and haven't put on yet is never recommended again (not even a second copy for the other
+  -- finger or trinket slot): it shows as bought in its slot instead
+  local skipIds = {}
+  if not ctx then
+    local okW, waiting = pcall(U.boughtWaiting, U.readWorn())
+    for _, b in ipairs(okW and waiting or {}) do skipIds[b.id] = true end
+  end
   local maxPrice, minPct = filters()
   local clock = debugprofilestop or function() return 0 end
   local function batch()
@@ -1477,7 +1484,9 @@ function U.collect(spec, onDone, sync, who)
     while mine.i <= #keys do
       local key = keys[mine.i]
       mine.i = mine.i + 1
-      pcall(consider, r, key, scan.rows[key], spec, worn, maxPrice, minPct)
+      if not skipIds[tonumber(tostring(key):match("^(%d+)") or "")] then
+        pcall(consider, r, key, scan.rows[key], spec, worn, maxPrice, minPct)
+      end
       n = n + 1
       if not sync and (n >= 400 or (n % 25 == 0 and clock() - start > 3)) then break end
     end

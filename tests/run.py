@@ -7106,6 +7106,19 @@ def upgrades_tab():
     V.render()
     check(F.optNote.text.startswith("You bought ") and "in your mailbox" in F.optNote.text, f"the panel says so: {F.optNote.text}")
     check(U.result.count == 1, f"it isn't counted in the summary any more: {U.result.count}")
+    # a ring you bought isn't recommended again for the other finger (the same item twice read as "it forgot")
+    gear(240, "INVTYPE_FINGER", 4, 1, T({"ITEM_MOD_INTELLECT_SHORT": 9, "ITEM_MOD_SPIRIT_SHORT": 6}), "Jacinth Circle")
+    lua.execute('DB.scans[1].rows["240:0"] = "9000,9000,9000,3,3,,,,,,,"')
+    V.refresh()
+    check(U.result.slots.finger.best is not None and U.result.slots.finger.best.id == 240, "before buying: the ring is recommended")
+    ns.onBought(lua.eval("{ id = 240, q = 1, c = 9000, t = time() }"))
+    V.refresh()
+    rb = U.result.slots.finger.best
+    check(rb is None or rb.id != 240, "after buying one: the same ring isn't recommended for the other finger")
+    check(U.result.slots.finger.have is not None and U.result.slots.finger.have.id == 240, "the rings slot knows you bought it")
+    lua.execute('DB.scans[1].rows["240:0"] = nil')
+    lua.execute("local c = EverlookAuctionsCharDB.up; for i = #c.bought, 1, -1 do if c.bought[i].id == 240 then table.remove(c.bought, i) end end")
+    V.refresh()
     # a consumable or a material bought is no gear
     check(U.noteBought(lua.eval("{ id = 99999, q = 1, c = 10 }")) is None, "only gear is remembered")
     # something better than what you bought is listed: recommended, measured against the bought one
