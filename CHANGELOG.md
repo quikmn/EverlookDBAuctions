@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.43.3 (2026-12-08)
 - In /edb, Search is now the first tab of Auctions and the page it opens on: every price from the last scan, with filters and your saved searches, wherever you are.
 
 ## v0.43.2 (2026-12-08)
