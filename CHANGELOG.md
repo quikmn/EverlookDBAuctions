@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Crafting profit names the EverlookDB Crafting plan your recipes go to, when you have more than one.
+
 ## v0.41.0 (2026-12-08)
 - Every window has the same slim title bar: drag it, or any empty space, to move the window; the gear and close sit on the right. The main window's pages start a little higher, with no wasted room at the top.
 

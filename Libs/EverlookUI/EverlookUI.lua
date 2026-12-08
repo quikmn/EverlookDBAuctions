@@ -54,8 +54,11 @@
 -- The title bar (EverlookUI 23): every window of ours has the same thin strip across its top (UI.TitleBar): its icon
 -- and name on the left, gear and close on the right; it drags the window. App windows and dialogs get it themselves;
 -- an addon's own windows call UI.TitleBar(frame, { title, icon, onGear }) and start their content UI.TITLEBAR_H down.
+--
+-- Scroll bars (EverlookUI 24): UI.ScrollBar(holder, { state, set, page }) is the page scroll's slim bar for anything that
+-- scrolls (a list that scrolls by rows): drag the thumb, click the track to jump a page.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 23
+local MAJOR, MINOR = "EverlookUI-1", 24
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -1960,12 +1963,13 @@ local function OuterScroll(frame)
 	end
 end
 
--- A scroll bar for `scroll` (a ScrollFrame showing `child`), parented to `holder`; the caller anchors it.
--- Drag the thumb with the left mouse button, or click the track above or below it to jump a page.
--- Offsets are whole pixels, so text never lands between pixels and blurs. The wheel scrolls by `step`.
--- With `onlyWhile` given, the wheel scrolls this area only while onlyWhile() is true (a text area you
--- are typing in) and otherwise scrolls the page around it, as it also does once this area is at its end.
-local function AttachScrollBar(scroll, child, holder, step, onlyWhile)
+-- A slim scroll bar for anything that scrolls (EverlookUI 24): a ScrollFrame (AttachScrollBar below) or a list that
+-- scrolls by rows. opts.state() -> position, max, share (the part of the content in view, 0 to 1); opts.set(position)
+-- scrolls there; opts.page() -> how far a click on the track jumps. bar:Update() redraws it; it hides itself while
+-- nothing scrolls. Drag the thumb with the left mouse button, or click the track above or below it to jump a page.
+-- The caller anchors it (UI.SCROLLBAR_W wide) and calls Update when the content or the position changes.
+UI.SCROLLBAR_W = BAR_W
+function UI.ScrollBar(holder, opts)
 	local T = ThemeOf(holder)
 	local track = CreateFrame("Frame", nil, holder)
 	track:SetWidth(BAR_W)
@@ -1982,32 +1986,19 @@ local function AttachScrollBar(scroll, child, holder, step, onlyWhile)
 	thumbTex:SetPoint("BOTTOM", thumb, "BOTTOM", 0, 0)
 	thumbTex:SetWidth(6)
 	thumbTex:SetVertexColor(T.muted[1], T.muted[2], T.muted[3], 0.55)
+	track.thumb = thumb
 	track:Hide()
 
-	local function maxScroll()
-		return math.max(0, math.floor(child:GetHeight() - scroll:GetHeight() + 0.5))
-	end
-	local function update()
-		local viewH, contentH, m = scroll:GetHeight(), child:GetHeight(), maxScroll()
-		if scroll:GetVerticalScroll() > m then scroll:SetVerticalScroll(m) end
-		if m <= 0 or not scroll:IsShown() then track:Hide() return end
-		local trackH = track:GetHeight()
-		local h = math.min(trackH, math.max(30, trackH * viewH / contentH))
+	function track:Update()
+		local pos, m, share = opts.state()
+		pos, m = tonumber(pos) or 0, tonumber(m) or 0
+		if m <= 0 then self:Hide() return end
+		local trackH = self:GetHeight() or 0
+		local h = math.min(trackH, math.max(30, trackH * math.min(1, tonumber(share) or 1)))
 		thumb:SetHeight(h)
 		thumb:ClearAllPoints()
-		thumb:SetPoint("TOP", track, "TOP", 0, -(trackH - h) * scroll:GetVerticalScroll() / m)
-		track:Show()
-	end
-	local function setScroll(v)
-		ClosePopup() -- an open dropdown list would be left behind
-		scroll:SetVerticalScroll(math.min(maxScroll(), math.max(0, math.floor(v + 0.5))))
-		update()
-	end
-	-- Scrolls by `delta` pixels; false when it was already at that end.
-	function scroll:ScrollBy(delta)
-		local before = self:GetVerticalScroll()
-		setScroll(before + delta)
-		return self:GetVerticalScroll() ~= before
+		thumb:SetPoint("TOP", self, "TOP", 0, -(trackH - h) * math.max(0, math.min(1, pos / m)))
+		self:Show()
 	end
 
 	local function hover(on) thumbTex:SetVertexColor(T.muted[1], T.muted[2], T.muted[3], on and 0.85 or 0.55) end
@@ -2021,7 +2012,7 @@ local function AttachScrollBar(scroll, child, holder, step, onlyWhile)
 	thumb:SetScript("OnMouseDown", function(self, button)
 		if button ~= "LeftButton" then return end
 		local _, y = GetCursorPosition()
-		self.dragging = { y = y / self:GetEffectiveScale(), start = scroll:GetVerticalScroll() }
+		self.dragging = { y = y / self:GetEffectiveScale(), start = (opts.state()) or 0 }
 		hover(true)
 	end)
 	thumb:SetScript("OnMouseUp", stopDrag)
@@ -2032,17 +2023,56 @@ local function AttachScrollBar(scroll, child, holder, step, onlyWhile)
 		if not IsMouseButtonDown("LeftButton") then stopDrag(self) return end
 		local _, y = GetCursorPosition()
 		y = y / self:GetEffectiveScale()
-		local room = track:GetHeight() - self:GetHeight()
-		if room > 0 then setScroll(d.start + (d.y - y) * maxScroll() / room) end
+		local room = (track:GetHeight() or 0) - (self:GetHeight() or 0)
+		local _, m = opts.state()
+		if room > 0 and (tonumber(m) or 0) > 0 then opts.set(d.start + (d.y - y) * m / room) end
 	end)
 	track:EnableMouse(true)
 	track:SetScript("OnMouseDown", function(self, button)
 		if button ~= "LeftButton" then return end
 		local _, y = GetCursorPosition()
 		y = y / self:GetEffectiveScale()
-		local page = math.max(step, scroll:GetHeight() - 40)
-		setScroll(scroll:GetVerticalScroll() + (y < thumb:GetBottom() and page or -page))
+		local pos = opts.state() or 0
+		local page = opts.page and opts.page() or 1
+		opts.set(pos + (y < (thumb:GetBottom() or 0) and page or -page))
 	end)
+	return track
+end
+
+-- A scroll bar for `scroll` (a ScrollFrame showing `child`), parented to `holder`; the caller anchors it.
+-- Drag the thumb with the left mouse button, or click the track above or below it to jump a page.
+-- Offsets are whole pixels, so text never lands between pixels and blurs. The wheel scrolls by `step`.
+-- With `onlyWhile` given, the wheel scrolls this area only while onlyWhile() is true (a text area you
+-- are typing in) and otherwise scrolls the page around it, as it also does once this area is at its end.
+local function AttachScrollBar(scroll, child, holder, step, onlyWhile)
+	local track
+	local function maxScroll()
+		return math.max(0, math.floor((child:GetHeight() or 0) - (scroll:GetHeight() or 0) + 0.5))
+	end
+	local function update()
+		local m = maxScroll()
+		if scroll:GetVerticalScroll() > m then scroll:SetVerticalScroll(m) end
+		if m <= 0 or not scroll:IsShown() then track:Hide() return end
+		track:Update()
+	end
+	local function setScroll(v)
+		ClosePopup() -- an open dropdown list would be left behind
+		scroll:SetVerticalScroll(math.min(maxScroll(), math.max(0, math.floor(v + 0.5))))
+		update()
+	end
+	track = UI.ScrollBar(holder, {
+		state = function()
+			return scroll:GetVerticalScroll(), maxScroll(), (scroll:GetHeight() or 0) / math.max(1, child:GetHeight() or 1)
+		end,
+		set = setScroll,
+		page = function() return math.max(step, (scroll:GetHeight() or 0) - 40) end,
+	})
+	-- Scrolls by `delta` pixels; false when it was already at that end.
+	function scroll:ScrollBy(delta)
+		local before = self:GetVerticalScroll()
+		setScroll(before + delta)
+		return self:GetVerticalScroll() ~= before
+	end
 
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
