@@ -107,6 +107,17 @@ local function queueAPI()
 end
 W.queueAPI = queueAPI
 
+-- The crafting plan the queue calls use (EverlookDB Crafting API v10 keeps several plans, one open): "crafting plan
+-- "Tailoring"" when there is more than one, else "crafting queue", so it's never hidden where a click puts a recipe.
+function W.queueName()
+  local api = rawget(_G, "EverlookCraftAPI")
+  local p = api and (tonumber(api.version) or 0) >= 10 and type(api.queuePlan) == "function" and try(api.queuePlan)
+  if type(p) == "table" and (tonumber(p.plans) or 1) > 1 and type(p.name) == "string" then
+    return ("crafting plan \"%s\""):format(p.name)
+  end
+  return "crafting queue"
+end
+
 -- How many crafts of a row are planned: queued in EverlookDB Crafting (by its recipe), else typed here.
 function W.planned(r)
   local q = queueAPI()
@@ -446,8 +457,8 @@ local function rowTooltip(self)
   end
   if queueAPI() and r.rid then
     local n = W.planned(r)
-    GameTooltip:AddLine(n and ("In your crafting queue: %d. Change the box to queue more or fewer (0 takes it off)."):format(n)
-      or "Click: queue 5 in your crafting queue (EverlookDB Crafting); type another number in its box.", 0.55, 0.55, 0.55, true)
+    GameTooltip:AddLine(n and ("In your %s: %d. Change the box to queue more or fewer (0 takes it off)."):format(W.queueName(), n)
+      or ("Click: queue 5 in your %s (EverlookDB Crafting); type another number in its box."):format(W.queueName()), 0.55, 0.55, 0.55, true)
     GameTooltip:AddLine("Shift-click links the item.", 0.55, 0.55, 0.55, true)
   else
     GameTooltip:AddLine("Type how many crafts in its box to plan them. Shift-click links the item.", 0.55, 0.55, 0.55, true)
@@ -1120,11 +1131,12 @@ function W.queueFooter(q)
   end
   W.picks = {}
   if crafts == 0 then
-    f.sum:SetText("Click a recipe to queue 5, or type how many in its box. The queue is shared with EverlookDB Crafting.")
+    f.sum:SetText(("Click a recipe to queue 5 in your %s, or type how many in its box. It's shared with EverlookDB Crafting."):format(W.queueName()))
     f.sum:SetTextColor(rgba(T.muted))
   else
     local a = unknown > 0 and "≈ " or ""
-    f.sum:SetText(("Crafting queue: %d %s, %d %s.  Cost %s%s, profit %s%s%s%s"):format(recipes, recipes == 1 and "recipe" or "recipes",
+    local qn = W.queueName():gsub("%%", "%%%%") -- a plan's name is text, not a format
+    f.sum:SetText((qn:sub(1, 1):upper() .. qn:sub(2) .. ": %d %s, %d %s.  Cost %s%s, profit %s%s%s%s"):format(recipes, recipes == 1 and "recipe" or "recipes",
       crafts, crafts == 1 and "craft" or "crafts", a, ns.money(cost), a, (profit < 0 and "-" or "+") .. ns.money(math.abs(profit)),
       paid and (" |cff" .. hex(PAID) .. "at what you paid|r") or "",
       unknown > 0 and (" (%d without a price)"):format(unknown) or "") .. W.nudge(seen))

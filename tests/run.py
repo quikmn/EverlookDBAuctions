@@ -5849,6 +5849,13 @@ def profit_queue():
     bag.crafts.scripts.OnTextChanged(bag.crafts, True)
     check(G.QUEUE[1].n == 8, f"typing sets the queue: {G.QUEUE[1].n}")
     check("Crafting queue: 1 recipe, 8 crafts" in f.sum.text, f"the queue line: {f.sum.text}")
+    # EverlookDB Crafting with several plans (API v10): the line names the open plan
+    lua.execute("""EverlookCraftAPI.version = 10
+      EverlookCraftAPI.queuePlan = function() return { id = 2, name = "Fake: 100%", n = 1, plans = 3 } end""")
+    W.render()
+    check('Crafting plan "Fake: 100%": 1 recipe, 8 crafts' in f.sum.text, f"the plan line: {f.sum.text}")
+    lua.execute("EverlookCraftAPI.version = 8; EverlookCraftAPI.queuePlan = nil")
+    W.render()
     # another addon (Crafting's window, a craft) changes the queue: the box follows
     lua.execute("EverlookCraftAPI.queueSet(2, 3)")
     check(bag.crafts.text == "3", f"the box follows the queue: {bag.crafts.text}")
