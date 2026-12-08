@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.43.4 (2026-12-08)
 - Windows no longer jump when you drag them. Search, the AH log, Crafting profit and Gear upgrades follow your mouse and stay where you put them, also when their list gets longer or shorter afterwards.
 
 ## v0.43.3 (2026-12-08)
