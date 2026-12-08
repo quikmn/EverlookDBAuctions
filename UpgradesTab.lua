@@ -12,7 +12,7 @@
 --             slots, which fills in by itself when the scan is done; "Reading the last scan" while it is scored
 --   slots     the paper doll: per slot the best upgrade within the max price; click one for its other options
 --   options   the slot's upgrades, best first ("BEST" on the first); right-click finds it in Buy, Shift-click links it
---   summary   "Best upgrade in every slot: N items for <total>" and the gold Make shopping list (the Shopping tab's
+--   summary   "Best upgrade in every slot: N items for <total>" and the gold Add to shopping list (the Shopping tab's
 --             lists, Shopping.lua)
 -- Scoring runs in small batches over frames (Upgrades.lua) and waits while you're in combat.
 local ADDON, ns = ...
@@ -829,10 +829,10 @@ local function make(parent)
   f.opts:SetPoint("BOTTOMRIGHT", -3, 4)
 
   -- summary and the one gold button
-  f.make = UI.button(f, "Make shopping list", 150, 26, "primary")
+  f.make = UI.button(f, "Add to shopping list", 150, 26, "primary")
   f.make:SetPoint("BOTTOMRIGHT", -10, 10)
   f.make:SetScript("OnClick", function() V.makeList() end)
-  UI.tip(f.make, "Make a shopping list", "Saves the best upgrade of every slot as a list in the Shopping tab, to search and buy one by one.")
+  UI.tip(f.make, "Add to shopping list", "Saves the best upgrade of every slot as a list in the Shopping tab, to search and buy one by one.")
   -- read again now (it also does by itself after a price update, a gear change or items that were loading)
   f.refresh = UI.button(f, "Refresh", 80, 26)
   f.refresh:SetPoint("RIGHT", f.make, "LEFT", -8, 0)
@@ -1054,8 +1054,7 @@ function V.makeList()
   if not l then return end
   for i, x in ipairs(d.lists) do if x == l then d.listSel = i end end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
-  setStatus(("%s list %s with %d items. In the Shopping tab, Buy this list buys them one by one."):format(isNew and "Made the" or "Updated the",
-    plain(name), #rows), GOOD)
+  setStatus(ns.shoppingSaid(#rows, plain(name), not isNew) .. " In the Shopping tab, Buy this list buys them one by one.", GOOD)
 end
 
 ---------------------------------------------------------------------------------------------------------------------

@@ -262,14 +262,14 @@ local function makeFrame()
   f.note:SetWidth(W - PAD * 2)
 
   f.shop = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  f.shop:SetSize(120, 22)
-  f.shop:SetText("Shopping list")
+  f.shop:SetSize(150, 22)
+  f.shop:SetText("Add to shopping list")
   f.shop:SetScript("OnClick", function()
     if C.list and C.list:IsShown() then C.list:Hide() else openList() end
   end)
   f.shop:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Shopping list", 1, 1, 1)
+    GameTooltip:SetText("Add to shopping list", 1, 1, 1)
     GameTooltip:AddLine("Pick the materials to buy and save them as a list in the auction house's Shopping tab.",
       nil, nil, nil, true)
     GameTooltip:Show()
@@ -531,8 +531,7 @@ local function createList()
     return
   end
   db.listSel = i
-  L.status:SetText(("%s \"%s\" in the auction house's Shopping tab, %d items."):format(new and "Saved as" or "Updated",
-    l.name, #l.queries))
+  L.status:SetText(ns.shoppingSaid(#l.queries, l.name, not new))
   L.status:SetTextColor(unpack(GOOD))
   if ns.shoppingRefresh then ns.shoppingRefresh() end
 end
@@ -601,8 +600,8 @@ local function makeList()
   L.totalNote:SetPoint("RIGHT", L.total, "LEFT", -6, 0)
 
   L.create = CreateFrame("Button", nil, L, "UIPanelButtonTemplate")
-  L.create:SetSize(110, 22)
-  L.create:SetText("Create list")
+  L.create:SetSize(150, 22)
+  L.create:SetText("Add to shopping list")
   L.create:SetScript("OnClick", createList)
   L.status = text(L, "GameFontHighlightSmall")
   L.status:SetWordWrap(true)

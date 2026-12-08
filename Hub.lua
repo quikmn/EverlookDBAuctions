@@ -401,7 +401,7 @@ local function buildHome(holder)
   local cards = {
     { "income", "bars", "Gold and income", function() if ns.gold and H.open("gold") then return end
       if ns.purchases then ns.purchases.mode = "income" end; H.open("log") end },
-    { "loot", "bag", "Loot", function() if ns.purchases then ns.purchases.mode = "looted" end; H.open("log") end },
+    { "loot", "bag", "Looted today", function() if ns.purchases then ns.purchases.mode = "looted" end; H.open("log") end },
     { "favor", "star", "Merchant's Favor", function() H.open("favor") end },
     { "gear", "sword", "Gear upgrades", function() H.open("gear") end },
     { "crafts", "hammer", "Crafting profit", function() H.open("crafts") end },
@@ -523,11 +523,11 @@ local function fillHome()
     home.cards.crafts:Set("Recipes you know that sell for more than they cost", "Open each profession window once so the addon knows them")
   end
 
-  -- your characters: gold on all of them (Where.lua), and the "Where is it?" search
+  -- your characters: gold on all of them (Where.lua), and the Characters page's search
   local l1g, l2g = nil, nil
   if ns.where and ns.where.goldLines then l1g, l2g = ns.where.goldLines(3) end
   home.cards.chars:Set(l1g and ("Gold: " .. l1g) or "Gold and items on every character",
-    l2g or "Where is it? finds any item on any of them")
+    l2g or "Find any item on any of them")
 end
 H.fillHome = fillHome
 
@@ -739,7 +739,7 @@ function H.addPages(a)
   if ns.deLog and ns.deLog.page then ns.deLog.page(a, EUI) end
   -- Shard flips (Flips.lua): gear worth more disenchanted than its price
   if ns.flips and ns.flips.page then ns.flips.page(a, EUI) end
-  -- Where is it? (Where.lua): what your characters have, and their gold
+  -- Characters (Where.lua): what your characters have, and their gold
   if ns.where and ns.where.page then ns.where.page(a, EUI) end
   -- open on the page used last (never Gear upgrades by itself)
   local d = db()

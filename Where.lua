@@ -1,7 +1,7 @@
 -- EverlookDB Auctions: what your characters have, for the player (Inventory.lua keeps it).
 --   Tooltip   one line on every item tooltip: "You have 52  Mara 40 (bank) · Thorn 12 (mail)", the total on the
 --             right; holding Shift lists each character with its places. Tooltips setting "tiphave" turns it off.
---   Where is it?   a page of the main window: a search in the query language over everything your characters on this
+--   Characters     a page of the main window: a search in the query language over everything your characters on this
 --             realm have (`have gt 20 and name has cloth`, `char is Mara`, `place is bank`), each item with who has it
 --             where, and your gold per character. /eah where <item or query> answers in chat and opens the page.
 --   Home      the "Your characters" card: gold on all of them (Hub.lua draws it from W.goldLines).
@@ -192,7 +192,7 @@ function W.say(query, max)
     local r = out[i]
     print(("  %s  %s: %s"):format(r.name or ("item " .. r.id), count(I.column(r.id, "have")), W.holdersText(r.id)))
   end
-  if #out > max then print(("  %d more on the Where is it? page."):format(#out - max)) end
+  if #out > max then print(("  %d more on the Characters page."):format(#out - max)) end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -225,8 +225,8 @@ local function refresh()
 end
 
 function W.page(app, UI)
-  app:Section("where", "Where is it?", function(stack)
-    UI.Header(stack, "Where is it?", "Everything your characters on this realm have: bags, bank, mail, auctions, what they wear and your guild bank.")
+  app:Section("where", "Characters", function(stack)
+    UI.Header(stack, "Characters", "Everything your characters on this realm have: bags, bank, mail, auctions, what they wear and your guild bank.")
     page.box = UI.Input(stack, {
       placeholder = "An item, or a query like  have gt 20 and name has cloth", width = 460,
       get = function() return page.query end,

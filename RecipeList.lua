@@ -1,6 +1,6 @@
 -- EverlookDB Auctions: shopping lists from a recipe (the logic, no frames).
---   The Shopping list button in the crafting box lists the recipe's materials with how many to buy (what the crafts
---   need minus what you have), ticked when you have too few. Create list saves the ticked ones as a shopping list
+--   The Add to shopping list button in the crafting box lists the recipe's materials with how many to buy (what the
+--   crafts need minus what you have), ticked when you have too few. Add to shopping list there saves the ticked ones as a shopping list
 --   named after the recipe, in the same lists as the Shopping tab: one search per material (name is "Copper Bar"),
 --   and how many to buy of each in list.want[search]. Making the list again for the same recipe updates it.
 -- Saved shape: db.lists = { { name = "Runed Copper Rod", queries = { 'name is "Copper Bar"', ... },
@@ -9,6 +9,15 @@
 local _, ns = ...
 local R = {}
 ns.recipeList = R
+
+-- The one reply after "Add to shopping list", in every window (EverlookDB Crafting says the same): names the list.
+-- updated: the list was there already and now holds these.
+function ns.shoppingSaid(n, name, updated)
+  local what = ("%d %s"):format(n or 0, n == 1 and "item" or "items")
+  local line = updated and ("Updated your shopping list \"%s\": %s."):format(tostring(name or ""), what)
+    or ("Added %s to your shopping list \"%s\"."):format(what, tostring(name or ""))
+  return line .. " It's ready at the auction house."
+end
 
 -- How many to buy: what the crafts need minus what you have, never below 0.
 function R.toBuy(need, have, crafts)
