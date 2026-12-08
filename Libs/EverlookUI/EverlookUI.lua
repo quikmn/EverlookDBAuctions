@@ -51,7 +51,7 @@
 -- The home (EverlookUI 19, 20): UI.Family lists every EverlookDB addon, UI.AddonState says which are installed, and
 -- UI.RegisterHomePage hands an addon's page (status line, one-click rows, one gold button) to the /edb window.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 20
+local MAJOR, MINOR = "EverlookUI-1", 22
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -348,16 +348,32 @@ local ICON_INDEX = {}
 for i, n in ipairs(ICON_NAMES) do ICON_INDEX[n] = i end
 UI.IconNames = ICON_NAMES
 
-function UI.IsIconName(icon) return type(icon) == "string" and ICON_INDEX[icon] ~= nil end
+-- Turned icons (EverlookUI 22): the chevron points down (a list that opens in place); "chevron-right" is "go there"
+-- (a row that opens a page or a window), "chevron-left" is "back". Drawn by turning the cell's corners, so they don't
+-- depend on Texture:SetRotation.
+local ICON_TURNS = { ["chevron-right"] = { "chevron", "right" }, ["chevron-left"] = { "chevron", "left" },
+	["chevron-up"] = { "chevron", "up" } }
+
+function UI.IsIconName(icon) return type(icon) == "string" and (ICON_INDEX[icon] ~= nil or ICON_TURNS[icon] ~= nil) end
 
 -- Show `icon` on `tex`; false when there is nothing to show (the texture is hidden).
 function UI.SetIcon(tex, icon)
-	local i = type(icon) == "string" and ICON_INDEX[icon]
+	local turn = type(icon) == "string" and ICON_TURNS[icon]
+	local i = type(icon) == "string" and ICON_INDEX[turn and turn[1] or icon]
 	if i then
 		if not UI.media then tex:Hide() return false end
 		local col, row = (i - 1) % 8, math.floor((i - 1) / 8)
+		local L, R, T, B = col / 8, (col + 1) / 8, row / 8, (row + 1) / 8
 		tex:SetTexture(UI.media .. "Icons")
-		tex:SetTexCoord(col / 8, (col + 1) / 8, row / 8, (row + 1) / 8)
+		if turn and turn[2] == "right" then -- a quarter turn anticlockwise: the bottom edge goes to the right
+			tex:SetTexCoord(R, T, L, T, R, B, L, B)
+		elseif turn and turn[2] == "left" then -- a quarter turn clockwise: the bottom edge goes to the left
+			tex:SetTexCoord(L, B, R, B, L, T, R, T)
+		elseif turn and turn[2] == "up" then
+			tex:SetTexCoord(L, R, B, T)
+		else
+			tex:SetTexCoord(L, R, T, B)
+		end
 		tex:Show()
 		return true
 	end
@@ -527,6 +543,7 @@ local function CloseButton(f, T)
 		if x then x:SetTextColor(rgba(T.muted)) else icon:SetVertexColor(rgba(T.muted)) end
 	end)
 	close:SetScript("OnClick", function() f:Hide() end)
+	f.eluiClose = close -- (EverlookUI 22) a hosted window hides it
 	return close
 end
 UI.CloseButton = CloseButton
@@ -3475,7 +3492,7 @@ local function SavePosition(app, f)
 	if point then
 		local w, h = f:GetWidth(), f:GetHeight()
 		holder.window = { point, rel or point, math.floor((x or 0) + 0.5), math.floor((y or 0) + 0.5),
-			w and math.floor(w + 0.5) or nil, h and math.floor(h + 0.5) or nil, 17 }
+			w and math.floor(w + 0.5) or nil, h and math.floor(h + 0.5) or nil, 22 }
 	end
 end
 
@@ -3489,6 +3506,8 @@ local function RestorePosition(app, f)
 		-- a size saved before EverlookUI 17 may be one the page list forced (it grew the window to fit every page);
 		-- that list scrolls now, so such a size is dropped once and the window opens at its own height
 		if (tonumber(p[7]) or 0) < 17 then h = nil end
+		-- a width saved before EverlookUI 22 counted the old, wider sidebar: the window keeps its page width, not more
+		if (tonumber(p[7]) or 0) < 22 and w and app.sideW then w = w - (SIDEBAR_W - app.sideW) end
 		if w and h then f:SetSize(math.max(app.minW or w, w), math.max(MIN_H, h)) end
 	else
 		f:SetPoint("CENTER")
@@ -3621,11 +3640,36 @@ function App:MakeTools(parent)
 	return tools
 end
 
+-- The sidebar's width: room for the longest page name, group heading and tool link, between 150 and SIDEBAR_W.
+local measure
+function App:SidebarWidth()
+	local T = self.T
+	measure = measure or UIParent:CreateFontString(nil, "OVERLAY")
+	local function width(text, size)
+		U.SetFont(measure, size)
+		measure:SetText(tostring(text or ""))
+		return StringWidth(measure)
+	end
+	local need = 0
+	for _, id in ipairs(self.order or self:NavOrder()) do
+		local s = self.sections[id]
+		if s then need = math.max(need, width(s.title, T.font) + 34 + 6 + 16 + 6) end
+		local g = self:GroupOf(id)
+		if g and g.title then need = math.max(need, width(tostring(g.title):upper(), T.fontSmall) + 18 + 12) end
+	end
+	for _, d in ipairs(self.spec.buttons or {}) do need = math.max(need, width(d.label, T.font) + 30 + 12 + 16) end
+	need = math.max(need, width("Report a bug", T.font) + 30 + 12 + 16)
+	return math.max(150, math.min(SIDEBAR_W, math.ceil(need)))
+end
+
 function App:CreateWindow()
 	local app, T, spec = self, self.T, self.spec
 	self.order = self:NavOrder()
 	local sidebar = #self.order > 1
-	local W = WindowWidth(spec, sidebar)
+	-- the sidebar is as wide as its longest page name needs (EverlookUI 22); the window is narrower by what it saves
+	local SIDE = sidebar and self:SidebarWidth() or SIDEBAR_W
+	self.sideW = SIDE
+	local W = WindowWidth(spec, sidebar) - (sidebar and (SIDEBAR_W - SIDE) or 0)
 	local H = (spec.height or 560) + 40 -- room for the footer bar
 	self.minW = W
 	local f = CreateFrame("Frame", self.frameName .. "OptionsWindow", UIParent)
@@ -3653,7 +3697,7 @@ function App:CreateWindow()
 	WindowChrome(f, T)
 
 	-- the page area (its top is set below, under the header); the search results live in it too
-	local CL, top = sidebar and (SIDEBAR_W + 1 + 20) or 16, HEADER_H
+	local CL, top = sidebar and (SIDE + 1 + 20) or 16, HEADER_H
 	local content = CreateFrame("Frame", nil, f)
 	f.content = content
 	f.contentWidth = W - CL - 16
@@ -3662,7 +3706,7 @@ function App:CreateWindow()
 		local side = CreateFrame("Frame", nil, f)
 		side:SetPoint("TOPLEFT", 1, -1)
 		side:SetPoint("BOTTOMLEFT", 1, 1)
-		side:SetWidth(SIDEBAR_W)
+		side:SetWidth(SIDE)
 		local sbg = U.Round(side, 7, "BACKGROUND", 2, { tl = true, bl = true })
 		sbg:SetAllPoints(side)
 		sbg:SetVertexColor(rgba(T.sidebar))
@@ -3673,12 +3717,12 @@ function App:CreateWindow()
 		f.sidebar = side
 
 		-- the addon: icon, name (shrinks until its longest word fits, may take two lines), subtitle
-		local icon = self:MakeAppIcon(side, 30)
-		icon:SetPoint("TOPLEFT", 14, -18)
+		local icon = self:MakeAppIcon(side, 24)
+		icon:SetPoint("TOPLEFT", 12, -18)
 		f.appIcon = icon
-		local room = SIDEBAR_W - 54 - 10
+		local room = SIDE - 44 - 8
 		local logo = Text(side, T.fontTitle + 1, T.text)
-		logo:SetPoint("TOPLEFT", 54, -17)
+		logo:SetPoint("TOPLEFT", 44, -17)
 		logo:SetWidth(room)
 		local font, size, flags = logo:GetFont()
 		if font and size then
@@ -3704,14 +3748,16 @@ function App:CreateWindow()
 			hover:SetPoint("RIGHT", -8, 0)
 			hover:SetHeight(48)
 			Tooltip(hover, self.name, spec.tagline)
+			UI.DragHandle(hover) -- the name block moves the window like the rest of its empty space
+			f.nameHandle = hover
 		end
-		local headBottom = math.max(18 + 30, 17 + math.ceil(logo:GetStringHeight() or 16) + 3 + 12)
+		local headBottom = math.max(18 + 24, 17 + math.ceil(logo:GetStringHeight() or 16) + 3 + 12)
 
 		-- the search box under it, or top centre over the page (spec.searchTop)
 		local navTop
 		if spec.searchTop then
 			local topBar = CreateFrame("Frame", nil, f)
-			topBar:SetPoint("TOPLEFT", f, "TOPLEFT", SIDEBAR_W + 1, 0)
+			topBar:SetPoint("TOPLEFT", f, "TOPLEFT", SIDE + 1, 0)
 			topBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
 			topBar:SetHeight(TOPBAR_H)
 			local box = self:CreateSearch(f, TOPSEARCH_W, topBar)
@@ -3720,7 +3766,7 @@ function App:CreateWindow()
 			f.headerOffset = TOPBAR_H
 			navTop = headBottom + 18
 		else
-			local box = self:CreateSearch(f, SIDEBAR_W - 24, side)
+			local box = self:CreateSearch(f, SIDE - 24, side)
 			box:SetPoint("TOPLEFT", f, "TOPLEFT", 13, -(headBottom + 14))
 			navTop = headBottom + 14 + 26 + 14
 		end
@@ -3730,7 +3776,7 @@ function App:CreateWindow()
 		local navScroll = CreateFrame("ScrollFrame", nil, side)
 		navScroll:SetPoint("TOPLEFT", side, "TOPLEFT", 0, -navTop)
 		local nav = CreateFrame("Frame", nil, navScroll)
-		nav:SetSize(SIDEBAR_W - 4, 1)
+		nav:SetSize(SIDE - 4, 1)
 		navScroll:SetScrollChild(nav)
 		f.navScroll, f.nav = navScroll, nav
 		f.navButtons, f.navHeads = {}, {}
@@ -3871,7 +3917,7 @@ function App:CreateWindow()
 
 	-- the area of a panel page (EverlookUI 13): everything right of the sidebar under the top bar
 	local panelArea = CreateFrame("Frame", nil, f)
-	panelArea:SetPoint("TOPLEFT", f, "TOPLEFT", sidebar and (SIDEBAR_W + 1) or 1, -(f.headerOffset or (sidebar and 0 or top)))
+	panelArea:SetPoint("TOPLEFT", f, "TOPLEFT", sidebar and (SIDE + 1) or 1, -(f.headerOffset or (sidebar and 0 or top)))
 	panelArea:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	panelArea:Hide()
 	f.panelArea = panelArea
@@ -3879,7 +3925,7 @@ function App:CreateWindow()
 	-- the footer bar: profile picker (or the addon's own control) and, in a one-page window, the tools on the
 	-- left; Undo on the right
 	local bar = CreateFrame("Frame", nil, f)
-	bar:SetPoint("BOTTOMLEFT", sidebar and (SIDEBAR_W + 1) or 1, 1)
+	bar:SetPoint("BOTTOMLEFT", sidebar and (SIDE + 1) or 1, 1)
 	bar:SetPoint("BOTTOMRIGHT", -1, 1)
 	bar:SetHeight(FOOTER_H)
 	local barLine = U.Solid(bar, "ARTWORK", rgba(T.divider))
@@ -4001,6 +4047,9 @@ function App:CreateWindow()
 		if spec.onHide then spec.onHide(app) end
 	end)
 	UI.CloseOnEscape(f)
+	-- one of our windows (EverlookUI 22): opening it takes the place of the one of ours on screen; it is never drawn
+	-- inside the home as a whole (its pages are, App:HostSection)
+	UI.FamilyWindow(f, { noHost = true })
 	return f
 end
 
@@ -4283,6 +4332,12 @@ function App:ShowSection(id)
 	if not f then return end
 	local s = self.sections[id]
 	if not s then return end
+	-- drawn inside the home (EverlookUI 22): a page that opens another page of the app opens it there
+	local host = self.hostIn
+	if host and not f:IsShown() then
+		if UI.hand.inHostShow then return end -- the home just drew it (an addon's own ShowSection runs around this)
+		if host.eluiView and host.eluiView.HostApp and host.eluiView:HostApp(self, id, true) then return end
+	end
 	ClosePopup()
 	if self.searching then self:StopSearch(true) end -- a page picked in the sidebar ends the search
 	for sid, other in pairs(self.sections) do
@@ -4326,6 +4381,7 @@ end
 function App:RebuildSection(id)
 	local s = self.sections[id]
 	if not s or not s.scroll or s.panel then return end
+	if s.hosted then self:HostSection(id, s.hosted) return end -- drawn in the home: built again there
 	if self.searching then self:ReturnBorrowed() end
 	DropSection(self, s)
 	if self.searching then
@@ -4346,8 +4402,16 @@ function App:Refresh()
 end
 
 function App:Open(id)
+	-- a click on a tab of the home (EverlookUI 22), or this addon's page shown in the home: the page is drawn there
+	local hand = UI.hand
+	local view = hand and hand.hosting
+	if not view and hand and hand.hostView and hand.hostView:IsVisible() and hand.hostView.folder == self.spec.addon then
+		view = hand.hostView
+	end
+	if view and view.HostApp and not (self.window and self.window:IsShown()) and view:HostApp(self, id) then return end
 	if not self.window then self:CreateWindow() end
-	self.window:Show()
+	self.window:Show() -- takes the place of the window of ours on screen (UI.FamilyWindow)
+	if self.window.Raise then self.window:Raise() end
 	self:ShowSection(id or self.current or self.order[1])
 end
 
@@ -4990,6 +5054,508 @@ function App:ShowApply(text)
 end
 
 ------------------------------------------------------------------------
+-- One window of ours at a time (EverlookUI 22). Our windows (every app window, the /edb home, and any frame an addon
+-- names with UI.FamilyWindow) take each other's place: when one opens while another is on screen, the other hides and
+-- the new one opens where it stood (top left corner on top left corner), with a small "< Name" back link in its
+-- header that brings the old one back. Closing a window (Escape, its X) just closes it. Windows of other addons and
+-- the game's own are never touched.
+--   UI.FamilyWindow(frame, info)   frame takes part; info: { backLabel, noHost, noHandOff, minWidth, minHeight }
+--   UI.HandOff(from, to)           show `to` in `from`'s place (from: default the one of ours on screen)
+--   UI.HandBack(frame)             the back link: hide `frame`, show the one it came from
+--   frame.eluiBackAt(link, shown)  optional: where a window puts the back link (default: beside its title)
+--   frame.eluiOnHost(frame, on)    optional: the window was put inside the home (on) or got its place back
+-- Hosting: a window of ours drawn inside the home's right side instead of on its own (UI.HostFrame, App:HostSection).
+-- The window keeps working as before; its own frame, close button and dragging are put away while it's hosted, and it
+-- gets its place, size and look back when the home lets it go.
+------------------------------------------------------------------------
+local hand = UI.hand or {}
+UI.hand = hand
+hand.family = hand.family or setmetatable({}, { __mode = "k" })
+
+local function locked(f)
+	return (InCombatLockdown and InCombatLockdown() and f.IsProtected and f:IsProtected()) and true or false
+end
+
+local function plainText(t)
+	return (tostring(t or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+-- A window's name for a back link: its own label, its registered title, its app's name, its title text.
+function UI.WindowTitle(f)
+	local fam, info = hand.family[f] or {}, UI.windows[f] or {}
+	local t = fam.backLabel or info.backLabel or info.title
+	if type(t) == "function" then
+		local ok, r = pcall(t, f)
+		t = ok and r or nil
+	end
+	if (not t or t == "") and info.app then t = info.app.name end
+	if (not t or t == "") and type(f.title) == "table" and f.title.GetText then t = f.title:GetText() end
+	t = plainText(t)
+	return t ~= "" and t or "Back"
+end
+
+-- Puts `to`'s top left corner where `from`'s is.
+local function placeAt(to, from)
+	local l, t = from:GetLeft(), from:GetTop()
+	if not (l and t) then return end
+	local s = (from:GetEffectiveScale() or 1) / (to:GetEffectiveScale() or 1)
+	to:ClearAllPoints()
+	to:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * s, t * s)
+end
+UI.PlaceAt = placeAt
+
+-- The window of ours on screen (not `exclude`, not one drawn inside the home).
+function UI.FrontWindow(exclude)
+	local f = hand.front
+	if f and f ~= exclude and hand.family[f] and f:IsShown() and not f.eluiHosted then return f end
+	for w in pairs(hand.family) do
+		if w ~= exclude and w:IsShown() and not w.eluiHosted and w:GetParent() == UIParent then return w end
+	end
+	return nil
+end
+
+local function makeBack(f)
+	local T = ThemeOf(f)
+	local b = CreateFrame("Button", nil, f)
+	b:SetHeight(16)
+	b:SetFrameLevel((f:GetFrameLevel() or 0) + 20)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetSize(9, 9)
+	b.icon:SetPoint("LEFT", 0, 0)
+	b.hasIcon = UI.SetIcon(b.icon, "chevron-left")
+	b.icon:SetVertexColor(rgba(T.accent))
+	b.label = Text(b, T.fontSmall + 1, T.accent)
+	b.label:SetPoint("LEFT", b.hasIcon and 13 or 0, 0)
+	b.label:SetWordWrap(false)
+	b:SetScript("OnEnter", function(self)
+		self.label:SetTextColor(rgba(T.text))
+		self.icon:SetVertexColor(rgba(T.text))
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+		GameTooltip:AddLine("Back to " .. (self.label:GetText() or ""), 1, 1, 1)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function(self)
+		self.label:SetTextColor(rgba(T.accent))
+		self.icon:SetVertexColor(rgba(T.accent))
+		GameTooltip:Hide()
+	end)
+	b:SetScript("OnClick", function() UI.HandBack(f) end)
+	f.eluiBack = b
+	return b
+end
+
+-- Shows or hides `f`'s back link (it has one while it knows where it came from).
+function UI.ShowBack(f)
+	local b = f.eluiBack
+	if not f.eluiCameFrom or f.eluiHosted then
+		if b and b:IsShown() then
+			b:Hide()
+			if b.swapped then b.swapped:Show(); b.swapped = nil end
+			if f.eluiBackAt then pcall(f.eluiBackAt, b, false) end
+		end
+		return
+	end
+	b = b or makeBack(f)
+	b.label:SetText((b.hasIcon and "" or "< ") .. UI.WindowTitle(f.eluiCameFrom))
+	b:SetWidth(math.ceil(StringWidth(b.label)) + (b.hasIcon and 13 or 0) + 2)
+	b:ClearAllPoints()
+	if b.swapped then b.swapped:Show(); b.swapped = nil end
+	if f.eluiBackAt then
+		f.eluiBackAt(b, true)
+	else
+		-- an app window: in place of the line under its name; else beside the window's title; else top left
+		local slot = f.app and (f.subtitle or f.versionText)
+		local title = f.title
+		if slot then
+			b:SetPoint("LEFT", slot, "LEFT", 0, 0)
+			slot:Hide()
+			b.swapped = slot
+		elseif type(title) == "table" and title.GetObjectType and title:GetObjectType() == "FontString" and title:IsShown() then
+			b:SetPoint("LEFT", title, "LEFT", math.ceil(StringWidth(title)) + 14, 0)
+		else
+			b:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -10)
+		end
+	end
+	b:Show()
+end
+
+function UI.FamilyWindow(frame, info)
+	if type(frame) ~= "table" or not frame.HookScript then return frame end
+	local known = hand.family[frame]
+	if known then
+		if type(info) == "table" then for k, v in pairs(info) do known[k] = v end end
+		return frame
+	end
+	hand.family[frame] = type(info) == "table" and info or {}
+	frame:HookScript("OnShow", function(self)
+		if hand.busy or hand.hosting or self.eluiHosted then return end
+		local from = UI.FrontWindow(self)
+		if from and not hand.family[self].noHandOff then
+			UI.HandOff(from, self)
+		else
+			self.eluiCameFrom = nil -- opened on its own: nothing to go back to
+			hand.front = self
+			UI.ShowBack(self)
+		end
+	end)
+	frame:HookScript("OnHide", function(self)
+		if self.eluiHosted then return end
+		if self.eluiHanding or self.eluiMinimizing then return end
+		self.eluiCameFrom = nil -- closed by the player: it forgets where it came from
+		UI.ShowBack(self)
+		if hand.front == self then hand.front = nil end
+	end)
+	return frame
+end
+
+function UI.HandOff(from, to)
+	if type(to) ~= "table" then return nil end
+	UI.FamilyWindow(to)
+	if from == nil then from = UI.FrontWindow(to) end
+	if not from or from == to or not from:IsShown() or locked(from) or locked(to) then
+		if not to:IsShown() and not locked(to) then
+			hand.busy = true
+			pcall(to.Show, to)
+			hand.busy = false
+		end
+		if to.Raise then to:Raise() end
+		hand.front = to
+		UI.ShowBack(to)
+		return to
+	end
+	UI.FamilyWindow(from)
+	-- going back along the way you came: `to` keeps its own way back
+	local goingBack, c, n = false, from.eluiCameFrom, 0
+	while c and n < 20 do
+		if c == to then goingBack = true break end
+		c, n = c.eluiCameFrom, n + 1
+	end
+	if not goingBack then to.eluiCameFrom = from end
+	hand.busy = true
+	local ok, err = pcall(function()
+		placeAt(to, from)
+		from.eluiHanding = not goingBack
+		from:Hide()
+		from.eluiHanding = nil
+		if not to:IsShown() then to:Show() end
+	end)
+	hand.busy = false
+	from.eluiHanding = nil
+	if not ok then report(err) end
+	if to.Raise then to:Raise() end
+	hand.front = to
+	UI.ShowBack(to)
+	return to
+end
+
+function UI.HandBack(to)
+	local from = to and to.eluiCameFrom
+	if not from then
+		if to then to:Hide() end
+		return
+	end
+	if locked(from) or locked(to) then return end
+	hand.busy = true
+	local ok, err = pcall(function()
+		if not from:IsShown() then placeAt(from, to) end
+		to.eluiCameFrom = nil
+		to:Hide()
+		from:Show()
+	end)
+	hand.busy = false
+	if not ok then report(err) end
+	if from.Raise then from:Raise() end
+	hand.front = from
+	UI.ShowBack(from)
+end
+
+-- What a window needs at least when it's drawn inside another: info.minWidth/minHeight, else its resize bounds
+-- (a window you can resize), else its size.
+function UI.HostMinSize(f)
+	local info, fam = UI.windows[f] or {}, hand.family[f] or {}
+	local w, h = info.minWidth or fam.minWidth, info.minHeight or fam.minHeight
+	if not (w and h) then
+		local mw, mh
+		if f.IsResizable and f:IsResizable() then
+			if f.GetResizeBounds then mw, mh = f:GetResizeBounds() elseif f.GetMinResize then mw, mh = f:GetMinResize() end
+		end
+		w = w or mw or f:GetWidth()
+		h = h or mh or f:GetHeight()
+	end
+	return tonumber(w) or 0, tonumber(h) or 0
+end
+
+-- Can `f` be drawn inside the home? Not when it says so (noHost), not a protected frame (secure buttons: the home
+-- must close on Escape in combat), and only a real window (a toast or a card is not).
+function UI.CanHost(f)
+	if type(f) ~= "table" or not f.GetParent then return false end
+	local info, fam = UI.windows[f] or {}, hand.family[f] or {}
+	if info.noHost or fam.noHost or info.noTaskbar then return false end
+	if f.IsProtected and f:IsProtected() then return false end
+	if f:GetParent() ~= UIParent then return false end
+	return (f:GetWidth() or 0) >= 200 and (f:GetHeight() or 0) >= 120
+end
+
+-- the window's own frame and controls that the home stands in for while it's hosted
+local HOSTED_CHROME = { "bgFill", "bgEdge", "accentLine", "eluiClose", "close", "grip", "eluiBack" }
+
+local function topWindow(f)
+	for _ = 1, 30 do
+		local p = f:GetParent()
+		if not p or p == UIParent then return f end
+		f = p
+	end
+	return f
+end
+UI.TopWindow = topWindow
+
+-- Makes `handle` (a part that takes the mouse but has nothing to click: a tooltip area, a header) move the window it
+-- sits in, the way the window's own empty space does: through the window's own drag scripts, so it saves its place
+-- as always. A window drawn inside the home moves the home.
+function UI.DragHandle(handle)
+	if type(handle) ~= "table" or not handle.RegisterForDrag then return handle end
+	handle:EnableMouse(true)
+	handle:RegisterForDrag("LeftButton")
+	handle:SetScript("OnDragStart", function(self)
+		local w = topWindow(self)
+		local fn = w and w:GetScript("OnDragStart")
+		if fn then fn(w) elseif w and w.IsMovable and w:IsMovable() then w:StartMoving() end
+		self.eluiDragging = w
+	end)
+	handle:SetScript("OnDragStop", function(self)
+		local w = self.eluiDragging
+		self.eluiDragging = nil
+		if not w then return end
+		local fn = w:GetScript("OnDragStop")
+		if fn then fn(w) else w:StopMovingOrSizing() end
+	end)
+	return handle
+end
+
+-- Draws window `f` inside `container` (filling it) until UI.UnhostFrame(f). view: the home page that hosts it.
+function UI.HostFrame(f, container, view)
+	if f.eluiHosted then UI.UnhostFrame(f) end
+	local saved = { parent = f:GetParent(), points = {}, w = f:GetWidth(), h = f:GetHeight(), scale = f:GetScale(),
+		strata = f:GetFrameStrata(), drag = f:GetScript("OnDragStart"), escape = f.eluiEscape, hidden = {},
+		clamped = f.IsClampedToScreen and f:IsClampedToScreen() }
+	for i = 1, (f.GetNumPoints and f:GetNumPoints() or 0) do saved.points[i] = { f:GetPoint(i) } end
+	f.eluiHosted = saved
+	f.eluiHostView = view
+	if not f.eluiHostHooked then
+		f.eluiHostHooked = true
+		f:HookScript("OnHide", function(self)
+			-- a hosted window that closed itself (not the home going away): the home lets it go
+			if self.eluiHosted and not self:IsShown() and not hand.unhosting and self.eluiHostView and self.eluiHostView.Lost then
+				self.eluiHostView:Lost(self)
+			end
+		end)
+	end
+	for _, k in ipairs(HOSTED_CHROME) do
+		local part = rawget(f, k)
+		if type(part) == "table" and part.IsShown and part.Hide and part:IsShown() then
+			part:Hide()
+			saved.hidden[#saved.hidden + 1] = part
+		end
+	end
+	saved.dragStop = f:GetScript("OnDragStop")
+	-- dragging its empty space moves the home it's drawn in
+	f:SetScript("OnDragStart", function()
+		local w = topWindow(container)
+		local fn = w and w ~= f and w:GetScript("OnDragStart")
+		if fn then fn(w) end
+	end)
+	f:SetScript("OnDragStop", function()
+		local w = topWindow(container)
+		local fn = w and w ~= f and w:GetScript("OnDragStop")
+		if fn then fn(w) end
+	end)
+	if f.SetClampedToScreen then f:SetClampedToScreen(false) end
+	f:SetParent(container)
+	f:SetScale(1)
+	f:SetFrameStrata(container:GetFrameStrata())
+	f:SetFrameLevel((container:GetFrameLevel() or 0) + 2)
+	f:ClearAllPoints()
+	f:SetAllPoints(container)
+	-- Escape: the window's own first (a search clears), then the whole home closes
+	f.eluiEscape = function(self)
+		if saved.escape and saved.escape(self) then return true end
+		local top = topWindow(container)
+		if top and top.Hide then top:Hide() end
+		return true
+	end
+	if not f:IsShown() then f:Show() end
+	-- f.eluiOnHost(f, true/false): the window tidies itself for the home (hides its own tabs the home stands in for)
+	if f.eluiOnHost then
+		local ok, err = pcall(f.eluiOnHost, f, true)
+		if not ok then report(err) end
+	end
+	return true
+end
+
+function UI.UnhostFrame(f)
+	local saved = f and f.eluiHosted
+	if not saved then return end
+	hand.unhosting = true
+	local ok, err = pcall(function()
+		f:Hide()
+		f.eluiHosted, f.eluiHostView = nil, nil
+		f:SetParent(saved.parent or UIParent)
+		f:SetScale(saved.scale or 1)
+		if saved.strata then f:SetFrameStrata(saved.strata) end
+		f:ClearAllPoints()
+		for _, pt in ipairs(saved.points) do f:SetPoint(unpack(pt)) end
+		if #saved.points == 0 then f:SetPoint("CENTER") end
+		if saved.w and saved.h then f:SetSize(saved.w, saved.h) end
+		if f.SetClampedToScreen and saved.clamped ~= nil then f:SetClampedToScreen(saved.clamped) end
+		f:SetScript("OnDragStart", saved.drag)
+		f:SetScript("OnDragStop", saved.dragStop)
+		f.eluiEscape = saved.escape
+		for _, part in ipairs(saved.hidden) do part:Show() end
+	end)
+	f.eluiHosted, f.eluiHostView = nil, nil
+	hand.unhosting = false
+	if not ok then report(err) end
+	if f.eluiOnHost then
+		local ok2, err2 = pcall(f.eluiOnHost, f, false)
+		if not ok2 then report(err2) end
+	end
+end
+
+-- An app page drawn inside `container` (the home's right side) instead of the app's window. Card pages are built
+-- again at the container's width; a panel page is lent (its holder moves over and comes back). False when it can't
+-- be (a page with secure buttons): the caller opens the window instead.
+function App:HostMinWidth(id)
+	if not self.window then self:CreateWindow() end -- its size (and the sidebar's) is known once it's made
+	local s = self.sections[id or self.current or self.order[1]]
+	if s and s.panel then return math.max(0, (self.minW or 0) - ((#self.order > 1) and (self.sideW or SIDEBAR_W) or 0) - 2) end
+	return 0
+end
+
+function App:HostSection(id, container)
+	id = id or self.current or self.order[1]
+	local s = self.sections[id]
+	if not s or not container then return false end
+	if not self.window then self:CreateWindow() end
+	local f = self.window
+	if f:IsShown() then f:Hide() end
+	if self.hostIn and (self.hostIn ~= container or self.hostedId ~= id) then self:Unhost() end
+	ClosePopup()
+	local first = self.hostIn == nil
+	container.eluiTheme = self.T
+	if s.panel then
+		if not s.holder then
+			s.holder = CreateFrame("Frame", nil, f.panelArea)
+			s.holder:SetAllPoints(f.panelArea)
+			s.holder.eluiTheme = self.T
+			local ok, err = pcall(s.build, s.holder, self, s)
+			if not ok then report(err) end
+		end
+		if s.holder.IsProtected and s.holder:IsProtected() then return false end
+		s.holder:SetParent(container)
+		s.holder:ClearAllPoints()
+		s.holder:SetAllPoints(container)
+		s.holder:Show()
+	else
+		if s.scroll then DropSection(self, s) end
+		if s.hostHolder then s.hostHolder:Hide(); s.hostHolder:SetParent(nil) end
+		local holder = CreateFrame("Frame", nil, container)
+		holder:SetAllPoints(container)
+		holder.eluiTheme = self.T
+		s.hostHolder = holder
+		s.scroll = UI.ScrollPage(holder)
+		local width = math.max(200, (container:GetWidth() or 500) - 24)
+		s.scroll.child:SetWidth(width)
+		s.stack = UI.Stack(s.scroll.child, width, self.T, { cards = true })
+		s.stack.app, s.stack.section = self, id
+		self.searchBySection[id] = {}
+		local ok, err = pcall(s.build, s.stack, self, s)
+		if not ok then report(err) end
+		if holder.IsProtected and holder:IsProtected() then
+			DropSection(self, s)
+			holder:Hide()
+			holder:SetParent(nil)
+			s.hostHolder = nil
+			return false
+		end
+		s.scroll.UpdateBar()
+		s.scroll:Show()
+	end
+	self.current, self.hostIn, self.hostedId = id, container, id
+	s.hosted = container
+	if first and self.spec.onShow then
+		local ok, err = pcall(self.spec.onShow, self)
+		if not ok then report(err) end
+	end
+	if s.panel and s.show then
+		local ok, err = pcall(s.show, s.holder, self, s)
+		if not ok then report(err) end
+	elseif s.stack then
+		s.stack:RefreshAll()
+	end
+	if self.spec.onPage then
+		local ok, err = pcall(self.spec.onPage, self, id)
+		if not ok then report(err) end
+	end
+	return true
+end
+
+-- Gives a hosted page back to the app's window.
+function App:Unhost()
+	local id = self.hostedId
+	if not self.hostIn then return end
+	self.hostIn, self.hostedId = nil, nil
+	local s = id and self.sections[id]
+	if not s then return end
+	s.hosted = nil
+	ClosePopup()
+	if s.panel and s.holder then
+		s.holder:Hide()
+		if s.hide then
+			local ok, err = pcall(s.hide, s.holder, self, s)
+			if not ok then report(err) end
+		end
+		local area = self.window and self.window.panelArea
+		if area then
+			s.holder:SetParent(area)
+			s.holder:ClearAllPoints()
+			s.holder:SetAllPoints(area)
+		end
+	else
+		DropSection(self, s) -- the window builds it again at its own width
+		if s.hostHolder then s.hostHolder:Hide(); s.hostHolder:SetParent(nil); s.hostHolder = nil end
+	end
+	if self.spec.onHide then
+		local ok, err = pcall(self.spec.onHide, self)
+		if not ok then report(err) end
+	end
+end
+
+-- The windows of ours shown right now (to see which one a click opened).
+local function shownWindows()
+	local seen = {}
+	for w in pairs(UI.windows) do if w.IsShown and w:IsShown() then seen[w] = true end end
+	for w in pairs(hand.family) do if w:IsShown() then seen[w] = true end end
+	return seen
+end
+UI.ShownWindows = shownWindows
+
+-- The home (EverlookDB's /edb window) hands over a few ways in: openDungeon(name, view) -> true when it opened.
+function UI.RegisterHome(def) if type(def) == "table" then UI.home = def end end
+-- Opens the home's Dungeons on dungeon `name` (a loose name; nil: the one you're in, or the last one), on its Quests
+-- (view "quests") or its loot. False when there is no home (EverlookDB isn't installed).
+function UI.OpenHomeDungeon(name, view)
+	local h = UI.home
+	if not (h and h.openDungeon) then return false end
+	local ok, r = pcall(h.openDungeon, name, view)
+	if not ok then report(r) return false end
+	return r ~= false
+end
+function UI.HomeDungeonsShown()
+	local h = UI.home
+	return h and h.dungeonsShown and h.dungeonsShown() or false
+end
+
+------------------------------------------------------------------------
 -- The EverlookDB home (EverlookUI 19): the family of EverlookDB addons, which of them are installed, and a page per
 -- addon that the home window (EverlookDB's /edb) lists on its left. Step one is a launcher: an addon's page has a
 -- status line, a few one-click rows that open that addon's own window on the right page, one gold button and
@@ -5016,45 +5582,46 @@ UI.homePages = UI.homePages or {}
 UI.homeListeners = UI.homeListeners or {}
 
 -- In the order the home lists them. private: never offered to someone who doesn't have it (listed only when installed).
--- cf: on CurseForge; app: in the EverlookDB App. The retired ones (folded into Auctions and Crafting) are not here.
+-- cf: on CurseForge; app: in the EverlookDB App; color: its own colour (its icon in the home's list and on its page,
+-- EverlookUI 22). The retired ones (folded into Auctions and Crafting) are not here.
 UI.Family = {
-	{ folder = "EverlookDBAuctions", name = "EverlookDB Auctions", short = "Auctions", what = "auction prices", icon = "coins",
+	{ folder = "EverlookDBAuctions", color = { 1.00, 0.78, 0.25 }, name = "EverlookDB Auctions", short = "Auctions", what = "auction prices", icon = "coins",
 	  slash = "/eah", cf = true, app = true,
 	  blurb = "Fresh auction prices in every tooltip, faster selling and buying at the auction house, shopping lists, and your gold and income over time." },
-	{ folder = "EverlookDBCrafting", name = "EverlookDB Crafting", short = "Crafting", what = "profession guides", icon = "hammer",
+	{ folder = "EverlookDBCrafting", color = { 0.92, 0.58, 0.34 }, name = "EverlookDB Crafting", short = "Crafting", what = "profession guides", icon = "hammer",
 	  slash = "/ecraft", cf = true, app = true,
 	  blurb = "The cheapest way to level a profession at today's prices, a checklist that walks you through it, and one queue of what you plan to craft." },
-	{ folder = "EverlookDBQuests", name = "EverlookDB Quests", short = "Quests", what = "quest log and tracker", icon = "scroll",
+	{ folder = "EverlookDBQuests", color = { 0.96, 0.86, 0.50 }, name = "EverlookDB Quests", short = "Quests", what = "quest log and tracker", icon = "scroll",
 	  slash = "/edbq", private = true,
 	  blurb = "A quest log with a map, a quest tracker, what to do before a dungeon, and people to quest with." },
-	{ folder = "EverlookDBCamping", name = "EverlookDB Camping", short = "Camping", what = "campfires", icon = "flag",
+	{ folder = "EverlookDBCamping", color = { 1.00, 0.56, 0.30 }, name = "EverlookDB Camping", short = "Camping", what = "campfires", icon = "flag",
 	  slash = "/ecamp", private = true,
 	  blurb = "Camp timers, what this fire gives and lacks, your rested XP, and a checklist for your next campfire upgrade." },
-	{ folder = "EverlookPets", name = "EverlookDB Pets", short = "Pets", what = "hunter pets", icon = "paw",
+	{ folder = "EverlookPets", color = { 0.56, 0.80, 0.42 }, name = "EverlookDB Pets", short = "Pets", what = "hunter pets", icon = "paw",
 	  slash = "/epets", cf = true, app = true,
 	  blurb = "For hunters: what your pet knows, the best rank its level allows and where to learn it, and a bestiary of tameable beasts." },
-	{ folder = "MouseoverMacros", name = "EverlookDB Macros", short = "Macros", what = "macros and ring", icon = "keyboard",
+	{ folder = "MouseoverMacros", color = { 0.46, 0.68, 1.00 }, name = "EverlookDB Macros", short = "Macros", what = "macros and ring", icon = "keyboard",
 	  slash = "/emacros", cf = true, app = true,
 	  blurb = "A bigger macro window with an editor, mouseover macros in a few clicks, backups, and a ring menu on a held key." },
-	{ folder = "EverlookBar", name = "EverlookDB Bar", short = "Bar", what = "info bars and minimap", icon = "bars",
+	{ folder = "EverlookBar", color = { 0.40, 0.80, 0.84 }, name = "EverlookDB Bar", short = "Bar", what = "info bars and minimap", icon = "bars",
 	  slash = "/ebar", cf = true, app = true,
 	  blurb = "Info bars with XP, gold, bags, durability, boats and flight timers, and a clean minimap with one drawer for addon buttons." },
-	{ folder = "Whack", name = "Whack", short = "Whack", what = "combat text", icon = "sword",
+	{ folder = "Whack", color = { 0.94, 0.42, 0.42 }, name = "Whack", short = "Whack", what = "combat text", icon = "sword",
 	  slash = "/whack", app = true,
 	  blurb = "Your hits and the hits you take as scrolling numbers, where and how you want them." },
-	{ folder = "EverlookDBMail", name = "EverlookDB Mail", short = "Mail", what = "a faster mailbox", icon = "page",
+	{ folder = "EverlookDBMail", color = { 0.74, 0.64, 1.00 }, name = "EverlookDB Mail", short = "Mail", what = "a faster mailbox", icon = "page",
 	  slash = "/email", cf = true,
 	  blurb = "Tick mails and open or return them, Open all, a tag on every mail that says what it is, and names that complete as you type." },
-	{ folder = "EverlookDBChat", name = "EverlookDB Chat", short = "Chat", what = "chat improvements", icon = "chat",
+	{ folder = "EverlookDBChat", color = { 0.44, 0.84, 0.64 }, name = "EverlookDB Chat", short = "Chat", what = "chat improvements", icon = "chat",
 	  slash = "/echat", app = true,
 	  blurb = "Timestamps, class-coloured names, copy chat, chat history and short channel names, each one a switch." },
-	{ folder = "PlayerNotes", name = "Player Notes", short = "Notes", what = "notes on players", icon = "note",
+	{ folder = "PlayerNotes", color = { 0.94, 0.76, 0.52 }, name = "Player Notes", short = "Notes", what = "notes on players", icon = "note",
 	  slash = "/note", app = true,
 	  blurb = "A private note on any player, shown in tooltips, in chat and when they join your group." },
-	{ folder = "LatticePartyRaidFrames", name = "Lattice", short = "Lattice", what = "party and raid frames", icon = "frames",
+	{ folder = "LatticePartyRaidFrames", color = { 0.54, 0.74, 1.00 }, name = "Lattice", short = "Lattice", what = "party and raid frames", icon = "frames",
 	  slash = "/lattice", cf = true, app = true,
 	  blurb = "Clean party and raid frames with click-casting, aura indicators and dispel highlights." },
-	{ folder = "AuraCode", name = "AuraCode", short = "AuraCode", what = "auras as code", icon = "sparkle",
+	{ folder = "AuraCode", color = { 0.80, 0.56, 1.00 }, name = "AuraCode", short = "AuraCode", what = "auras as code", icon = "sparkle",
 	  slash = "/ac", private = true,
 	  blurb = "Your ForeverAuras auras as readable code, applied when you log in." },
 }
@@ -5181,7 +5748,8 @@ function UI.HomePageOf(folder)
 		for _, id in ipairs(app:NavOrder()) do
 			local s = app.sections[id]
 			if s and #rows < 6 then
-				rows[#rows + 1] = { label = s.title, icon = s.icon or UI.PageIcon(s.title), onClick = function() app:Open(id) end }
+				rows[#rows + 1] = { label = s.title, icon = s.icon or UI.PageIcon(s.title), onClick = function() app:Open(id) end,
+					app = app, section = id }
 			end
 		end
 		page.rows = rows
@@ -5233,15 +5801,33 @@ end
 UI.HomeValue = homeValue
 
 local HOME_ROW_H, HOME_MAX_ROWS = 34, 8
+local HOME_TAB_H = 30
 
--- The right side of the home: one addon's page. opts.onHide(folder): "Hide this" on a page for a missing addon was
--- clicked (the home saves it and redraws its list). opts.onChange(): a page's state changed (turned on).
+-- An addon's own colour (UI.Family's color), for its icon in the home's list and on its page; else the theme's accent.
+function UI.FamilyColor(folder, T)
+	local e = UI.FamilyEntry(folder)
+	return (e and e.color) or (T or UI.Theme).accent
+end
+
+-- The right side of the home: one addon's page, like a browser tab. A header (icon, name, a status line, Settings top
+-- right), then the page's rows as TABS, and under them the chosen tab drawn right here: an app page is drawn in place
+-- (App:HostSection), a window of ours is put inside (UI.HostFrame); a window that can't be (secure buttons, or one
+-- that says noHost) takes the home's place instead (UI.HandOff), with a back link. Rows marked action = true are not
+-- tabs: they are links top right (they do something, they don't show something). With nothing drawn yet the rows show
+-- as a list with the one gold button. opts:
+--   onHide(folder)      "Hide this" on a page for a missing addon was clicked (the home saves it and redraws its list)
+--   onChange()          a page's state changed (turned on)
+--   fit(w, h)           the page needs at least w x h (a window drawn inside); fit() when it doesn't any more
+--   store()             a table the view keeps its last tab per addon in (saved variables)
 function UI.HomeView(parent, opts)
 	opts = opts or {}
 	local T = ThemeOf(parent)
+	local hand = UI.hand
 	local v = CreateFrame("Frame", nil, parent)
 	v.eluiTheme = T
 	v.turnedOn = {}
+	v.nohost = {} -- [folder .. "\001" .. label] = true: that tab showed nothing here
+	v.learned = {} -- [folder .. "\001" .. label] = { app, section }: what a tab showed last time
 
 	local icon = v:CreateTexture(nil, "ARTWORK")
 	icon:SetSize(22, 22)
@@ -5260,24 +5846,100 @@ function UI.HomeView(parent, opts)
 	status:SetPoint("RIGHT", v, "RIGHT", -10, 0)
 	v.status = status
 
+	-- a faint wash behind the header: a little depth, not a stripe
+	local wash = v:CreateTexture(nil, "BACKGROUND")
+	wash:SetTexture(U.WHITE or "Interface\\Buttons\\WHITE8X8")
+	wash:SetPoint("TOPLEFT", -2, 2)
+	wash:SetPoint("RIGHT", v, "RIGHT", 2, 0)
+	wash:SetHeight(64)
+	local ac = T.accent
+	if wash.SetGradient and CreateColor then
+		pcall(wash.SetGradient, wash, "VERTICAL", CreateColor(ac[1], ac[2], ac[3], 0), CreateColor(ac[1], ac[2], ac[3], 0.06))
+	elseif wash.SetGradientAlpha then
+		pcall(wash.SetGradientAlpha, wash, "VERTICAL", ac[1], ac[2], ac[3], 0, ac[1], ac[2], ac[3], 0.06)
+	else
+		wash:SetVertexColor(ac[1], ac[2], ac[3], 0.03)
+	end
+	v.wash = wash
+
+	-- the tabs: one strip, the same for every addon; a thin accent line under it
+	local strip = CreateFrame("Frame", nil, v)
+	strip:SetHeight(HOME_TAB_H)
+	strip:SetPoint("LEFT", v, "LEFT", 0, 0)
+	strip:SetPoint("RIGHT", v, "RIGHT", 0, 0)
+	strip.line = U.Solid(strip, "BORDER", ac[1], ac[2], ac[3], 0.35)
+	strip.line:SetHeight(1)
+	strip.line:SetPoint("BOTTOMLEFT", 0, 0)
+	strip.line:SetPoint("BOTTOMRIGHT", 0, 0)
+	strip:Hide()
+	v.strip = strip
+	v.tabs = {}
+
+	-- where a tab's page is drawn
+	local content = CreateFrame("Frame", nil, v)
+	content.eluiView = v
+	content.eluiTheme = T
+	content:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", 0, 0)
+	v.content = content
+
 	local card = CreateFrame("Frame", nil, v)
 	card.eluiTheme = T
 	card.bg = U.Round(card, T.radius, "BACKGROUND")
 	card.bg:SetAllPoints(card)
 	card.bg:SetVertexColor(rgba(T.card))
-	card:SetPoint("LEFT", v, "LEFT", 0, 0)
-	card:SetPoint("RIGHT", v, "RIGHT", 0, 0)
 	v.card = card
 	v.rows = {}
 
 	-- after a click the page redraws, so a label that follows state ("Done moving") is right
-	local primary = UI.Button(v, "", function() if v.primaryFn then v.primaryFn(); v:Refresh() end end, 180, "accent")
+	local primary = UI.Button(v, "", function() if v.primaryFn then v:Run(v.primaryFn) end end, 180, "accent")
 	v.primary = primary
 	local links = {}
 	v.links = links
 	local function link(i)
-		if not links[i] then links[i] = ToolLink(v, T, { label = "", icon = "gear" }, function(self) if self.fn then self.fn() end end) end
+		if not links[i] then
+			links[i] = ToolLink(v, T, { label = "", icon = "gear" }, function(self) if self.fn then self.fn() end end)
+		end
 		return links[i]
+	end
+
+	local function tab(i)
+		local b = v.tabs[i]
+		if b then return b end
+		b = CreateFrame("Button", nil, strip)
+		b:SetHeight(HOME_TAB_H)
+		b.hover = U.Round(b, 4, "BACKGROUND")
+		b.hover:SetPoint("TOPLEFT", 0, -2)
+		b.hover:SetPoint("BOTTOMRIGHT", 0, 3)
+		b.hover:SetVertexColor(rgba(T.surfaceHi))
+		b.hover:Hide()
+		b.label = Text(b, T.font, T.muted)
+		b.label:SetPoint("LEFT", 12, 1)
+		b.label:SetWordWrap(false)
+		b.value = Text(b, T.fontSmall, T.muted)
+		b.value:SetPoint("LEFT", b.label, "RIGHT", 6, 0)
+		b.value:SetWordWrap(false)
+		b.under = U.Solid(b, "ARTWORK", rgba(T.accent))
+		b.under:SetHeight(2)
+		b.under:SetPoint("BOTTOMLEFT", 6, 0)
+		b.under:SetPoint("BOTTOMRIGHT", -6, 0)
+		b.under:Hide()
+		b:SetScript("OnEnter", function(self)
+			if not self.active then self.hover:Show(); self.label:SetTextColor(rgba(T.text)) end
+			if self.desc then
+				GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+				GameTooltip:AddLine(self.label:GetText() or "", 1, 1, 1)
+				GameTooltip:AddLine(self.desc, nil, nil, nil, true)
+				GameTooltip:Show()
+			end
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.hover:Hide()
+			if not self.active then self.label:SetTextColor(rgba(T.muted)) end
+			GameTooltip:Hide()
+		end)
+		b:SetScript("OnClick", function(self) GameTooltip:Hide(); v:Run(self.fn, self.index) end)
+		v.tabs[i] = b
+		return b
 	end
 
 	local function row(i)
@@ -5298,7 +5960,8 @@ function UI.HomeView(parent, opts)
 		r.chev = r:CreateTexture(nil, "ARTWORK")
 		r.chev:SetSize(12, 12)
 		r.chev:SetPoint("RIGHT", -12, 0)
-		if UI.SetIcon(r.chev, "chevron") then r.chev:SetVertexColor(rgba(T.muted)) end
+		-- "go there": the row opens a page, it doesn't fold open
+		if UI.SetIcon(r.chev, "chevron-right") then r.chev:SetVertexColor(rgba(T.muted)) end
 		r.value = Text(r, T.font, T.muted)
 		r.value:SetPoint("RIGHT", -32, 0)
 		r.value:SetJustifyH("RIGHT")
@@ -5322,25 +5985,203 @@ function UI.HomeView(parent, opts)
 			self.label:SetTextColor(rgba(T.text))
 			GameTooltip:Hide()
 		end)
-		r:SetScript("OnClick", function(self)
-			if self.fn then
-				local ok, err = pcall(self.fn)
-				if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(err) end end
-				v:Refresh()
-			end
-		end)
+		r:SetScript("OnClick", function(self) GameTooltip:Hide(); if self.fn then v:Run(self.fn, self.tab) end end)
 		v.rows[i] = r
 		return r
 	end
 
-	-- lays out what's set: rows under the status line, the gold button under the rows, links bottom right
-	local function layout(rowList, primaryDef, linkDefs, statusText)
+	local function key(label) return tostring(v.folder or "") .. "\001" .. tostring(label or "") end
+
+	-- the page needs at least w x h for what's drawn in it (nil: nothing in particular)
+	function v:Fit(w, h)
+		if not opts.fit then return end
+		if w == nil then opts.fit(nil) return end
+		opts.fit(math.ceil(w), math.ceil((h or 0) + (self.contentTop or 0)))
+	end
+
+	function v:Remember(i)
+		local d = self.tabDefs and self.tabDefs[i]
+		if not d then return end
+		self.nohost[key(d.label)] = nil
+		local st = opts.store and opts.store()
+		if type(st) == "table" and self.folder then st[self.folder] = d.label end
+	end
+
+	-- Gives back what's drawn here (the app page to its window, the window to its place).
+	function v:Release()
+		local cur = self.hosted
+		self.hosted = nil
+		if cur and cur.app then cur.app:Unhost() end
+		if cur and cur.frame then UI.UnhostFrame(cur.frame) end
+		if hand.hostView == self then hand.hostView = nil end
+		content.eluiTheme = T
+		if cur then self:Fit(nil) end
+	end
+
+	-- An app page drawn here (App:Open during a click on this page, or this addon's own app while its page is shown).
+	function v:HostApp(app, id, fromShowSection)
+		if hand.hosting ~= self and not self:IsVisible() then return false end
+		id = id or app.current or app.order[1]
+		if not (id and app.sections[id]) then return false end
+		local cur = self.hosted
+		if cur and cur.frame then UI.UnhostFrame(cur.frame) end
+		if cur and cur.app and cur.app ~= app then cur.app:Unhost() end
+		self.hosted = nil
+		self:Fit(app:HostMinWidth(id), 0)
+		if not app:HostSection(id, content) then
+			self:Fit(nil)
+			self:Paint()
+			return false
+		end
+		local t = (hand.hosting == self) and self.ranTab or nil
+		if not t then
+			for i, d in ipairs(self.tabDefs or {}) do
+				local l = self.learned[key(d.label)]
+				if (d.app == app and d.section == id) or (l and l.app == app and l.section == id) then t = i break end
+			end
+		end
+		self.hosted = { app = app, id = id, tab = t }
+		if t and self.tabDefs[t] then
+			self.learned[key(self.tabDefs[t].label)] = { app = app, section = id }
+			self:Remember(t)
+		end
+		hand.hostView = self
+		-- an addon's own ShowSection (it marks a page read, lights its list) still runs; the library's returns at once
+		if not fromShowSection and app.ShowSection ~= App.ShowSection then
+			hand.inHostShow = true
+			local ok, err = pcall(app.ShowSection, app, id)
+			hand.inHostShow = false
+			if not ok then report(err) end
+		end
+		self:Paint()
+		return true
+	end
+
+	-- A window of ours drawn here.
+	function v:HostWindow(f, t)
+		local cur = self.hosted
+		if cur and cur.app then cur.app:Unhost() end
+		if cur and cur.frame and cur.frame ~= f then UI.UnhostFrame(cur.frame) end
+		self.hosted = nil
+		local w, h = UI.HostMinSize(f)
+		self:Fit(w, h)
+		UI.HostFrame(f, content, self)
+		self.hosted = { frame = f, tab = t }
+		if t and self.tabDefs[t] then self:Remember(t) end
+		hand.hostView = self
+		self:Paint()
+		return true
+	end
+
+	-- A hosted window closed itself: the page shows its list again.
+	function v:Lost(f)
+		if self.hosted and self.hosted.frame == f then
+			self.hosted = nil
+			UI.UnhostFrame(f)
+			if hand.hostView == self then hand.hostView = nil end
+			self:Fit(nil)
+			self:Paint()
+		end
+	end
+
+	-- Runs a click on this page (a tab, a row, a link, the gold button): what it opens is drawn here when it can be,
+	-- else it takes the home's place. Something that only does a thing (no window) leaves the page as it is.
+	function v:Run(fn, t)
+		if type(fn) ~= "function" then return end
+		local prev = self.hosted
+		if prev and prev.frame then -- let it go for the click, so opening it again is seen
+			UI.UnhostFrame(prev.frame)
+			self.hosted = nil
+		end
+		local before = UI.ShownWindows()
+		hand.hosting, self.ranTab = self, t
+		local ok, err = pcall(fn)
+		hand.hosting, self.ranTab = nil, nil
+		if not ok then report(err) end
+		if not self:IsVisible() then return end -- it went to another page of the home, or the home closed
+		local top = topWindow(self)
+		if not (self.hosted and self.hosted ~= prev) then
+			local new
+			for w in pairs(UI.ShownWindows()) do
+				if not before[w] and w ~= top and w:GetParent() == UIParent and not w.eluiHosted then new = w break end
+			end
+			if new then
+				if UI.CanHost(new) then
+					self:HostWindow(new, t)
+				else
+					if t and self.tabDefs[t] then self.nohost[key(self.tabDefs[t].label)] = true end
+					UI.HandOff(top, new)
+					return
+				end
+			elseif prev and prev.frame then
+				self:HostWindow(prev.frame, prev.tab) -- it only did something: the page stays
+			elseif t and self.tabDefs[t] and not self.hosted then
+				self.nohost[key(self.tabDefs[t].label)] = true
+			end
+		end
+		self:Paint()
+	end
+
+	-- lays out the header, the tabs and either what's drawn or the list of rows with the gold button
+	local function layout(rowList, primaryDef, linkDefs, statusText, tabDefs)
 		status:SetText(statusText or "")
-		local y = 36 + ((statusText and statusText ~= "") and (math.ceil(status:GetStringHeight() or 14) + 14) or 6)
+		local y = 36 + ((statusText and statusText ~= "") and (math.ceil(status:GetStringHeight() or 14) + 12) or 4)
+		v.tabDefs = tabDefs or {}
+		local hosted = v.hosted
+		-- tabs
+		local nt = #v.tabDefs
+		strip:SetShown(nt > 0)
+		if nt > 0 then
+			strip:ClearAllPoints()
+			strip:SetPoint("TOPLEFT", v, "TOPLEFT", 0, -y)
+			strip:SetPoint("RIGHT", v, "RIGHT", 0, 0)
+			local room = (v:GetWidth() or 600)
+			local widths, total = {}, 0
+			for i, d in ipairs(v.tabDefs) do
+				local b = tab(i)
+				b.index, b.fn, b.desc = i, d.onClick, d.desc
+				b.label:SetText(homeValue(d.label) or "")
+				b.value:SetText(homeValue(d.value) or "")
+				widths[i] = math.ceil(StringWidth(b.label)) + 24
+				local vw = math.ceil(StringWidth(b.value))
+				if vw > 0 then widths[i] = widths[i] + vw + 6 end
+				total = total + widths[i]
+			end
+			-- too many to fit: the counts go first
+			if total > room then
+				total = 0
+				for i = 1, nt do
+					v.tabs[i].value:SetText("")
+					widths[i] = math.ceil(StringWidth(v.tabs[i].label)) + 24
+					total = total + widths[i]
+				end
+			end
+			local x = 0
+			for i = 1, nt do
+				local b = v.tabs[i]
+				b:ClearAllPoints()
+				b:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", x, 0)
+				b:SetWidth(widths[i])
+				x = x + widths[i]
+				local on = hosted ~= nil and hosted.tab == i
+				b.active = on
+				b.label:SetTextColor(rgba(on and T.accent or T.muted))
+				b.under:SetShown(on)
+				b.hover:Hide()
+				b:Show()
+			end
+			y = y + HOME_TAB_H + 10
+		end
+		for i = nt + 1, #v.tabs do v.tabs[i]:Hide() end
+		v.contentTop = y
+		content:ClearAllPoints()
+		content:SetPoint("TOPLEFT", v, "TOPLEFT", 0, -y)
+		content:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", 0, 0)
+		-- the list of rows and the gold button, when nothing is drawn
 		local n = 0
-		for _, d in ipairs(rowList or {}) do
-			if n >= HOME_MAX_ROWS then break end
-			if d.shown == nil or homeValue(d.shown) then
+		if not hosted then
+			for _, d in ipairs(rowList or {}) do
+				if n >= HOME_MAX_ROWS then break end
 				n = n + 1
 				local r = row(n)
 				r:ClearAllPoints()
@@ -5350,7 +6191,7 @@ function UI.HomeView(parent, opts)
 				r.value:SetText(homeValue(d.value) or "")
 				r.label:SetPoint("RIGHT", r.value, "LEFT", -12, 0)
 				if UI.SetIcon(r.icon, d.icon or UI.PageIcon(homeValue(d.label))) then r.icon:SetVertexColor(rgba(T.accent)) end
-				r.desc, r.fn = d.desc, d.onClick
+				r.desc, r.fn, r.tab = d.desc, d.onClick, d.tab
 				r.chev:SetShown(d.onClick ~= nil)
 				r:EnableMouse(d.onClick ~= nil or d.desc ~= nil)
 				r.line:Show()
@@ -5365,7 +6206,9 @@ function UI.HomeView(parent, opts)
 		card:SetPoint("RIGHT", v, "RIGHT", 0, 0)
 		card:SetHeight(n * HOME_ROW_H + 8)
 		if n > 0 then y = y + n * HOME_ROW_H + 8 + 16 end
-		if primaryDef then
+		-- one gold button: only while nothing is drawn (what's drawn may have its own); else it's a link top right
+		local lnk = {}
+		if primaryDef and not hosted then
 			primary:SetText(homeValue(primaryDef.label) or "")
 			primary:SetWidth(math.max(140, math.ceil(primary.label:GetStringWidth() or 100) + 40))
 			primary:ClearAllPoints()
@@ -5375,26 +6218,30 @@ function UI.HomeView(parent, opts)
 		else
 			v.primaryFn = nil
 			primary:Hide()
+			if primaryDef then lnk[#lnk + 1] = { label = homeValue(primaryDef.label) or "", icon = "star", onClick = primaryDef.onClick } end
 		end
+		for _, d in ipairs(linkDefs or {}) do lnk[#lnk + 1] = d end
 		local prev
-		for i = #(linkDefs or {}), 1, -1 do
-			local d = linkDefs[i]
+		for i = #lnk, 1, -1 do
+			local d = lnk[i]
 			local b = link(i)
 			b:SetText(d.label)
 			UI.SetIcon(b.icon, d.icon or "gear")
-			b.fn = d.onClick
+			b.fn = d.run and d.onClick or function() v:Run(d.onClick) end
 			b:FitWidth()
 			b:ClearAllPoints()
-			if prev then b:SetPoint("BOTTOMRIGHT", prev, "BOTTOMLEFT", -6, 0) else b:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", 0, 0) end
+			if prev then b:SetPoint("RIGHT", prev, "LEFT", -4, 0) else b:SetPoint("TOPRIGHT", v, "TOPRIGHT", 0, -4) end
 			b:Show()
 			prev = b
 		end
-		for i = #(linkDefs or {}) + 1, #links do links[i]:Hide() end
+		for i = #lnk + 1, #links do links[i]:Hide() end
+		what:SetPoint("RIGHT", prev or v, prev and "LEFT" or "RIGHT", -8, 0)
 	end
 
 	local function head(e, page, dim)
+		local color = UI.FamilyColor(e.folder, T)
 		UI.SetIcon(icon, (page and page.icon) or e.icon or "puzzle")
-		icon:SetVertexColor(rgba(dim and T.muted or T.accent))
+		icon:SetVertexColor(rgba(dim and T.muted or color))
 		title:SetText((page and page.title) or e.short or e.folder)
 		title:SetTextColor(rgba(dim and T.muted or T.text))
 		what:SetText((page and page.what) or e.what or "")
@@ -5408,7 +6255,7 @@ function UI.HomeView(parent, opts)
 		elseif e.cf then get = "Free on CurseForge: look for \226\128\156" .. e.name .. "\226\128\157."
 		elseif e.app then get = "Free in the EverlookDB App: look for \226\128\156" .. e.name .. "\226\128\157."
 		else get = "" end
-		layout(nil, nil, { { label = "Hide this", icon = "close", onClick = function() if opts.onHide then opts.onHide(e.folder) end end } },
+		layout(nil, nil, { { label = "Hide this", icon = "close", run = true, onClick = function() if opts.onHide then opts.onHide(e.folder) end end } },
 			(e.blurb or "") .. "\n\n" .. get)
 	end
 
@@ -5424,25 +6271,40 @@ function UI.HomeView(parent, opts)
 			text = text .. "\n\nIt's installed but turned off."
 			primaryDef = { label = "Turn on", onClick = function()
 				if UI.TurnOnAddon(e.folder) then v.turnedOn[e.folder] = true end
-				v:Refresh()
 				if opts.onChange then opts.onChange() end
 			end }
 		else
 			text = text .. "\n\nIt's installed but didn't start" .. (UI.AddonReasons[reason or ""] and (": " .. UI.AddonReasons[reason]) or "") .. "."
 		end
-		layout(nil, primaryDef, { { label = "Hide this", icon = "close", onClick = function() if opts.onHide then opts.onHide(e.folder) end end } }, text)
+		layout(nil, primaryDef, { { label = "Hide this", icon = "close", run = true, onClick = function() if opts.onHide then opts.onHide(e.folder) end end } }, text)
 	end
 
 	local function loaded(e, page)
 		head(e, page, false)
 		local rows = homeValue(page.rows)
-		if type(rows) ~= "table" then rows = nil end
-		local linkDefs = {}
-		if page.open and (not page.primary or page.primary.onClick ~= page.open) then
+		if type(rows) ~= "table" then rows = {} end
+		local tabs, list, linkDefs = {}, {}, {}
+		for _, d in ipairs(rows) do
+			if d.shown == nil or homeValue(d.shown) then
+				if d.onClick and d.action then
+					linkDefs[#linkDefs + 1] = { label = homeValue(d.label) or "", icon = d.icon, onClick = d.onClick }
+				else
+					local copy = {}
+					for k, x in pairs(d) do copy[k] = x end
+					if d.onClick then
+						tabs[#tabs + 1] = copy
+						copy.tab = #tabs
+					end
+					list[#list + 1] = copy
+				end
+			end
+		end
+		if #tabs == 0 and page.open and (not page.primary or page.primary.onClick ~= page.open) then
 			linkDefs[#linkDefs + 1] = { label = "Open " .. (page.title or e.short or ""), icon = "external", onClick = page.open }
 		end
 		if page.settings then linkDefs[#linkDefs + 1] = { label = "Settings", icon = "gear", onClick = page.settings } end
-		layout(rows, page.primary, linkDefs, homeValue(page.status))
+		layout(list, page.primary, linkDefs, homeValue(page.status), tabs)
+		return tabs
 	end
 
 	local function draw(self)
@@ -5450,17 +6312,44 @@ function UI.HomeView(parent, opts)
 		if not folder then return end
 		local e = UI.FamilyEntry(folder) or { folder = folder, short = folder }
 		local state, reason = UI.AddonState(folder)
-		if state == "loaded" or UI.homePages[folder] then loaded(e, UI.HomePageOf(folder))
+		if state == "loaded" or UI.homePages[folder] then
+			local tabs = loaded(e, UI.HomePageOf(folder))
+			-- the first visit of this page while the home is open: the tab used last (or the first) is shown
+			if not self.hosted and #tabs > 0 and self.autoFor ~= folder then
+				self.autoFor = folder
+				local st = opts.store and opts.store()
+				local want = type(st) == "table" and st[folder] or nil
+				local pick
+				for i, d in ipairs(tabs) do
+					if homeValue(d.label) == want and not self.nohost[key(d.label)] then pick = i break end
+				end
+				if not pick then
+					for i, d in ipairs(tabs) do
+						if not self.nohost[key(d.label)] then pick = i break end
+					end
+				end
+				if pick then self:Run(tabs[pick].onClick, pick) end
+			end
 		elseif state == "missing" then missing(e)
 		else off(e, state, reason) end
 	end
+	v.Paint = draw
+
 	-- Draws the page for `folder` (a family member or any addon that registered a page) and shows it.
 	function v:ShowAddon(folder)
+		if self.folder ~= folder then
+			self:Release()
+			self.autoFor = nil
+		end
 		self.folder = folder
 		if self:IsShown() then draw(self) else self:Show() end -- OnShow draws it
 	end
 	function v:Refresh() draw(self) end
 	v:SetScript("OnShow", function(self) draw(self) end)
+	v:SetScript("OnHide", function(self)
+		self:Release()
+		self.autoFor = nil
+	end)
 	return v
 end
 
