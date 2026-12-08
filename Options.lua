@@ -250,7 +250,7 @@ local function build()
   })
   app:Setting({
     key = "crafting", type = "bool", label = "Crafting cost beside the profession window", keywords = { "reagents", "materials", "profit", "tradeskill" },
-    get = function() return db().craft ~= false end,
+    get = function() return db().craft == true end,
     set = function(v) db().craft = v end,
     after = function() if ns.craftRefresh then ns.craftRefresh() end end,
   })

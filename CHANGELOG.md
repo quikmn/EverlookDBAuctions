@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- The crafting cost box beside the profession window is off. Want it back? Switch on "Crafting cost beside the profession window" in the settings (General). An item's crafting cost still shows in its tooltip.
+
 ## v0.38.5 (2026-12-07)
 - The auction house window is wider, so long item names fit in its lists. Set the width you like in the settings (General, "Auction house window width") or with `/eah ahwidth 1100`; 800 is the game's own width.
 

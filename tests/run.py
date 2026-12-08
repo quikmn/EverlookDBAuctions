@@ -172,7 +172,7 @@ def main() -> int:
 
 CRAFT_SETUP = """
 local ns = ...
-local db = {}
+local db = { craft = true }
 ns.UI = { own = function(f) return f end, fontObject = function() return {} end }
 ns.db = function() return db end
 ns.ok = function(v) return v end
@@ -259,7 +259,7 @@ def crafting_box():
     L.create.scripts.OnClick(L.create)
     check(len(db.lists) == 1 and "Updated" in L.status.text, "pressing again updates the same list")
     keys = sorted(k for k in db.keys())
-    check(keys == ["listSel", "lists"], f"nothing else saved: {keys}")
+    check(keys == ["craft", "listSel", "lists"], f"nothing else saved: {keys}")
     return failures
 
 
