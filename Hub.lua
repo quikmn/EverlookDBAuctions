@@ -767,3 +767,67 @@ ev:SetScript("OnEvent", function(_, _, name)
   ev:UnregisterEvent("ADDON_LOADED")
   if ns.app then H.addPages(ns.app) else C_Timer.After(0, function() H.addPages(ns.app) end) end
 end)
+
+---------------------------------------------------------------------------------------------------------------------
+-- Its page in the EverlookDB window (/edb): how old the prices are, the main pages one click away, Search prices
+
+-- The status line: this auction house's prices and their age (the Price Feed's when there is no scan of your own).
+function H.homeStatus(now)
+  local lines = H.priceLines(now)
+  if lines[1] and lines[1]:find("no scan of your own", 1, true) and lines[2] and lines[2]:find("other players' scan", 1, true) then
+    return lines[2]
+  end
+  return lines[1]
+end
+
+-- The nav badge: the prices' age, only once they are a day old ("2d"), else nil.
+function H.homeBadge(now)
+  local age = H.newestPrices(now)
+  if not age or age < 86400 then return nil end
+  return math.floor(age / 86400) .. "d"
+end
+
+local function has(id)
+  return function()
+    local a = app()
+    return not (a and a.sections and H.ready) or a.sections[id] ~= nil
+  end
+end
+
+function H.homePage()
+  return {
+    addon = ADDON,
+    status = function() return H.homeStatus() end,
+    badge = function() return H.homeBadge() end,
+    rows = {
+      { label = "Gold and income", icon = "bars", desc = "Gold on all your characters, income and costs per week.",
+        onClick = function()
+          if ns.gold and H.open("gold") then return end
+          if ns.purchases then ns.purchases.mode = "income" end
+          H.open("log")
+        end },
+      { label = "Looted today", icon = "bag", desc = "What you picked up today and what it is worth.",
+        value = function()
+          local n = ns.purchases and ns.purchases.lootToday and ns.purchases.lootToday() or 0
+          return n > 0 and (n == 1 and "1 item" or (n .. " items")) or nil
+        end,
+        onClick = function() if ns.purchases then ns.purchases.mode = "looted" end; H.open("log") end },
+      { label = "Gear upgrades", icon = "sword", desc = "The best upgrade per slot in the last scan.", onClick = function() H.open("gear") end },
+      { label = "Crafting profit", icon = "hammer", desc = "Recipes you know that sell for more than they cost.", onClick = function() H.open("crafts") end },
+      { label = "Deals", icon = "coins", desc = "Cheap auctions in the newest scan.", shown = has("deals"),
+        value = function()
+          local D = ns.deals
+          local n = D and D.list and #D.list or 0
+          return n > 0 and D.countText and D.countText(n) or nil
+        end,
+        onClick = function() H.open("deals") end },
+      { label = "Shopping lists", icon = "list", desc = "Your lists, ready to buy at the auction house.", shown = has("shopping"),
+        onClick = function() H.open("shopping") end },
+    },
+    primary = { label = "Search prices", onClick = function() H.searchPrices("") end },
+    open = function() H.open() end,
+    settings = function() H.open("general") end,
+  }
+end
+
+if EUI and EUI.RegisterHomePage then EUI.RegisterHomePage(H.homePage()) end

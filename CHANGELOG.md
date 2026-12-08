@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Has its own page in the EverlookDB window (/edb): how fresh your prices are, and Gold and income, Looted today, Gear upgrades, Crafting profit, Deals and Shopping lists in one click, with Search prices right there.
+
 ## v0.39.1 (2026-12-08)
 - Every button that fills a shopping list now says "Add to shopping list", and the reply names the list.
 - Clearer names: the Home card "Loot" is now "Looted today", the "Where is it?" page is now "Characters", and the settings pages "Deal settings", "Disenchant settings" and "Crafting cost and profit" no longer share a name with a main page.
