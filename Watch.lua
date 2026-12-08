@@ -337,7 +337,7 @@ function W.settingsFor(app, EUI)
           GameTooltip:SetOwner(row, "ANCHOR_RIGHT"); pcall(GameTooltip.SetItemByID, GameTooltip, e.id); GameTooltip:Show()
         end
       end,
-      buttons = { { label = "Remove", width = 80, onClick = function(e) W.remove(e.id); W.changed() end } },
+      buttons = { { label = "Remove", width = 80, confirm = true, onClick = function(e) W.remove(e.id); W.changed() end } },
       max = 200,
     })
   end, { icon = "bell" })

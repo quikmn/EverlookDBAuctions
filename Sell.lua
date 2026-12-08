@@ -1852,7 +1852,8 @@ local function makeFrame()
   -- unit price: gold, silver and copper boxes, each with its coin inside, like Blizzard's money input
   lab("Unit price", P, LAB_X, ROW2 - 12)
   local function coinBox(w, max, file)
-    local e = needs(UI.input(P, w, 24, { numeric = true, right = true, max = max }))
+    -- keep: the price is set as you type; "Undercut cheapest" is the way back to the automatic price
+    local e = needs(UI.input(P, w, 24, { numeric = true, right = true, max = max, keep = true }))
     e:SetTextInsets(7, 22, 0, 0)   -- the digits stop short of the coin
     local icon = e:CreateTexture(nil, "OVERLAY")
     icon:SetSize(13, 13)

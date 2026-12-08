@@ -2177,7 +2177,7 @@ end
 -- /eah test: reload after every full scan, so it is saved at once
 function ns.toggleTestMode()
   db.reloadAfterScan = not db.reloadAfterScan
-  say(db.reloadAfterScan and "test mode on: the UI reloads after the next full scan, so it is saved at once."
+  say(db.reloadAfterScan and "test mode on: the UI reloads after the next full scan, so it is saved at once. /eah test again turns it off."
     or "test mode off.")
 end
 ns.testMode = function() return db.reloadAfterScan and true or false end

@@ -163,6 +163,8 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from inventory import inventory
     failures += inventory(source_of, VENDOR_SETUP)
+    failures += hostage_ui()
+    failures += purchase_copies()
 
     if failures:
         for f in failures:
@@ -7044,6 +7046,102 @@ def upgrades_tab():
     ns.realmInfo = lua.eval("function() return nil, 6946 end")
     G.DB.scans[1].realm, G.DB.scans[1].realmID = "", 6946
     check(U.newestScan() is not None, "a scan saved without its realm name is found by realm ID")
+
+    # --- the slot cards: two lines that can't run into each other, however long the price is
+    card = F.cards.shoulder
+    at = lua.eval("function(fs, point, to, rel) local p = fs.point; return p[1] == point and p[2] == to and (rel == nil or p[3] == rel) end")
+    check(at(card.slot, "RIGHT", card.pct, "LEFT"), "the slot's name ends where the gain starts")
+    check(at(card.price, "BOTTOMRIGHT", card), "the price sits on the second line, at the right (never over the slot's name)")
+    check(at(card.name, "RIGHT", card.price, "LEFT"), "the item's name ends where the price starts: a long price shortens the name")
+    gear(230, "INVTYPE_SHOULDER", 4, 1, T({"ITEM_MOD_INTELLECT_SHORT": 30}), "Mantle of a Very Long Name Indeed")
+    lua.execute('DB.scans[1].rows = { ["211:0"] = "5000,5000,5000,1,1,,,,,,,", ["230:0"] = "123456789,123456789,123456789,1,1,,,,,,," }')
+    V.refresh()
+    check(U.result.slots.shoulder.best and card.price.text == "123456789c", f"a long price shows whole: {card.price.text}")
+    check("%" in card.pct.text or "new slot" in card.pct.text, f"the gain on the first line: {card.pct.text}")
+
+    # --- gear you bought counts as yours until you put it on
+    lua.execute("MOCK_BAGS = {}; time = time or os.time")
+    head = F.cards.head
+    check(U.result.slots.head.best and U.result.slots.head.best.id == 211, "before buying: the hood is recommended")
+    ns.onBought(lua.eval("{ id = 211, q = 1, c = 5000, t = time() }"))
+    V.refresh()
+    slot = U.result.slots.head
+    check(slot.best is None, "the hood you just bought isn't recommended again")
+    check(slot.have is not None and slot.have.id == 211 and slot.have.where == "mail", "the slot knows you have it, in the mailbox")
+    check("Bought" in head.pct.text and "ReadyCheck-Ready" in head.pct.text, f"the card says Bought with a tick: {head.pct.text}")
+    check("Silk Hood" in head.name.text and "in mail" in head.price.text, f"its name and where it is: {head.name.text} / {head.price.text}")
+    check(lua.eval("function(c) return rawget(c, 'best') == nil and c.have ~= nil and c.have.id == 211 end")(head), "the card is not a pick to buy")
+    V.sel = "head"
+    V.render()
+    check(F.optNote.text.startswith("You bought ") and "in your mailbox" in F.optNote.text, f"the panel says so: {F.optNote.text}")
+    check(U.result.count == 1, f"it isn't counted in the summary any more: {U.result.count}")
+    # a consumable or a material bought is no gear
+    check(U.noteBought(lua.eval("{ id = 99999, q = 1, c = 10 }")) is None, "only gear is remembered")
+    # something better than what you bought is listed: recommended, measured against the bought one
+    gear(215, "INVTYPE_HEAD", 4, 1, T({"ITEM_MOD_INTELLECT_SHORT": 20, "ITEM_MOD_SPIRIT_SHORT": 18, "ITEM_MOD_STAMINA_SHORT": 8}), "Better Hood")
+    lua.execute('DB.scans[1].rows["215:0"] = "8000,8000,8000,1,1,,,,,,,"')
+    V.refresh()
+    slot = U.result.slots.head
+    check(slot.best is not None and slot.best.id == 215, "a listing better than what you bought is recommended")
+    check(slot.best.cmp.vs.id == 211 and slot.best.cmp.vs.bought is not None, "against the bought hood, not the worn one")
+    check(len(slot.list) == 1, "and the bought hood itself is not in the list")
+    check("bought, not put on yet" in F.optNote.text, f"the panel says what it is measured against: {F.optNote.text}")
+    lua.execute('DB.scans[1].rows["215:0"] = nil')
+    # taken from the mail: in your bags
+    lua.execute("MOCK_BAGS[211] = 1")
+    V.refresh()
+    check(U.result.slots.head.have.where == "bags" and "in bags" in head.price.text, f"in your bags now: {head.price.text}")
+    # you put it on: the worn item is the measure, nothing waits
+    worn(T({1: 211, 5: 202}))
+    lua.execute("MOCK_BAGS[211] = nil")
+    V.refresh()
+    check(U.result.slots.head.have is None and len(U.boughtWaiting(U.worn())) == 0, "worn: it no longer waits")
+    check(U.result.slots.head.best is None, "and the hood you wear isn't an upgrade over itself")
+    # bought, taken, then sold or gone: the slot recommends again
+    worn(T({1: 201, 5: 202}))
+    ns.onBought(lua.eval("{ id = 211, q = 1, c = 5000, t = time() }"))
+    lua.execute("MOCK_BAGS[211] = 1")
+    V.refresh()
+    check(U.result.slots.head.have is not None, "bought again and in your bags")
+    lua.execute("MOCK_BAGS[211] = nil")
+    V.refresh()
+    check(U.result.slots.head.have is None and U.result.slots.head.best.id == 211, "gone from your bags: recommended again")
+    # a purchase older than a mail waits is forgotten
+    ns.onBought(lua.eval("{ id = 211, q = 1, c = 5000, t = time() - 40 * 86400 }"))
+    V.refresh()
+    check(U.result.slots.head.have is None, "after 30 days it no longer counts")
+    # worse than what you wear: it doesn't take the slot
+    gear(216, "INVTYPE_HEAD", 4, 1, T({"ITEM_MOD_INTELLECT_SHORT": 1}), "Poor Hood")
+    ns.onBought(lua.eval("{ id = 216, q = 1, c = 100, t = time() }"))
+    V.refresh()
+    check(U.result.slots.head.have is None and U.result.slots.head.best.id == 211, "a bought item worse than the worn one changes nothing")
+    G.EverlookAuctionsCharDB.up.bought = lua.table()
+    # the first time: gear bought in the last day comes over from the purchase log (not the mail copies)
+    G.EverlookAuctionsCharDB.up.bought = None
+    lua.execute("DB.bought = { { id = 211, q = 1, c = 5000, t = time() - 3 * 86400 }, { id = 212, q = 1, c = 9000, t = time() - 600 }, { id = 211, q = 1, c = 5000, t = time() - 60, won = true } }")
+    seeded = U.boughtGear()
+    check(len(seeded) == 1 and seeded[1].id == 212, f"seeded from the last day's purchases: {len(seeded)}")
+    G.EverlookAuctionsCharDB.up.bought = lua.table()
+
+    # --- the spec buttons: a picked one is a soft tint with coloured text, no outline that can look cut off
+    b = F.modeValue
+    b.IsEnabled = lua.eval("function() return true end")   # the tiny mock's buttons don't say
+    b.EdbActive(b, True)
+    look = lua.eval("""function(b, T, colors)
+      local fill, edge, text = colors(b)
+      local same = fill[1] == edge[1] and fill[2] == edge[2] and fill[3] == edge[3]
+      return same, fill == T.raised, edge == T.edge, text == T.accent
+    end""")
+    same, plain_fill, plain_edge, gold = look(b, ns.T, ns.UI.buttonColors)
+    check(same, "a picked toggle has no outline of another colour")
+    check(not plain_fill and gold, "it is tinted, with gold text")
+    check(not b.edbSheen.shown, "and no sheen line across its top")
+    b.EdbActive(b, False)
+    same, plain_fill, plain_edge, gold = look(b, ns.T, ns.UI.buttonColors)
+    check(plain_fill and plain_edge and not gold, "not picked: the plain look")
+    # "Other..." is a plain button, marked only while what is shown comes from its list
+    check(F.other.edbRole is None, "Other... is not a coloured outline button")
+    check(V.otherActive() is False and not F.other.edbOn, "Other... isn't marked for a spec that has its own button")
     return failures
 
 
@@ -10002,6 +10100,258 @@ def results_alerts_market():
     except Exception as ex:
         failures.append(f"results/alerts/market: Results view error {ex}")
     return failures
+
+
+def purchase_copies():
+    """A purchase is logged once: taking its mail in several steps (each stack, Open All, a mail addon trying again)
+    only marks it as arrived, and the copies an older version wrote are taken out once (PurchaseLog.dropMailCopies)."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("purchase copies: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+      MOCK_TIME = 1000000; function time() return MOCK_TIME end
+      function date(fmt, t) return 'd' .. tostring(t) end
+      UISpecialFrames = {}; tinsert = table.insert
+      function IsShiftKeyDown() return false end
+      C_AuctionHouse = { PlaceBid = function() end, StartCommoditiesPurchase = function() end, ConfirmCommoditiesPurchase = function() end }
+    """)
+    ns = lua.table()
+    DB = lua.table()
+    lua.globals().MOCK_DB = DB
+    ns.db = lua.eval("function() return MOCK_DB end")
+    ns.money = lua.eval("function(c) return tostring(c) .. 'c' end")
+    ns.num = lua.eval("function(n) return tostring(n) end")
+    ns.house = lua.eval("function() return 'Realm-Alliance' end")
+    ns.itemFor = lua.eval("function() return nil end")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(source_of("Skin.lua"), "Skin.lua", "EverlookDBAuctions", ns)
+    for name in ["Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua", "MailClassify.lua", "PurchaseLog.lua", "Ledger.lua",
+                 "LedgerWatch.lua", "Results.lua", "Purchases.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    P = ns.purchaseLog
+
+    # the copies as an old version saved them (a real log): one purchase, then a "won" copy for every further step of
+    # taking its mail, each written in the second the one before it was marked as arrived
+    lua.execute("""
+      LOG = {
+        { t = 100, id = 3827, q = 40, c = 7912, arrived = 107 },
+        { t = 107, id = 3827, q = 40, c = 7912, won = true, arrived = 107 },
+        { t = 107, id = 3827, q = 40, c = 7912, won = true, arrived = 108 },
+        { t = 108, id = 3827, q = 40, c = 7912, won = true },
+        { t = 200, id = 6603, q = 1, c = 13501, link = "[Dervish Tunic of Healing]", arrived = 300 },
+        { t = 210, id = 9822, q = 1, c = 7306, arrived = 300 },
+        { t = 300, id = 6603, q = 1, c = 13501, won = true },
+        { t = 300, id = 9822, q = 1, c = 7306, won = true },
+        -- two real purchases of the same ring at the same price, both arrived: both stay
+        { t = 400, id = 11967, q = 1, c = 12097, arrived = 500 },
+        { t = 410, id = 11967, q = 1, c = 12097, arrived = 501 },
+        -- a bid you really won (never logged as a buyout): it stays
+        { t = 600, id = 2840, q = 5, c = 100, won = true },
+      }
+    """)
+    LOG = lua.globals().LOG
+    n = P.dropMailCopies(LOG)
+    check(n == 5, f"five copies taken out: {n}")
+    left = [(LOG[i].id, LOG[i].t) for i in range(1, len(LOG) + 1)]
+    check(left == [(3827, 100), (6603, 200), (9822, 210), (11967, 400), (11967, 410), (2840, 600)], f"what stays: {left}")
+    check(P.dropMailCopies(LOG) == 0, "nothing more the second time")
+    # it runs once on the saved log, by itself
+    lua.execute("MOCK_DB.bought = { { t = 100, id = 3827, q = 40, c = 7912, arrived = 107 }, { t = 107, id = 3827, q = 40, c = 7912, won = true } }")
+    ns.purchases.readLog()   # at login
+    check(len(DB.bought) == 1 and DB.boughtCopiesDropped, f"the saved log is cleaned once: {len(DB.bought)}")
+
+    # taking one won mail in several steps: logged once
+    try:
+        led = ns.ledger.store(DB)
+        led.migrated = lua.table(at=1)
+        ns.ledger.get = lua.eval("function() return MOCK_DB.ledger end")
+        lua.execute("MOCK_DB.bought = { { t = 999990, id = 3827, q = 40, c = 7912, h = 'Realm-Alliance' } }")
+        mail = lua.eval("""function() return { cat = "ah_won", sender = "Auction House", subject = "Auction won: Mana Potion",
+          item = "Mana Potion", count = 40, itemCount = 2, daysLeft = 29.5, money = 0,
+          items = { { id = 3827, name = "Mana Potion", count = 20 }, { id = 3827, name = "Mana Potion", count = 20 } },
+          invoice = { type = "buyer", item = "Mana Potion", bid = 7912, count = 40 } } end""")
+        W = ns.ledger.watch
+        W.took(mail(), "item", 1)
+        W.took(mail(), "item", 2)
+        W.took(mail(), "all")
+        W.took(mail(), "item", 1)
+        check(len(DB.bought) == 1, f"one mail taken in four steps is one purchase: {len(DB.bought)}")
+        check(DB.bought[1].arrived is not None and not DB.bought[1].won, "the purchase is only marked as arrived")
+    except Exception as ex:
+        failures.append(f"purchase copies: error {ex}")
+    return failures
+
+
+def hostage_ui():
+    """No way in without a way out: Escape in a text box drops what was typed, New list can be cancelled, a removed
+    search and Reset bought can be undone, a deal taken off the list can be put back, moving the loot cards can be
+    cancelled, a dropdown list closes on Escape, and removing a watched item asks first."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("hostage ui: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    ns = lua.table()
+    run(VENDOR_SETUP, "setup", ns)
+    run(source_of("Skin.lua"), "Skin.lua", "EverlookDBAuctions", ns)
+    UI = ns.UI
+    G = lua.globals()
+
+    # --- a text box: Escape puts back what was there before typing, and tells whoever follows the box
+    box = UI.input(G.UIParent, 60, 24)
+    seen = lua.eval("function(box) SEEN = {}; box:HookScript('OnTextChanged', function(self, typed) SEEN[#SEEN + 1] = { self:GetText(), typed } end) end")
+    seen(box)
+    box.SetText(box, "5")
+    box.scripts.OnEditFocusGained(box)
+    box.SetText(box, "70")
+    box.scripts.OnTextChanged(box, True)
+    box.scripts.OnEscapePressed(box)
+    check(box.text == "5", f"Escape puts the old text back: {box.text!r}")
+    last = G.SEEN[len(G.SEEN)]
+    check(last[1] == "5" and last[2] is True, "what follows the box as you type hears the old text")
+    # what the addon writes into a box in use (Max) is the new "before"
+    lua.eval("function(box) box.HasFocus = function() return true end end")(box)
+    box.scripts.OnEditFocusGained(box)
+    box.SetText(box, "20")
+    box.scripts.OnTextChanged(box, False)
+    box.SetText(box, "21")
+    box.scripts.OnTextChanged(box, True)
+    box.scripts.OnEscapePressed(box)
+    check(box.text == "20", f"a value the addon wrote stays after Escape: {box.text!r}")
+    # keep: Escape only leaves the box
+    kept = UI.input(G.UIParent, 60, 24, lua.table(keep=True))
+    kept.SetText(kept, "old")
+    kept.scripts.OnEditFocusGained(kept)
+    kept.SetText(kept, "a long query")
+    kept.scripts.OnEscapePressed(kept)
+    check(kept.text == "a long query", "a box that keeps its text on Escape keeps it")
+
+    # --- a dropdown list: Escape closes it (not the auction house under it)
+    EUI = lua.eval("(LibStub('EverlookUI-1', true))")
+    picked = lua.eval("function() PICKED = true end")
+    owner = lua.eval("CreateFrame('Button', nil, UIParent)")
+    check(UI.popup(owner, lua.eval("{ { value = 1, text = 'One' } }"), None, picked, lua.table(width=100)) is True, "the list opens")
+    check(EUI.IsPopupShown() is True and UI.popKeys is not None and UI.popKeys.shown, "the list is open and listens for Escape")
+    UI.popKeys.scripts.OnKeyDown(UI.popKeys, "W")
+    check(EUI.IsPopupShown() is True, "another key leaves the list open")
+    UI.popKeys.scripts.OnKeyDown(UI.popKeys, "ESCAPE")
+    check(EUI.IsPopupShown() is False and not UI.popKeys.shown and G.PICKED is None, "Escape closes the list and picks nothing")
+
+    # --- Shopping: New, then Escape
+    run(source_of("Shopping.lua"), "Shopping.lua", "EverlookDBAuctions", ns)
+    lua.execute("AuctionHouseFrame = CreateFrame('Frame', 'AuctionHouseFrame')")
+    fire = lua.eval("function(e, a) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e, a) end end end")
+    db = ns.db()
+    db.lists = lua.eval('{ { name = "Herbs", queries = { "a", "b", "c" }, want = { b = 4 }, got = { b = { n = 2 } } }, { name = "Ore", queries = {} } }')
+    db.listSel = 1
+    fire("AUCTION_HOUSE_SHOW")
+    f = G.EverlookAuctionsShopping
+    SH = ns.shopping
+    f.Show(f)
+    lua.eval("function(f) f.lists.SetItems = function() end; f.queries.SetItems = function() end end")(f)
+    new = [b for b in G.MOCK_FRAMES.values() if b.text == "New"][0]
+    names = lambda: [db.lists[i].name for i in range(1, len(db.lists) + 1)]
+    new.scripts.OnClick(new)
+    check(names() == ["Herbs", "Ore", "Shopping list"] and db.listSel == 3, f"New makes a list: {names()}")
+    check("Esc: cancel" in f.nameLabel.text, f"the way out is on screen: {f.nameLabel.text!r}")
+    f.name.scripts.OnEditFocusGained(f.name)
+    f.name.scripts.OnEscapePressed(f.name)
+    f.name.scripts.OnEditFocusLost(f.name)
+    check(names() == ["Herbs", "Ore"] and db.listSel == 1, f"Escape takes the new list away, back to the one before: {names()}, {db.listSel}")
+    check("Esc" not in f.nameLabel.text, "the hint goes with it")
+    # named (Enter or a click elsewhere): it stays, and a later Escape in its name box only undoes the typing
+    new.scripts.OnClick(new)
+    f.name.scripts.OnEditFocusGained(f.name)
+    f.name.text = "Cloth"
+    f.name.scripts.OnEditFocusLost(f.name)
+    check(names() == ["Herbs", "Ore", "Cloth"], f"a named list stays: {names()}")
+    f.name.scripts.OnEditFocusGained(f.name)
+    f.name.text = "Oops"
+    f.name.scripts.OnEscapePressed(f.name)
+    f.name.scripts.OnEditFocusLost(f.name)
+    check(names() == ["Herbs", "Ore", "Cloth"], f"Escape later only undoes the name: {names()}")
+    # a new list that already has a search isn't thrown away
+    new.scripts.OnClick(new)
+    db.lists[4].queries[1] = "linen"
+    check(SH.cancelNew() is False and len(db.lists) == 4, "a new list with a search in it stays")
+
+    # --- Shopping: changing a search says how to get out
+    db.listSel = 1
+    SH.editing = lua.table(list=db.lists[1], query="a")
+    ns.shoppingRefresh()
+    check("Esc: cancel" in f.addLabel.text and f.addBtn.text == "Save", f"changing a search: {f.addLabel.text!r}")
+    f.add.scripts.OnEscapePressed(f.add)
+    check(SH.editing is None and f.addLabel.text == "ADD A SEARCH" and f.addBtn.text == "Add", "Escape stops changing it")
+
+    # --- Shopping: Remove and Reset bought can be undone
+    qs = lambda l: [l.queries[i] for i in range(1, len(l.queries) + 1)]
+    herbs = db.lists[1]
+    r = f.queries.build(f.queries)   # a row of the searches list (rows are made as the list needs them)
+    remove = r.remove
+    check(remove is not None, "a search row with Remove")
+    if remove is not None:
+        r.index, r.item = 2, "b"
+        check(not f.undoBtn.shown, "no Undo before anything was removed")
+        remove.scripts.OnClick(remove)
+        check(qs(herbs) == ["a", "c"] and herbs.want.b is None and f.undoBtn.shown, f"removed, Undo shows: {qs(herbs)}")
+        f.undoBtn.scripts.OnClick(f.undoBtn)
+        check(qs(herbs) == ["a", "b", "c"] and herbs.want.b == 4 and not f.undoBtn.shown, f"Undo puts it back in its place with its amount: {qs(herbs)}")
+    f.reset.scripts.OnClick(f.reset)
+    check(herbs.got is None and f.undoBtn.shown, "Reset bought, Undo shows")
+    f.undoBtn.scripts.OnClick(f.undoBtn)
+    check(herbs.got is not None and herbs.got.b.n == 2, "Undo brings back what was bought")
+
+    # --- Deals: a deal taken off with a right-click can be put back
+    run(source_of("Deals.lua"), "Deals.lua", "EverlookDBAuctions", ns)
+    D = ns.deals
+    D.list = lua.eval('{ { key = "1:0", name = "A" }, { key = "2:0", name = "B" }, { key = "3:0", name = "C" } }')
+    D.scanAt = 50
+    keys = lambda: [D.list[i].key for i in range(1, len(D.list) + 1)]
+    check(D.takeOff("2:0") is True and keys() == ["1:0", "3:0"] and D.gone["2:0"] is not None, f"taken off: {keys()}")
+    check(D.putBack() is True and keys() == ["1:0", "2:0", "3:0"] and D.gone["2:0"] is None and db.dealsGone["2:0"] is None,
+          f"put back in its place: {keys()}")
+    check(D.putBack() is False, "nothing more to undo")
+    D.takeOff("1:0")
+    D.scanAt = 60   # a newer scan: the old deal isn't brought back
+    check(D.putBack() is False and keys() == ["2:0", "3:0"], "after a new scan Undo does nothing")
+
+    # --- loot cards: Escape while moving puts them back
+    run(source_of("LootCards.lua"), "LootCards.lua", "EverlookDBAuctions", ns)
+    LC = ns.lootCards
+    lua.execute("UIParent.GetWidth = function() return 1000 end; UIParent.GetHeight = function() return 700 end")
+    db.lootPos = lua.eval("{ -100, -200 }")
+    LC.move()
+    m = LC.mover()
+    check(m is not None and m.shown, "Move cards shows the handle")
+    db.lootPos = lua.eval("{ -300, -50 }")   # dragged
+    check(m.eluiEscape is not None and m.eluiEscape(m) is True, "Escape is taken while moving")
+    check(not m.shown and db.lootPos[1] == -100 and db.lootPos[2] == -200, "Escape ends moving with the cards where they were")
+    db.lootPos = None
+    LC.move()
+    db.lootPos = lua.eval("{ -300, -50 }")
+    LC.moveCancel()
+    check(db.lootPos is None, "no spot of your own before: none after Escape")
+    LC.move()
+    db.lootPos = lua.eval("{ -10, -20 }")
+    m.scripts.OnMouseUp(m, "RightButton")
+    check(not m.shown and db.lootPos[1] == -10, "right-click keeps the new spot")
+
+    # --- a watched item: Remove asks first; test mode says how to leave it
+    check('label = "Remove", width = 80, confirm = true' in source_of("Watch.lua"), "removing a watched item takes a second click")
+    check("/eah test again turns it off" in source_of("EverlookDBAuctions.lua"), "test mode says how to turn it off")
+    check("COMBAT_LOG_EVENT_UNFILTERED" not in source_of("Shopping.lua") + source_of("Deals.lua") + source_of("LootCards.lua")
+          + (ROOT / "Skin.lua").read_text(encoding="utf-8"), "no combat log")
+    return failures
+
 
 
 if __name__ == "__main__":

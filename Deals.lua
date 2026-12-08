@@ -399,6 +399,31 @@ function D.drop(key)
   D.changed()
 end
 
+-- Right-click on a deal: off the list, and remembered so Undo can put it back (until the next scan).
+function D.takeOff(key)
+  local deal, i = byKey(key)
+  if not deal then return false end
+  D.drop(key)
+  D.lastOff = { deal = deal, at = i, scanAt = D.scanAt, sel = nil }
+  D.changed()
+  return true
+end
+
+-- Undo: the deal taken off last is back in its place. Returns true when it is.
+function D.putBack()
+  local u = D.lastOff
+  D.lastOff = nil
+  if not u or u.scanAt ~= D.scanAt then D.changed(); return false end
+  local key = u.deal.key
+  D.gone[key] = nil
+  local d = db()
+  if d and d.dealsGone then d.dealsGone[key] = nil end
+  if not byKey(key) then table.insert(D.list, math.max(1, math.min(u.at or 1, #D.list + 1)), u.deal) end
+  D.sel = key
+  D.changed()
+  return true
+end
+
 -- One click on Look again: true when a search was sent.
 function D.click()
   local L = D.look
@@ -713,7 +738,7 @@ local function buildRow(L)
   b:SetScript("OnClick", function(self, button)
     local deal = self.item
     if not deal then return end
-    if button == "RightButton" then D.drop(deal.key); return end
+    if button == "RightButton" then D.takeOff(deal.key); return end
     D.sel = deal.key
     V.render()
   end)
@@ -798,6 +823,13 @@ local function makeView(parent)
   O.status:SetPoint("RIGHT", O, "RIGHT", -12, 0)
   O.status:SetJustifyH("LEFT")
   O.status:SetWordWrap(false)
+  -- Undo, at the right of the status line: shown after a right-click took a deal off the list
+  O.undo = UI.button(O, "Undo", 56, 18, "small")
+  O.undo:SetPoint("BOTTOMRIGHT", -10, 50)
+  O.undo:SetScript("OnClick", function() D.putBack() end)
+  UI.tip(O.undo, "Undo", "Puts the deal you just took off back on the list.")
+  O.undo:Hide()
+  O.status:SetPoint("RIGHT", O.undo, "LEFT", -8, 0)
 
   O:SetScript("OnShow", function()
     if ns.searchPrimary and not ns.buyOpen then ns.searchPrimary(false) end   -- Look again is the gold button here
@@ -842,6 +874,7 @@ function V.render()
   O.status:SetText(L.text or "")
   O.status:SetTextColor(unpack(color))
   O.note:SetText("Prices are from the scan; Look again checks one deal live per click. Right-click a deal to take it off.")
+  O.undo:SetShown(D.lastOff ~= nil and D.lastOff.scanAt == D.scanAt)
 end
 
 -- Opens the Deals view: at the auction house over Buy's list, else the Deals page of the main window.

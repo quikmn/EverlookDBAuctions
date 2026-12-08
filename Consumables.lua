@@ -215,7 +215,7 @@ local function specName(key)
 end
 
 local function popup(owner, items, cur, onPick, width)
-  if EUI and EUI.OpenPopup then EUI.OpenPopup(owner, items, cur, onPick, { width = width or 200 }) end
+  UI.popup(owner, items, cur, onPick, { width = width or 200 })   -- Escape closes the list, not the auction house
 end
 
 local function buildRow(L)

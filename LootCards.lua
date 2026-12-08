@@ -207,7 +207,9 @@ function L.move()
     end
     local t = mover:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     t:SetPoint("CENTER")
-    t:SetText("Loot cards: drag me, right-click when done")
+    t:SetPoint("LEFT", 6, 0)
+    t:SetPoint("RIGHT", -6, 0)
+    t:SetText("Loot cards: drag me\nRight-click: done \194\183 Esc: put back")
     mover:SetScript("OnDragStart", mover.StartMoving)
     mover:SetScript("OnDragStop", function(self)
       self:StopMovingOrSizing()
@@ -221,14 +223,33 @@ function L.move()
       layout()
     end)
     mover:SetScript("OnMouseUp", function(self, button) if button == "RightButton" then self:Hide() end end)
+    -- Escape: the cards go back to where they were before Move cards, and moving ends (every other key reaches the game)
+    local EUI = LibStub and LibStub("EverlookUI-1", true)
+    if EUI and EUI.CloseOnEscape then
+      EUI.CloseOnEscape(mover)
+      mover.eluiEscape = function() L.moveCancel(); return true end
+    end
     mover:Hide()   -- a new frame is shown: hidden until asked for
   end
   if mover:IsShown() then mover:Hide(); return end
+  local d = db()
+  mover.edbBefore = { pos = d and d.lootPos }   -- for Escape
   local x, y = anchorXY()
   mover:ClearAllPoints()
   mover:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
   mover:Show()
 end
+
+-- Escape while moving: the spot from before Move cards comes back.
+function L.moveCancel()
+  if not (mover and mover:IsShown()) then return false end
+  local d = db()
+  if d and mover.edbBefore then d.lootPos = mover.edbBefore.pos end
+  mover:Hide()
+  layout()
+  return true
+end
+L.mover = function() return mover end   -- for tests
 
 function L.resetPos()
   local d = db()

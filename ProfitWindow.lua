@@ -42,6 +42,7 @@ local CHECK_W = 120
 local CHECK_TEX, BOX_TEX = "Interface\\Buttons\\UI-CheckBox-Check", "Interface\\Buttons\\UI-CheckBox-Up"
 
 local EUI = LibStub and LibStub("EverlookUI-1", true)
+local escRestores = ns.UI and ns.UI.escRestores   -- Escape in a box: what was typed is dropped (Skin.lua)
 local U = EUI and EUI.Util
 local T
 
@@ -493,6 +494,7 @@ local function makeRow(parent)
     W.footer()
   end)
   row.crafts:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  if escRestores then escRestores(row.crafts) end   -- Escape: the amount from before comes back
   row.margin = text(row, T.font, T.muted, "RIGHT")
   row.margin:SetPoint("RIGHT", row.crafts, "LEFT", -GAP, 0)
   row.margin:SetWidth(MARGIN_W)
@@ -527,12 +529,16 @@ local function makeRow(parent)
       return
     end
     -- with the crafting queue: a click on a row with nothing queued queues 5 (the box can change it)
-    if queueAPI() and r.rid and not W.planned(r) then
+    local was = self.crafts:GetText()
+    local queued = queueAPI() and r.rid and not W.planned(r)
+    if queued then
       W.setPlanned(r, 5)
       self.crafts:SetText("5")
       W.footer()
     end
     self.crafts:SetFocus()
+    -- Escape takes the 5 this click queued out again
+    if queued then self.crafts.edbBefore = was or "" end
   end)
   return row
 end
@@ -576,6 +582,7 @@ local function numberBox(parent, w, letters, onChange)
   b:SetTextInsets(4, 8, 0, 0)
   b:SetScript("OnTextChanged", function(self, user) if user then onChange(tonumber(self:GetText())) end end)
   b:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  if escRestores then escRestores(b) end
   return b
 end
 
@@ -597,6 +604,7 @@ local function moneyBox(parent, w, field, tip, store)
     W.render()
   end)
   b:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  if escRestores then escRestores(b) end
   b:HookScript("OnEditFocusLost", function(self)
     if self.border and self.border.SetColor then self.border:SetColor(rgba(T.border)) end
     local v = store()[field]
@@ -671,12 +679,12 @@ function W.openAlts(owner)
   if alts == 0 then
     items[#items + 1] = { title = true, text = "No alts with recipes yet: open each alt's profession windows once." }
   end
-  if EUI.OpenPopup then
-    EUI.OpenPopup(owner, items, nil, function(key)
-      W.toggleAlt(key)
-      W.openAlts(owner)
-    end, { width = 360 })
-  end
+  -- (ns.UI.popup: Escape closes the list first, also in the auction house's tab, where the window has no keys)
+  local open = ns.UI and ns.UI.popup or function(...) if EUI.OpenPopup then EUI.OpenPopup(...) end end
+  open(owner, items, nil, function(key)
+    W.toggleAlt(key)
+    W.openAlts(owner)
+  end, { width = 360 })
 end
 
 local function altsLabel()
@@ -814,6 +822,7 @@ local function makeFrame()
     changed()
   end)
   f.search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  if escRestores then escRestores(f.search) end   -- Escape: the search from before you typed
   local lbl = text(f, T.font, T.muted)
   lbl:SetPoint("LEFT", f.search, "RIGHT", 16, 0)
   lbl:SetText("Skill")

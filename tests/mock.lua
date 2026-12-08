@@ -13,7 +13,11 @@ local function frame(kind, name)
   function methods.SetChecked(self, on) self.checked = on and true or false end
   function methods.GetChecked(self) return self.checked end
   function methods.SetScript(self, k, fn) self.scripts[k] = fn end
-  function methods.HookScript(self, k, fn) self.scripts[k] = fn end
+  -- as in the game: a hook runs after what was there
+  function methods.HookScript(self, k, fn)
+    local old = self.scripts[k]
+    self.scripts[k] = old and function(...) old(...); return fn(...) end or fn
+  end
   function methods.GetScript(self, k) return self.scripts[k] end
   function methods.SetTextColor(self, r, g, b) self.color = { r, g, b } end
   function methods.GetChildren(self) return unpack(self.children) end

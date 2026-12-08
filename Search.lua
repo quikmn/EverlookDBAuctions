@@ -2118,6 +2118,12 @@ local function makeHost()
   h.area:SetPoint("BOTTOMRIGHT", -10, 12)
   h:SetScript("OnHide", function() if Q.frame and Q.away and not Q.inHub then Q.frame:Hide() end end)
   if EUI and EUI.CloseOnEscape then EUI.CloseOnEscape(h) end   -- Escape closes it (never UISpecialFrames)
+  -- Escape with the Guide open: back to the results first, the window stays
+  h.eluiEscape = function()
+    local g = Q.frame and Q.frame.guide
+    if g and g:IsShown() then g:Hide(); return true end
+    return false
+  end
   h:Hide()
   Q.host = h
   return h
@@ -2196,6 +2202,7 @@ local function makeResults(where)
   -- the query box across the whole top, two lines tall; under it the status line, with the buttons on the right
   local search   -- Enter and the Search button
   local box = UI.input(f, 100, 40, { hint = "type has wand and reqlevel le 29 sort by price", max = 400, lines = 2,
+    keep = true,   -- Escape leaves the box with the query as typed (a long one isn't lost to one key)
     onEnter = function() search() end })
   box.edbWell:SetPoint("TOPLEFT", 8, -26)
   box.edbWell:SetPoint("TOPRIGHT", -8, -26)
