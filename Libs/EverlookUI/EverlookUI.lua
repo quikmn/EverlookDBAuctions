@@ -74,8 +74,12 @@
 -- app:Escape(), view:Escape(). A text box without get (a filter) clears on Escape and has an x. UI.ModePanel is the
 -- one small panel for a mode (move, test, edit): text, one button, an Escape hint. UI.Modal covers a window, or the
 -- pane it is drawn in inside /edb, for a question that must be answered first. A ButtonRow's desc may be a function.
+--
+-- Moving is our own (EverlookUI 30): UI.Movable(frame, opts) and UI.Sizable(frame, grip, opts) replace the game's
+-- StartMoving/StartSizing in every window of ours (see "Moving and resizing windows"): the window follows the mouse,
+-- is held by its top left corner and nothing else places it while it moves. "/x debug moves" prints the move log.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 29
+local MAJOR, MINOR = "EverlookUI-1", 30
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -2381,7 +2385,6 @@ function UI.LinkWindow(name, T, intro, url)
 	f:SetPoint("TOP", 0, -160)
 	f:SetFrameStrata("DIALOG")
 	f:SetToplevel(true)
-	f:SetClampedToScreen(true)
 	f:EnableMouse(true)
 	f:Hide()
 	WindowChrome(f, T)
@@ -3375,6 +3378,14 @@ UI.Verbs = {
 	reset = function(app, rest) return app:HandleReset(rest) end,
 	status = function(app) app:PrintStatus() return "status" end,
 	version = function(app) app:Print(app:Version()) return "version" end,
+	-- "/x debug moves [clear]": what tried to place a window while it was dragged, or right after (the move log)
+	debug = function(app, rest)
+		local what, more = tostring(rest or ""):match("^(%S+)%s*(.*)$")
+		what = what and what:lower()
+		if what ~= "moves" and what ~= "move" then return nil end
+		UI.PrintMoveLog(function(line) app:Print(line) end, more)
+		return "debug"
+	end,
 	search = function(app, rest) app:OpenSearch(rest) return "search" end,
 	find = function(app, rest) app:OpenSearch(rest) return "search" end,
 	feedback = function(app)
@@ -3964,6 +3975,7 @@ local function RestorePosition(app, f)
 		-- a width saved before EverlookUI 22 counted the old, wider sidebar: the window keeps its page width, not more
 		if (tonumber(p[7]) or 0) < 22 and w and app.sideW then w = w - (SIDEBAR_W - app.sideW) end
 		if w and h then f:SetSize(math.max(app.minW or w, w), math.max(MIN_H, h)) end
+		UI.HoldTopLeft(f) -- (EverlookUI 30) a place the game's mover saved by another corner
 	else
 		f:SetPoint("CENTER")
 	end
@@ -4133,17 +4145,11 @@ function App:CreateWindow()
 	f:SetSize(W, H)
 	f:SetFrameStrata("DIALOG")
 	f:SetToplevel(true)
-	f:SetClampedToScreen(true)
-	f:EnableMouse(true)
-	f:SetMovable(true)
 	f:SetResizable(true)
 	if f.SetResizeBounds then f:SetResizeBounds(W, MIN_H) elseif f.SetMinResize then f:SetMinResize(W, MIN_H) end
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	f:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		SavePosition(app, self)
-	end)
+	-- moving and resizing are our own (EverlookUI 30): the window never jumps or snaps
+	UI.Movable(f, { onMoved = function(self) SavePosition(app, self) end,
+		context = function() return "page " .. tostring(app.current) end })
 	f:Hide()
 	self.window = f
 	RestorePosition(self, f)
@@ -4386,11 +4392,7 @@ function App:CreateWindow()
 			d:SetPoint("BOTTOMRIGHT", -(2 + j * 4), 2 + (i - j) * 4)
 		end
 	end
-	grip:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then f:StartSizing("BOTTOMRIGHT") end end)
-	grip:SetScript("OnMouseUp", function()
-		f:StopMovingOrSizing()
-		SavePosition(app, f)
-	end)
+	UI.Sizable(f, grip, { onSized = function(self) SavePosition(app, self) end, minW = W, minH = MIN_H })
 	f.resizeGrip = grip
 	grip:SetFrameLevel((f:GetFrameLevel() or 1) + 60) -- above a panel page's own frames
 	f:SetScript("OnSizeChanged", function(_, w) app:OnWindowSized(w) end)
@@ -4448,6 +4450,7 @@ function App:CreateWindow()
 	f.eluiClicks = clicks
 
 	f:SetScript("OnShow", function()
+		UI.SettleWindow(f)
 		f:SetFrameStrata("DIALOG") -- opens in front
 		clicks:RegisterEvent("GLOBAL_MOUSE_DOWN")
 		app.history = nil
@@ -5294,12 +5297,7 @@ local function Dialog(app, suffix, W, H, title, intro, onShow)
 	f:SetSize(W, H)
 	f:SetFrameStrata("DIALOG")
 	f:SetToplevel(true)
-	f:SetClampedToScreen(true)
-	f:EnableMouse(true)
-	f:SetMovable(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+	UI.Movable(f)
 	f:Hide()
 	f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
 	WindowChrome(f, T)
@@ -5312,6 +5310,7 @@ local function Dialog(app, suffix, W, H, title, intro, onShow)
 	f.top = TITLEBAR_H + 10 + math.ceil(sub:GetStringHeight() or 12) + 14
 	f.close = bar.close
 	f:SetScript("OnShow", function(self)
+		UI.SettleWindow(self)
 		-- over the settings window it was opened from (same strata): above its deepest controls
 		local w = app.window
 		if w and w:IsShown() and w.GetFrameLevel then self:SetFrameLevel(math.min(9000, (w:GetFrameLevel() or 0) + 100)) end
@@ -5538,6 +5537,8 @@ local function placeAt(to, from)
 	local s = (from:GetEffectiveScale() or 1) / (to:GetEffectiveScale() or 1)
 	to:ClearAllPoints()
 	to:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * s, t * s)
+	-- a bigger window than the one it replaces stays on the screen (the game's clamping did that; it is off, EverlookUI 30)
+	if UI.KeepOnScreen then UI.KeepOnScreen(to) end
 end
 UI.PlaceAt = placeAt
 
@@ -5754,6 +5755,515 @@ local function topWindow(f)
 end
 UI.TopWindow = topWindow
 
+------------------------------------------------------------------------
+-- Moving and resizing windows (EverlookUI 30): our own, never the game's. A window follows the mouse from where you
+-- took it and nothing else can place it meanwhile; it never jumps, snaps or grows from the wrong corner.
+--   UI.Movable(frame, opts)        the window moves by dragging it (its own empty space; UI.DragHandle and the title bar
+--                                  go through the same scripts). opts: onMoved = fn(frame) (save its place),
+--                                  onStart = fn(frame), canMove = fn(frame) -> false when it's locked,
+--                                  name = "for the move log", context = fn(frame) -> "what was shown"
+--   UI.Sizable(frame, grip, opts)  `grip` (a button in its bottom right corner) resizes it. opts: onSized = fn(frame),
+--                                  onStart, bounds = fn(frame) -> minW, minH, maxW, maxH (default: its resize bounds)
+--   UI.StartMove(frame) / UI.StopMove(frame) / UI.StartSize(frame) / UI.StopSize(frame) / UI.IsMoving(frame)
+--   UI.KeepOnScreen(frame)         puts a window that hangs off the screen back on it (not while it moves); true if so
+--   UI.HoldTopLeft(frame)          after restoring a saved place: held by its top left from now on, where it stands
+-- Why not StartMoving/StartSizing: the game clamps a window to the screen while it moves (one as tall as the screen
+-- snapped to the top at every pull), and when you let go it holds the window by whichever corner or edge is nearest
+-- (so a window that then changed size grew from there, and its top left jumped). Here the game's clamping is off, the
+-- window is held by its top left corner from the first moment to the last, it stays on the screen by itself (the top
+-- and left edge win when it doesn't fit), and while it moves or is resized every other SetPoint/ClearAllPoints on
+-- it is held back. A window that was already partly off the screen isn't pulled in when you take it: it may go back
+-- as far as it was, and no further once you bring it in.
+-- The move log: anything that tried to place a window while it moved, or moved it within 3 seconds after you let go,
+-- is noted with where from, where to and who called (UI.MoveLog(); "/x debug moves" prints it, in any addon of ours).
+-- An addon with saved variables keeps it across sessions: UI.SetMoveLogStore(table).
+------------------------------------------------------------------------
+local move = UI.move or {}
+UI.move = move
+move.log = move.log or {}
+move.opts = move.opts or setmetatable({}, { __mode = "k" })
+move.sizeOpts = move.sizeOpts or setmetatable({}, { __mode = "k" })
+move.guards = move.guards or setmetatable({}, { __mode = "k" })
+move.watch = move.watch or {}
+local MOVE_LOG_MAX, MOVE_WATCH, MOVE_PER_DRAG, MOVE_SLACK = 30, 3, 4, 1.5
+
+local function movePos(l, t)
+	if not (l and t) then return "?" end
+	return ("%d,%d"):format(math.floor(l + 0.5), math.floor(t + 0.5))
+end
+
+local function moveName(f)
+	local o = move.opts[f]
+	local n = (o and o.name) or (f.GetName and f:GetName())
+	if not n or n == "" then
+		local info = UI.windows[f]
+		n = info and type(info.title) == "string" and info.title or nil
+	end
+	return n or "a window"
+end
+
+local function moveStack()
+	local s = type(debugstack) == "function" and debugstack(3, 8, 0) or ""
+	if type(s) ~= "string" then return "" end
+	s = s:gsub("%[string \"@?([^\"]*)\"%]", "%1"):gsub("Interface[/\\]AddOns[/\\]", ""):gsub("[\r\n]+", " < ")
+	s = s:gsub("%s+", " "):gsub(" < $", "")
+	if #s > 420 then s = s:sub(1, 420) .. "..." end
+	return s
+end
+
+local function moveArgs(name, ...)
+	local parts = { name }
+	for i = 1, math.min(5, select("#", ...)) do
+		local v = select(i, ...)
+		if type(v) == "table" then v = (v.GetName and v:GetName()) or "frame" end
+		if type(v) == "number" then v = math.floor(v + 0.5) end
+		parts[#parts + 1] = tostring(v)
+	end
+	return table.concat(parts, " ")
+end
+
+-- One line in the move log. what: "held back while moving", "moved after a drag", ...
+local function moveRecord(f, what, fromL, fromT, toL, toT, detail, stack)
+	local o = move.opts[f]
+	local ctx
+	if o and o.context then
+		local ok, c = pcall(o.context, f)
+		ctx = ok and c and tostring(c) or nil
+	end
+	local e = {
+		at = type(date) == "function" and date("%m-%d %H:%M:%S") or "",
+		win = moveName(f), what = what, from = movePos(fromL, fromT), to = movePos(toL, toT),
+		size = movePos(f:GetWidth(), f:GetHeight()), ctx = ctx, detail = detail, stack = stack,
+	}
+	local log = move.log
+	log[#log + 1] = e
+	while #log > MOVE_LOG_MAX do table.remove(log, 1) end
+	return e
+end
+UI.RecordMove = moveRecord
+
+function UI.MoveLog() return move.log end
+
+function UI.ClearMoveLog()
+	for i = #move.log, 1, -1 do move.log[i] = nil end
+end
+
+-- Keeps the log in `store` (a table in an addon's saved variables) from now on; what was noted so far moves over.
+function UI.SetMoveLogStore(store)
+	if type(store) ~= "table" or store == move.log then return end
+	for _, e in ipairs(move.log) do store[#store + 1] = e end
+	while #store > MOVE_LOG_MAX do table.remove(store, 1) end
+	move.log = store
+end
+
+-- The last `n` (default 5) entries as lines of text, the newest last.
+function UI.MoveLogLines(n)
+	local log, out = move.log, {}
+	n = math.max(1, math.min(tonumber(n) or 5, MOVE_LOG_MAX))
+	for i = math.max(1, #log - n + 1), #log do
+		local e = log[i]
+		if type(e) == "table" then
+			out[#out + 1] = ("%s  %s: %s, %s -> %s (size %s)%s"):format(tostring(e.at or ""), tostring(e.win or "?"),
+				tostring(e.what or "?"), tostring(e.from or "?"), tostring(e.to or "?"), tostring(e.size or "?"),
+				e.ctx and (", " .. tostring(e.ctx)) or "")
+			if e.detail and e.detail ~= "" then out[#out + 1] = "    " .. tostring(e.detail) end
+			if e.stack and e.stack ~= "" then out[#out + 1] = "    by " .. tostring(e.stack) end
+		end
+	end
+	return out
+end
+
+-- The screen's size in `f`'s own units, and f's scale against the screen's pixels.
+local function moveScreen(f)
+	local us = (UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
+	local fs = (f.GetEffectiveScale and f:GetEffectiveScale()) or 1
+	if not fs or fs <= 0 then fs = 1 end
+	if not us or us <= 0 then us = 1 end
+	local k = us / fs
+	return (UIParent:GetWidth() or 1920) * k, (UIParent:GetHeight() or 1080) * k, fs
+end
+
+-- The one place a window is put: by its top left corner, against the screen's bottom left.
+local function movePlace(f, l, t)
+	local was = move.internal
+	move.internal = true
+	pcall(f.ClearAllPoints, f)
+	local ok, err = pcall(f.SetPoint, f, "TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+	move.internal = was
+	if not ok then report(err) end
+	return ok
+end
+
+-- A SetPoint, ClearAllPoints or SetAllPoints on a window that moves or was just let go, by anyone but the mover.
+local function moveIntercept(f, name, orig, ...)
+	local cur = move.cur
+	if cur and cur.frame == f then
+		cur.blocked = cur.blocked + 1
+		if cur.blocked <= MOVE_PER_DRAG then
+			moveRecord(f, cur.kind == "size" and "held back while resizing" or "held back while moving",
+				cur.seenL or cur.l, cur.seenT or cur.t, nil, nil, moveArgs(name, ...), moveStack())
+		end
+		return
+	end
+	local w = move.watch[f]
+	if not w then return orig(f, ...) end
+	orig(f, ...)
+	if name == "ClearAllPoints" then return end
+	local l, t = f:GetLeft(), f:GetTop()
+	if l and t and (math.abs(l - w.l) > MOVE_SLACK or math.abs(t - w.t) > MOVE_SLACK) then
+		w.n = w.n + 1
+		if w.n <= MOVE_PER_DRAG then
+			moveRecord(f, "moved after a drag", w.l, w.t, l, t, moveArgs(name, ...), moveStack())
+		end
+		w.l, w.t = l, t
+	end
+end
+
+local MOVE_GUARDED = { "SetPoint", "ClearAllPoints", "SetAllPoints" }
+
+local function moveGuard(f)
+	local had = move.guards[f]
+	if had then
+		local intact = true
+		for name, fn in pairs(had.fns) do
+			if rawget(f, name) ~= fn then intact = false end
+		end
+		if intact then return end
+		-- someone wrapped the window's methods since: ours go on top again
+		move.guards[f] = nil
+	end
+	local g = { saved = {}, fns = {} }
+	for _, name in ipairs(MOVE_GUARDED) do
+		local orig = f[name]
+		if type(orig) == "function" then
+			g.saved[name] = rawget(f, name)
+			local fn = function(self, ...)
+				if move.internal or self ~= f then return orig(self, ...) end
+				return moveIntercept(f, name, orig, ...)
+			end
+			g.fns[name] = fn
+			rawset(f, name, fn)
+		end
+	end
+	move.guards[f] = g
+end
+
+local function moveUnguard(f)
+	local g = move.guards[f]
+	if not g then return end
+	for name, fn in pairs(g.fns) do
+		-- only ours comes off: someone who wrapped it since keeps theirs
+		if rawget(f, name) == fn then rawset(f, name, g.saved[name]) end
+	end
+	move.guards[f] = nil
+end
+
+local function moveFinish()
+	local cur = move.cur
+	if not cur then return end
+	move.cur = nil
+	local f, o = cur.frame, cur.opts
+	f.eluiMoving, f.eluiSizing = nil, nil
+	if cur.blocked > MOVE_PER_DRAG then
+		moveRecord(f, ("held back %d more"):format(cur.blocked - MOVE_PER_DRAG), cur.seenL, cur.seenT)
+	end
+	local l, t = f:GetLeft(), f:GetTop()
+	if l and t and f:IsShown() then
+		move.watch[f] = { l = l, t = t, till = (GetTime and GetTime() or 0) + MOVE_WATCH, n = 0 }
+	else
+		move.watch[f] = nil
+		moveUnguard(f)
+	end
+	local cb = cur.kind == "size" and o.onSized or o.onMoved
+	if cb then
+		local ok, err = pcall(cb, f)
+		if not ok then report(err) end
+	end
+end
+
+-- Where the window goes for the cursor at (cx, cy): the same offset as when you took it, kept on the screen.
+local function moveTo(cx, cy)
+	local cur = move.cur
+	if not cur or cur.kind ~= "move" or not (cx and cy) then return end
+	local f = cur.frame
+	local sw, sh, s = moveScreen(f)
+	local l = cur.l + (cx - cur.x) / s
+	local t = cur.t + (cy - cur.y) / s
+	local w, h = f:GetWidth() or 0, f:GetHeight() or 0
+	-- the right and bottom edge first, so the left and top edge win for a window bigger than the screen
+	if l + w > sw + cur.overR then l = sw + cur.overR - w end
+	if l < -cur.overL then l = -cur.overL end
+	if t - h < -cur.overB then t = h - cur.overB end
+	if t > sh + cur.overT then t = sh + cur.overT end
+	movePlace(f, l, t)
+	-- brought in from off the screen: that is how far it may go from now on
+	cur.overL = math.min(cur.overL, math.max(0, -l))
+	cur.overR = math.min(cur.overR, math.max(0, l + w - sw))
+	cur.overT = math.min(cur.overT, math.max(0, t - sh))
+	cur.overB = math.min(cur.overB, math.max(0, h - t))
+	cur.seenL, cur.seenT = f:GetLeft(), f:GetTop()
+end
+UI.MoveTo = moveTo
+
+local function moveBounds(f, o)
+	local minW, minH, maxW, maxH
+	if o.bounds then minW, minH, maxW, maxH = o.bounds(f)
+	elseif f.GetResizeBounds then minW, minH, maxW, maxH = f:GetResizeBounds()
+	elseif f.GetMinResize then
+		minW, minH = f:GetMinResize()
+		if f.GetMaxResize then maxW, maxH = f:GetMaxResize() end
+	end
+	minW, minH = tonumber(minW) or o.minW or 120, tonumber(minH) or o.minH or 60
+	maxW, maxH = tonumber(maxW) or 0, tonumber(maxH) or 0
+	return minW, minH, maxW > 0 and maxW or nil, maxH > 0 and maxH or nil
+end
+
+-- The window's size for the cursor at (cx, cy): its bottom right corner follows the mouse, the top left stays; never
+-- smaller or bigger than its bounds, never past the screen's right or bottom edge.
+local function sizeTo(cx, cy)
+	local cur = move.cur
+	if not cur or cur.kind ~= "size" or not (cx and cy) then return end
+	local f = cur.frame
+	local sw, _, s = moveScreen(f)
+	local minW, minH, maxW, maxH = moveBounds(f, cur.opts)
+	local w = cur.w + (cx - cur.x) / s
+	local h = cur.h - (cy - cur.y) / s
+	local limW, limH = math.max(sw - cur.l, cur.w), math.max(cur.t, cur.h)
+	if maxW then limW = math.min(limW, maxW) end
+	if maxH then limH = math.min(limH, maxH) end
+	w = math.max(minW, math.min(w, limW))
+	h = math.max(minH, math.min(h, limH))
+	f:SetSize(w, h)
+	cur.seenL, cur.seenT = f:GetLeft(), f:GetTop()
+end
+UI.SizeTo = sizeTo
+
+local function moveTick()
+	local cur = move.cur
+	if cur then
+		local f = cur.frame
+		if not f:IsVisible() or locked(f) or (IsMouseButtonDown and not IsMouseButtonDown("LeftButton")) then
+			moveFinish()
+		else
+			-- something moved it that didn't go through SetPoint (the game itself, a parent, a scale)
+			local l, t = f:GetLeft(), f:GetTop()
+			if l and t and cur.seenL and cur.seenT
+				and (math.abs(l - cur.seenL) > MOVE_SLACK or math.abs(t - cur.seenT) > MOVE_SLACK) then
+				cur.drift = (cur.drift or 0) + 1
+				if cur.drift <= MOVE_PER_DRAG then
+					moveRecord(f, cur.kind == "size" and "moved by something else while resizing" or "moved by something else while moving",
+						cur.seenL, cur.seenT, l, t, ("scale %.2f"):format((f.GetEffectiveScale and f:GetEffectiveScale()) or 1))
+				end
+			end
+			local cx, cy = GetCursorPosition()
+			if cur.kind == "size" then sizeTo(cx, cy) else moveTo(cx, cy) end
+		end
+	end
+	local now = GetTime and GetTime() or 0
+	for f, w in pairs(move.watch) do
+		if now >= w.till or not f:IsShown() then
+			move.watch[f] = nil
+			if not (move.cur and move.cur.frame == f) then moveUnguard(f) end
+		else
+			local l, t = f:GetLeft(), f:GetTop()
+			if l and t and (math.abs(l - w.l) > MOVE_SLACK or math.abs(t - w.t) > MOVE_SLACK) then
+				w.n = w.n + 1
+				if w.n <= MOVE_PER_DRAG then
+					moveRecord(f, "moved after a drag, not by SetPoint", w.l, w.t, l, t,
+						("scale %.2f"):format((f.GetEffectiveScale and f:GetEffectiveScale()) or 1))
+				end
+				w.l, w.t = l, t
+			end
+		end
+	end
+	if not move.cur and not next(move.watch) and move.driver then move.driver:Hide() end
+end
+UI.MoveTick = moveTick
+
+local function moveDriver()
+	local d = move.driver
+	if not d then
+		d = CreateFrame("Frame")
+		d:Hide()
+		move.driver = d
+	end
+	d:SetScript("OnUpdate", moveTick) -- the newest copy's
+	return d
+end
+
+-- The window that really moves: one drawn inside the home moves the home.
+local function moveTarget(f)
+	if type(f) ~= "table" or not f.GetLeft then return nil end
+	if f.eluiHosted and f.GetParent and f:GetParent() then
+		local top = topWindow(f:GetParent())
+		if top and top ~= f then return top end
+	end
+	return f
+end
+
+local function moveBegin(f, kind, o)
+	if move.cur then
+		if move.cur.frame == f then return move.cur.kind == kind end
+		moveFinish()
+	end
+	if locked(f) then return false end
+	if o.canMove and not o.canMove(f) then return false end
+	local l, t = f:GetLeft(), f:GetTop()
+	if not (l and t) then return false end
+	local cx, cy = GetCursorPosition()
+	if not (cx and cy) then return false end
+	local w, h = f:GetWidth() or 0, f:GetHeight() or 0
+	local sw, sh = moveScreen(f)
+	move.cur = { kind = kind, frame = f, opts = o, l = l, t = t, w = w, h = h, x = cx, y = cy, blocked = 0,
+		overL = math.max(0, -l), overR = math.max(0, l + w - sw), overT = math.max(0, t - sh), overB = math.max(0, h - t) }
+	move.watch[f] = nil
+	if f.SetClampedToScreen then f:SetClampedToScreen(false) end
+	moveGuard(f)
+	-- held by its top left corner from the first moment (it doesn't move by this)
+	movePlace(f, l, t)
+	move.cur.seenL, move.cur.seenT = f:GetLeft(), f:GetTop()
+	if kind == "size" then f.eluiSizing = true else f.eluiMoving = true end
+	if o.onStart then
+		local ok, err = pcall(o.onStart, f)
+		if not ok then report(err) end
+	end
+	moveDriver():Show()
+	return true
+end
+
+function UI.StartMove(f)
+	f = moveTarget(f)
+	if not f then return false end
+	return moveBegin(f, "move", move.opts[f] or {})
+end
+
+function UI.StopMove(f)
+	local cur = move.cur
+	if not cur or cur.kind ~= "move" then return end
+	if f == nil or moveTarget(f) == cur.frame then moveFinish() end
+end
+
+function UI.StartSize(f)
+	if type(f) ~= "table" or not f.GetLeft or f.eluiHosted then return false end
+	return moveBegin(f, "size", move.sizeOpts[f] or {})
+end
+
+function UI.StopSize(f)
+	local cur = move.cur
+	if not cur or cur.kind ~= "size" then return end
+	if f == nil or f == cur.frame then moveFinish() end
+end
+
+-- "move" or "size" while `f` (default: any window) is being moved or resized.
+function UI.IsMoving(f)
+	local cur = move.cur
+	if cur and (f == nil or cur.frame == f) then return cur.kind end
+	return nil
+end
+
+-- A window that hangs off the screen comes back on it (the top and left edge win when it doesn't fit). Not while it
+-- moves, not one drawn inside the home, not a protected one in combat. True when it was moved.
+function UI.KeepOnScreen(f)
+	if type(f) ~= "table" or not f.GetLeft or f.eluiHosted or locked(f) then return false end
+	if move.cur and move.cur.frame == f then return false end
+	local l, t, w, h = f:GetLeft(), f:GetTop(), f:GetWidth(), f:GetHeight()
+	if not (l and t and w and h) then return false end
+	local sw, sh = moveScreen(f)
+	local nl, nt = l, t
+	if nl + w > sw then nl = sw - w end
+	if nl < 0 then nl = 0 end
+	if nt - h < 0 then nt = h end
+	if nt > sh then nt = sh end
+	if math.abs(nl - l) < 0.5 and math.abs(nt - t) < 0.5 then return false end
+	movePlace(f, nl, nt)
+	local w8 = move.watch[f]
+	if w8 then
+		w8.n = w8.n + 1
+		if w8.n <= MOVE_PER_DRAG then moveRecord(f, "put back on the screen after a drag", l, t, nl, nt, nil, moveStack()) end
+		w8.l, w8.t = f:GetLeft() or nl, f:GetTop() or nt
+	end
+	return true
+end
+
+-- A window put back at a saved place: held by its top left corner from now on, where it stands. A place saved by
+-- an older version was held by whichever corner or edge the game chose, and a window that then changed size grew
+-- from there. Call it after the SetPoint that restores a saved place (not for a default place: a window that opens
+-- centred stays centred). Done at once when the window's place is known, else when it is next shown.
+function UI.HoldTopLeft(f)
+	if type(f) ~= "table" or not f.GetLeft then return end
+	f.eluiHoldTopLeft = true
+	if f.eluiHosted or locked(f) or (move.cur and move.cur.frame == f) then return end
+	if f.GetParent and f:GetParent() ~= UIParent then return end
+	if not (f.GetNumPoints and f:GetNumPoints() == 1) then f.eluiHoldTopLeft = nil return end
+	local p, rel, rp = f:GetPoint(1)
+	if not (rel == nil or rel == UIParent) or p == "TOPLEFT" then f.eluiHoldTopLeft = nil return end
+	local l, t = f:GetLeft(), f:GetTop()
+	if not (l and t) then return end -- not laid out yet: when it's shown
+	f.eluiHoldTopLeft = nil
+	movePlace(f, l, t)
+end
+
+-- When a window of ours is shown: a restored place is held by the top left (UI.HoldTopLeft), and a window that is
+-- off the screen comes back on it (the game's clamping did that, and it is off).
+function UI.SettleWindow(f)
+	if type(f) ~= "table" or not f.GetLeft or f.eluiHosted or locked(f) then return end
+	if move.cur and move.cur.frame == f then return end
+	if f.GetParent and f:GetParent() ~= UIParent then return end
+	if f.eluiHoldTopLeft then UI.HoldTopLeft(f) end
+	UI.KeepOnScreen(f)
+end
+
+function UI.Movable(f, opts)
+	if type(f) ~= "table" or not f.SetScript then return f end
+	move.opts[f] = type(opts) == "table" and opts or move.opts[f] or {}
+	if f.SetClampedToScreen then f:SetClampedToScreen(false) end
+	if f.SetMovable then f:SetMovable(true) end
+	if f.EnableMouse then f:EnableMouse(true) end
+	if f.RegisterForDrag then f:RegisterForDrag("LeftButton") end
+	f:SetScript("OnDragStart", function(self) UI.StartMove(self) end)
+	f:SetScript("OnDragStop", function(self) UI.StopMove(self) end)
+	if not f.eluiMoveHooked then
+		f.eluiMoveHooked = true
+		f:HookScript("OnMouseUp", function(self) UI.StopMove(self) end)
+		f:HookScript("OnHide", function(self)
+			local cur = move.cur
+			if cur and cur.frame == self and not self:IsShown() then moveFinish() end
+		end)
+		f:HookScript("OnShow", function(self) UI.SettleWindow(self) end)
+	end
+	return f
+end
+
+function UI.Sizable(f, grip, opts)
+	if type(f) ~= "table" or type(grip) ~= "table" or not grip.SetScript then return grip end
+	move.sizeOpts[f] = type(opts) == "table" and opts or move.sizeOpts[f] or {}
+	if f.SetResizable then f:SetResizable(true) end
+	grip:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then UI.StartSize(f) end end)
+	grip:SetScript("OnMouseUp", function() UI.StopSize(f) end)
+	if not grip.eluiSizeHooked then
+		grip.eluiSizeHooked = true
+		grip:HookScript("OnHide", function() UI.StopSize(f) end)
+	end
+	return grip
+end
+
+-- "/x debug moves" in any addon of ours: the last entries of the move log ("clear" empties it).
+function UI.PrintMoveLog(print_, rest)
+	rest = tostring(rest or ""):lower()
+	if rest:find("clear", 1, true) then
+		UI.ClearMoveLog()
+		print_("move log: cleared.")
+		return
+	end
+	local lines = UI.MoveLogLines(tonumber(rest:match("%d+")) or 5)
+	if #lines == 0 then
+		print_("move log: nothing noted. Every window moved only where you dragged it.")
+		return
+	end
+	print_(("move log: %d noted, the newest last (\"debug moves clear\" empties it):"):format(#move.log))
+	for _, line in ipairs(lines) do print_(line) end
+end
+
 -- Makes `handle` (a part that takes the mouse but has nothing to click: a tooltip area, a header) move the window it
 -- sits in, the way the window's own empty space does: through the window's own drag scripts, so it saves its place
 -- as always. A window drawn inside the home moves the home.
@@ -5764,7 +6274,7 @@ function UI.DragHandle(handle)
 	handle:SetScript("OnDragStart", function(self)
 		local w = topWindow(self)
 		local fn = w and w:GetScript("OnDragStart")
-		if fn then fn(w) elseif w and w.IsMovable and w:IsMovable() then w:StartMoving() end
+		if fn then fn(w) elseif w and w.IsMovable and w:IsMovable() then UI.StartMove(w) end
 		self.eluiDragging = w
 	end)
 	handle:SetScript("OnDragStop", function(self)
@@ -5772,7 +6282,7 @@ function UI.DragHandle(handle)
 		self.eluiDragging = nil
 		if not w then return end
 		local fn = w:GetScript("OnDragStop")
-		if fn then fn(w) else w:StopMovingOrSizing() end
+		if fn then fn(w) else UI.StopMove(w) end
 	end)
 	return handle
 end
@@ -6942,12 +7452,7 @@ function UI.ModePanel(def)
 	p.def = def
 	p:SetSize(W, 96)
 	p:SetFrameStrata("DIALOG")
-	p:SetClampedToScreen(true)
-	p:EnableMouse(true)
-	p:SetMovable(true)
-	p:RegisterForDrag("LeftButton")
-	p:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	p:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+	UI.Movable(p)
 	local pt = def.point
 	if type(pt) == "table" and pt[1] then p:SetPoint(unpack(pt)) else p:SetPoint("TOP", UIParent, "TOP", 0, -120) end
 	p:Hide()
@@ -7019,6 +7524,7 @@ function UI.ModePanel(def)
 	end
 	function p:Close() self:Hide() end
 	p:SetScript("OnShow", function(self) self:Refresh() end)
+	p:HookScript("OnShow", function(self) UI.SettleWindow(self) end)
 	UI.CloseOnEscape(p)
 	p.eluiEscape = function(self) self:Cancel() return true end
 	return p

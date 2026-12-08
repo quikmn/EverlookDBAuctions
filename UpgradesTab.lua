@@ -16,6 +16,12 @@
 --             lists, Shopping.lua)
 -- Scoring runs in small batches over frames (Upgrades.lua) and waits while you're in combat.
 local ADDON, ns = ...
+
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
 local UI, T = ns.UI, ns.T
 local U = ns.up
 local EUI = LibStub and LibStub("EverlookUI-1", true)
@@ -1170,16 +1176,11 @@ local function makeWindow()
   w:SetPoint("CENTER", 0, 40)
   w:SetFrameStrata("HIGH")
   w:SetToplevel(true)
-  w:SetClampedToScreen(true)
-  w:SetMovable(true)
-  w:EnableMouse(true)
-  w:RegisterForDrag("LeftButton")
-  w:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  w:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
+  -- moving: the family's own mover (EverlookUI 30), never the game's
+  movable(w, { name = "Auctions: Gear upgrades", onMoved = function(self)
     local d = U.db()
     if d then local p, _, rp, x, y = self:GetPoint(); d.winPos = { p, rp, x, y } end
-  end)
+  end })
   UI.panel(w, T.bg, T.edgeHi)
   if UI.shadow then UI.shadow(w) end
   -- the title bar: the name, close; the view sits under it (V.openWindow)
@@ -1197,6 +1198,7 @@ local function makeWindow()
   if d and type(d.winPos) == "table" then
     w:ClearAllPoints()
     pcall(w.SetPoint, w, d.winPos[1], UIParent, d.winPos[2], d.winPos[3], d.winPos[4])
+    if EUI and EUI.HoldTopLeft then EUI.HoldTopLeft(w) end -- saved by another corner once: by its top left from now on
   end
   w:Hide()
   win = w

@@ -12,6 +12,12 @@
 --   marked entry use the lowest auction price, in grey.
 --   The crafting box beside the profession window has a "Your buys" button that opens it on that recipe.
 local _, ns = ...
+
+-- Moving is the family's own (EverlookUI 30: the window follows the mouse and never jumps), not the game's mover.
+local function movable(f, opts)
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then lib.Movable(f, opts) end
+end
 local P = ns.purchaseLog
 local UI = ns.UI
 local B = {}
@@ -792,19 +798,14 @@ local function makeFrame()
   f:SetWidth(W)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
-  f:SetClampedToScreen(true)
-  f:EnableMouse(true)
-  f:SetMovable(true)
-  f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
-  f:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
+  -- moving: the family's own mover (EverlookUI 30), held by its top left corner
+  movable(f, { name = "Auctions: AH log", onMoved = function(self)
     local d = db()
     if d then
       local p, _, rp, x, y = self:GetPoint()
       d.boughtPos = { p, rp, x, y }
     end
-  end)
+  end })
   f:EnableMouseWheel(true)
   f:SetScript("OnMouseWheel", function(_, delta)
     B.offset = math.max(0, (B.offset or 0) - delta * 3)
@@ -1081,6 +1082,10 @@ local function makeFrame()
   local d = db()
   local pos = d and d.boughtPos
   if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("CENTER", 0, 60) end
+  if pos then -- a place the game's mover saved by another corner: by its top left from now on
+    local lib = LibStub and LibStub("EverlookUI-1", true)
+    if lib and lib.HoldTopLeft then lib.HoldTopLeft(f) end
+  end
   f:Hide()
   B.frame = f
   return f

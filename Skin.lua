@@ -125,7 +125,8 @@ function UI.dragsWindow(f)
   f:SetScript("OnDragStart", function(self)
     local w = top(self)
     local fn = w and w:GetScript("OnDragStart")
-    if fn then fn(w) elseif w and w.IsMovable and w:IsMovable() then w:StartMoving() end
+    local lib = LibStub and LibStub("EverlookUI-1", true)
+    if fn then fn(w) elseif lib and lib.StartMove and w and w.IsMovable and w:IsMovable() then lib.StartMove(w) end
     self.edbDragging = w
   end)
   f:SetScript("OnDragStop", function(self)
@@ -133,7 +134,8 @@ function UI.dragsWindow(f)
     self.edbDragging = nil
     if not w then return end
     local fn = w:GetScript("OnDragStop")
-    if fn then fn(w) else w:StopMovingOrSizing() end
+    local lib = LibStub and LibStub("EverlookUI-1", true)
+    if fn then fn(w) elseif lib and lib.StopMove then lib.StopMove(w) end
   end)
   return f
 end

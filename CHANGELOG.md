@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Windows no longer jump when you drag them. Search, the AH log, Crafting profit and Gear upgrades follow your mouse and stay where you put them, also when their list gets longer or shorter afterwards.
+
 ## v0.43.3 (2026-12-08)
 - In /edb, Search is now the first tab of Auctions and the page it opens on: every price from the last scan, with filters and your saved searches, wherever you are.
 
