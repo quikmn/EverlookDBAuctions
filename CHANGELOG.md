@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.41.0 (2026-12-08)
 - Every window has the same slim title bar: drag it, or any empty space, to move the window; the gear and close sit on the right. The main window's pages start a little higher, with no wasted room at the top.
 
 ## v0.40.0 (2026-12-08)
