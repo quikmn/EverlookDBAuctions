@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.43.0 (2026-12-08)
 - Shopping lists: pressing New no longer leaves you stuck with a list you didn't want. Esc in the name box takes the new list away and brings back the one you had open; Enter keeps it. The hint is right above the box.
 - Shopping lists: a search you removed, or Reset bought, can be put back with Undo (bottom right). While you change a search, the tab says "Enter: save, Esc: cancel".
 - Esc in a number or filter box drops what you typed and puts back what was there (quantity, max price, level, hours, Crafting profit's filters and crafts). Enter keeps it.
