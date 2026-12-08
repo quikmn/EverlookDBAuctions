@@ -804,13 +804,23 @@ local function makeFrame()
   f:EnableMouse(true)
   local PLACE = T.places.shopping
   UI.panel(f, T.bg, T.edge)
-  UI.placeEdge(f, PLACE)
   f:Hide()
   W.frame = f
 
-  f.title = UI.label(f, "BUY THIS LIST")
-  f.title:SetTextColor(unpack(PLACE))
-  f.title:SetPoint("TOPLEFT", 12, -12)
+  -- the title bar: the name, how far it got, Stop and close (close stops too). It hangs off the auction house's
+  -- side, so it never moves (the auction house is Blizzard's).
+  local bar = UI.titleBar and UI.titleBar(f, { title = "Buy this list", icon = "list", place = PLACE, iconColor = PLACE, noDrag = true,
+    onClose = function()
+      W.stop()
+      local r = W.state()
+      if r and r.step == "done" and f:IsShown() then W.stop() end
+    end })
+  if not bar then
+    UI.placeEdge(f, PLACE)
+    f.title = UI.label(f, "BUY THIS LIST")
+    f.title:SetTextColor(unpack(PLACE))
+    f.title:SetPoint("TOPLEFT", 12, -12)
+  end
   f.stopBtn = UI.button(f, "Stop", 50, 18, "small quiet")
   f.stopBtn:SetPoint("TOPRIGHT", -8, -8)
   f.stopBtn:SetScript("OnClick", function() W.stop() end)
@@ -818,8 +828,12 @@ local function makeFrame()
   f.progress = UI.text(f, "mute")
   f.progress:SetPoint("RIGHT", f.stopBtn, "LEFT", -8, 0)
   f.progress:SetJustifyH("RIGHT")
+  if bar then
+    bar:AddRight(f.stopBtn, 6)
+    bar:AddRight(f.progress, 8)
+  end
   f.listName = UI.text(f, "dim")
-  f.listName:SetPoint("TOPLEFT", 12, -28)
+  f.listName:SetPoint("TOPLEFT", 12, bar and -34 or -28)
   f.listName:SetPoint("RIGHT", f, "RIGHT", -12, 0)
 
   f.icon = UI.icon(f, 32)

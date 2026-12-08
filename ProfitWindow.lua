@@ -751,11 +751,12 @@ local function makeFrame()
     W.render(true)
   end)
   EUI.WindowChrome(f, T)
-  f.closeButton = EUI.CloseButton(f, T)
 
+  -- the title row: in the main window's page its own icon, title and gear; as a window of its own the title bar has
+  -- them (and close), with the scope buttons after the name (W.chrome)
   f.icon = f:CreateTexture(nil, "ARTWORK")
   f.icon:SetSize(18, 18)
-  f.icon:SetPoint("TOPLEFT", 20, -20)
+  f.icon:SetPoint("TOPLEFT", 20, -10)
   if EUI.SetIcon(f.icon, "hammer") then f.icon:SetVertexColor(rgba(T.accent)) end
   f.title = text(f, T.fontHuge, T.text)
   f.title:SetPoint("LEFT", f.icon, "RIGHT", 8, 0)
@@ -777,6 +778,11 @@ local function makeFrame()
     GameTooltip:Show()
   end)
   f.gear:SetScript("OnLeave", function(self) self.icon:SetVertexColor(rgba(T.muted)); GameTooltip:Hide() end)
+  if not (UI and UI.titleBar and
+    UI.titleBar(f, { title = "Crafting profit", icon = "hammer", gearTip = "Crafting profit settings",
+      gearDesc = "Making materials yourself, the minimum profit.", onGear = function() if ns.app then ns.app:Open("profit") end end })) then
+    f.closeButton = EUI.CloseButton(f, T)
+  end
   f.sub = text(f, T.font - 1, T.muted)
   f.sub:SetPoint("TOPLEFT", 20, -48)
   f.sub:SetPoint("RIGHT", -20, 0)
@@ -1461,7 +1467,8 @@ local PLACE = ns.T and ns.T.places and ns.T.places.crafts
 local tab
 
 function W.ahOpen() return _G.AuctionHouseFrame ~= nil and AuctionHouseFrame:IsShown() and true or false end
-function W.listTop() return LIST_TOP + (W.inAH and AH_TOP or 0) end
+-- how much higher than LIST_TOP: everything sits 10 px under the title bar or the page's top
+function W.listTop() return LIST_TOP + (W.inAH and AH_TOP or 10) end
 
 -- How many recipe rows fit: all of them in a window or the main window, fewer in the auction house's content area.
 function W.rowsShown()
@@ -1476,21 +1483,30 @@ function W.rowsShown()
   return math.max(4, math.min(ROWS, math.floor((h + W.listTop() - 74 - 14 - 34 - math.max(30, W.statusH or 30) - 10) / ROW)))
 end
 
--- The title row and the filters: the window's own title at its top, or (at the auction house) no title of its own
--- and everything higher.
+-- The title row and the filters: a window of its own has the title bar (the scopes in it after the name), the main
+-- window's page its own title row, and the auction house's tab no title of its own and everything higher.
 function W.chrome(f)
   f = f or W.frame
   if not f then return end
-  local up = W.inAH and AH_TOP or 0
-  f.icon:SetShown(not W.inAH)
-  f.title:SetShown(not W.inAH)
+  local up = W.inAH and AH_TOP or 10
+  local bar = type(rawget(f, "titleBar")) == "table" and f.titleBar or nil
+  local inBar = bar ~= nil and not W.inAH and not W.docked
+  if bar then bar:SetShown(inBar) end
+  f.icon:SetShown(not W.inAH and not inBar)
+  f.title:SetShown(not W.inAH and not inBar)
+  f.gear:SetShown(not inBar)
   if rawget(f, "ahBg") then f.ahBg:SetShown(W.inAH and true or false) end
   if rawget(f, "ahEdge") then for _, t in ipairs(f.ahEdge) do t:SetShown(W.inAH and true or false) end end
   -- the scope buttons: beside the title, or (at the auction house) in its place
+  for _, b in ipairs(f.scopes or {}) do
+    if b:GetParent() ~= (inBar and bar or f) then b:SetParent(inBar and bar or f) end
+  end
   local first = f.scopes and f.scopes[1]
   if first then
     first:ClearAllPoints()
-    if W.inAH then first:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -6) else first:SetPoint("LEFT", f.title, "RIGHT", 20, 0) end
+    if W.inAH then first:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -6)
+    elseif inBar then first:SetPoint("LEFT", bar.title, "RIGHT", 16, 0)
+    else first:SetPoint("LEFT", f.title, "RIGHT", 20, 0) end
   end
   f.sub:ClearAllPoints()
   f.sub:SetPoint("TOPLEFT", 20, -48 + up)
@@ -1507,7 +1523,7 @@ function W.chrome(f)
   f.list:SetPoint("TOPLEFT", 16, W.listTop())
   f.list:SetPoint("RIGHT", -16, 0)
   f.gear:ClearAllPoints()
-  if W.inAH then f.gear:SetPoint("TOPRIGHT", -14, -6) else f.gear:SetPoint("TOPRIGHT", W.docked and -14 or -38, -10) end
+  if W.inAH then f.gear:SetPoint("TOPRIGHT", -14, -6) else f.gear:SetPoint("TOPRIGHT", -14, -7) end
 end
 
 local function closeTab()
@@ -1544,7 +1560,7 @@ local function placeInAH(f, ah)
   f:SetFrameStrata(ah:GetFrameStrata())
   f:SetFrameLevel((ah:GetFrameLevel() or 1) + 150)
   f.edbDocked = ah
-  for _, k in ipairs({ "bgFill", "bgEdge", "accentLine", "closeButton", "grip" }) do
+  for _, k in ipairs({ "bgFill", "bgEdge", "accentLine", "closeButton", "grip", "titleBar" }) do
     local part = rawget(f, k)
     if type(part) == "table" and part.Hide then part:Hide() end
   end

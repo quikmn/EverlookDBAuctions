@@ -4033,6 +4033,24 @@ def purchases():
         ns.purchases.open()
         f = G.EverlookAuctionsPurchases
         check(f.shown and "Marked: 2" in f.sum.text, f"window shows the marked total: {f.sum.text}")
+        bar = lua.eval("function(f) return rawget(f, 'titleBar') end")(f)
+        check(bar is not None and lua.eval("type")(bar) == "table" and bar.title.text == "AH log",
+              "a window of its own has the slim title bar with its name")
+        inBar = lua.eval("function(f) return f.tabs[1]:GetParent() == rawget(f, 'titleBar') end")(f)
+        check(bar is not None and inBar and not f.title.shown and not f.gear.shown,
+              "on its own: the views sit in the title bar, no second title or gear")
+        # drawn inside the EverlookDB window (/edb): its title bar hides (the home's is the one), back when let go
+        hosted = lua.eval("""function(f)
+          local UI = LibStub("EverlookUI-1")
+          local box = CreateFrame("Frame", nil, UIParent)
+          box:SetSize(800, 600)
+          local okH, err = pcall(UI.HostFrame, f, box)
+          local hidden = okH and not f.titleBar:IsShown()
+          pcall(UI.UnhostFrame, f)
+          f:Show()
+          return okH and hidden and f.titleBar:IsShown() and f:GetParent() == UIParent, tostring(err)
+        end""")(f)
+        check(hosted[0], f"hosted in /edb the title bar hides and comes back after: {hosted[1]}")
         rows = [f.rows[i] for i in range(1, len(f.rows) + 1)]
         rows[0].scripts.OnClick(rows[0])
         check(DB.bought[3].m is None, "a click unmarks")
