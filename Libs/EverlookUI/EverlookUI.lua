@@ -47,8 +47,11 @@
 -- (frame -> info), so a window manager (Everlook Bar's taskbar) can find, minimize and tile them. Nothing else changes
 -- for the window. UI.RegisterWindow(frame, { title = "Name" or fn(frame), icon = ..., noTaskbar = true }) adds to or
 -- changes that; UI.apps lists every app made by this copy or a later one (name, slash, pages for a Start menu).
+--
+-- The home (EverlookUI 19): UI.Family lists every EverlookDB addon, UI.AddonState says which are installed, and
+-- UI.RegisterHomePage hands an addon's page (status line, one-click rows, one gold button) to the /edb window.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 18
+local MAJOR, MINOR = "EverlookUI-1", 19
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -4984,6 +4987,479 @@ function App:ShowApply(text)
 	f.Preview()
 	f.box:SetFocus()
 	return f
+end
+
+------------------------------------------------------------------------
+-- The EverlookDB home (EverlookUI 19): the family of EverlookDB addons, which of them are installed, and a page per
+-- addon that the home window (EverlookDB's /edb) lists on its left. Step one is a launcher: an addon's page has a
+-- status line, a few one-click rows that open that addon's own window on the right page, one gold button and
+-- "Settings". Nothing here draws anything until a home window asks for it.
+--
+--   UI.Family                       every EverlookDB addon: folder, short name, what-word, blurb, slash, icon
+--   UI.AddonState(folder)           "loaded" | "off" | "broken" | "missing" (and the game's reason for broken)
+--   UI.TurnOnAddon(folder)          turns it on for this character (it starts after a reload)
+--   UI.RegisterHomePage(def)        an addon hands over its page (any time; load order doesn't matter):
+--     { addon = "EverlookDBAuctions",               -- its folder (required)
+--       title = "Auctions", icon = "coins",         -- default: from UI.Family
+--       status = fn() -> text,                      -- one muted line: what you'd otherwise open the addon to learn
+--       badge = fn() -> short text,                 -- the nav row's quiet badge, only when there is something to say
+--       rows = { { label, value = text or fn, icon, desc, onClick = fn, shown = fn } } or fn() -> rows (3-6),
+--       primary = { label, onClick = fn },          -- the one gold button
+--       open = fn,                                  -- "Open <title>": the addon's own window (default: its slash)
+--       settings = fn }                             -- "Settings": the addon's own settings
+--   UI.HomePageOf(folder), UI.OnHomePage(fn)        the page (registered, or one made from its app); listen for new ones
+--   UI.HomeLists(hidden, skip)                      the nav: yours (loaded) and more (off, broken, missing; not hidden)
+--   UI.HomeView(parent, opts)                       the right side: v:ShowAddon(folder) draws that addon's page
+-- No secure frames anywhere here, so the window can always close on Escape, in combat too.
+------------------------------------------------------------------------
+UI.homePages = UI.homePages or {}
+UI.homeListeners = UI.homeListeners or {}
+
+-- In the order the home lists them. private: never offered to someone who doesn't have it (listed only when installed).
+-- cf: on CurseForge; app: in the EverlookDB App. The retired ones (folded into Auctions and Crafting) are not here.
+UI.Family = {
+	{ folder = "EverlookDBAuctions", name = "EverlookDB Auctions", short = "Auctions", what = "auction prices", icon = "coins",
+	  slash = "/eah", cf = true, app = true,
+	  blurb = "Fresh auction prices in every tooltip, faster selling and buying at the auction house, shopping lists, and your gold and income over time." },
+	{ folder = "EverlookDBCrafting", name = "EverlookDB Crafting", short = "Crafting", what = "profession guides", icon = "hammer",
+	  slash = "/ecraft", cf = true, app = true,
+	  blurb = "The cheapest way to level a profession at today's prices, a checklist that walks you through it, and one queue of what you plan to craft." },
+	{ folder = "EverlookDBQuests", name = "EverlookDB Quests", short = "Quests", what = "quest log and tracker", icon = "scroll",
+	  slash = "/edbq", private = true,
+	  blurb = "A quest log with a map, a quest tracker, what to do before a dungeon, and people to quest with." },
+	{ folder = "EverlookDBCamping", name = "EverlookDB Camping", short = "Camping", what = "campfires", icon = "flag",
+	  slash = "/ecamp", private = true,
+	  blurb = "Camp timers, what this fire gives and lacks, your rested XP, and a checklist for your next campfire upgrade." },
+	{ folder = "EverlookPets", name = "EverlookDB Pets", short = "Pets", what = "hunter pets", icon = "paw",
+	  slash = "/epets", cf = true, app = true,
+	  blurb = "For hunters: what your pet knows, the best rank its level allows and where to learn it, and a bestiary of tameable beasts." },
+	{ folder = "MouseoverMacros", name = "EverlookDB Macros", short = "Macros", what = "macros and ring", icon = "keyboard",
+	  slash = "/emacros", cf = true, app = true,
+	  blurb = "A bigger macro window with an editor, mouseover macros in a few clicks, backups, and a ring menu on a held key." },
+	{ folder = "EverlookBar", name = "EverlookDB Bar", short = "Bar", what = "info bars and minimap", icon = "bars",
+	  slash = "/ebar", cf = true, app = true,
+	  blurb = "Info bars with XP, gold, bags, durability, boats and flight timers, and a clean minimap with one drawer for addon buttons." },
+	{ folder = "Whack", name = "Whack", short = "Whack", what = "combat text", icon = "sword",
+	  slash = "/whack", app = true,
+	  blurb = "Your hits and the hits you take as scrolling numbers, where and how you want them." },
+	{ folder = "EverlookDBMail", name = "EverlookDB Mail", short = "Mail", what = "a faster mailbox", icon = "page",
+	  slash = "/email", cf = true,
+	  blurb = "Tick mails and open or return them, Open all, a tag on every mail that says what it is, and names that complete as you type." },
+	{ folder = "EverlookDBChat", name = "EverlookDB Chat", short = "Chat", what = "chat improvements", icon = "chat",
+	  slash = "/echat", app = true,
+	  blurb = "Timestamps, class-coloured names, copy chat, chat history and short channel names, each one a switch." },
+	{ folder = "PlayerNotes", name = "Player Notes", short = "Notes", what = "notes on players", icon = "note",
+	  slash = "/note", app = true,
+	  blurb = "A private note on any player, shown in tooltips, in chat and when they join your group." },
+	{ folder = "LatticePartyRaidFrames", name = "Lattice", short = "Lattice", what = "party and raid frames", icon = "frames",
+	  slash = "/lattice", cf = true, app = true,
+	  blurb = "Clean party and raid frames with click-casting, aura indicators and dispel highlights." },
+	{ folder = "AuraCode", name = "AuraCode", short = "AuraCode", what = "auras as code", icon = "sparkle",
+	  slash = "/ac", private = true,
+	  blurb = "Your ForeverAuras auras as readable code, applied when you log in." },
+}
+
+function UI.FamilyEntry(folder)
+	for _, e in ipairs(UI.Family) do if e.folder == folder then return e end end
+	return nil
+end
+
+local function addonApi(name)
+	local C = rawget(_G, "C_AddOns")
+	return (C and C[name]) or rawget(_G, name), C and C[name] ~= nil
+end
+
+-- "loaded", "off" (installed, turned off), "broken" (installed and on, but the game didn't start it: the reason is
+-- the second value, e.g. "DEP_MISSING" or "INTERFACE_VERSION") or "missing". Every call is guarded: a client without
+-- one of them still gets an answer.
+function UI.AddonState(folder)
+	local isLoaded = addonApi("IsAddOnLoaded")
+	if isLoaded then
+		local ok, loaded = pcall(isLoaded, folder)
+		if ok and loaded then return "loaded" end
+	end
+	local exists
+	local doesExist = addonApi("DoesAddOnExist")
+	if doesExist then
+		local ok, e = pcall(doesExist, folder)
+		if ok then exists = e and true or false end
+	end
+	local reason
+	local info = addonApi("GetAddOnInfo")
+	if info then
+		local ok, name, _, _, _, r = pcall(info, folder)
+		if ok then
+			reason = r
+			if exists == nil then exists = name ~= nil and r ~= "MISSING" end
+		end
+	end
+	if not exists then return "missing" end
+	local getState, modern = addonApi("GetAddOnEnableState")
+	if getState then
+		local me = UnitName and UnitName("player")
+		local ok, s
+		if modern then ok, s = pcall(getState, folder, me) else ok, s = pcall(getState, me, folder) end
+		if ok and type(s) == "number" and s == 0 then return "off" end
+	end
+	if reason == "DISABLED" then return "off" end
+	return "broken", reason
+end
+
+-- Turns an installed addon on for this character. It starts with the next reload of the UI. True when the game took it.
+function UI.TurnOnAddon(folder)
+	local enable = addonApi("EnableAddOn")
+	if not enable then return false end
+	local ok = pcall(enable, folder, UnitName and UnitName("player") or nil)
+	return ok and UI.AddonState(folder) ~= "off"
+end
+
+-- The game's reason an installed addon didn't start, in plain words.
+UI.AddonReasons = {
+	DEP_MISSING = "something it needs isn't installed", DEP_DISABLED = "something it needs is turned off",
+	INTERFACE_VERSION = "it's out of date for this game version", CORRUPT = "its files are damaged",
+	INCOMPATIBLE = "it doesn't fit this game version", DEMAND_LOADED = "it starts when it's needed",
+}
+
+-- Runs a slash command as if typed ("/whack", "settings"). False when nothing owns it.
+function UI.RunSlash(cmd, rest)
+	cmd = tostring(cmd or ""):lower()
+	if type(SlashCmdList) ~= "table" then return false end
+	for key, fn in pairs(SlashCmdList) do
+		for i = 1, 12 do
+			local w = rawget(_G, "SLASH_" .. key .. i)
+			if not w then break end
+			if tostring(w):lower() == cmd and type(fn) == "function" then
+				local ok, err = pcall(fn, rest or "")
+				if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(err) end end
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- fn(def) runs for every page registered from now on (the home adds its row).
+function UI.OnHomePage(fn)
+	if type(fn) == "function" then UI.homeListeners[#UI.homeListeners + 1] = fn end
+end
+
+function UI.RegisterHomePage(def)
+	if type(def) ~= "table" or type(def.addon) ~= "string" then return nil end
+	UI.homePages[def.addon] = def
+	for _, fn in ipairs(UI.homeListeners) do pcall(fn, def) end
+	return def
+end
+
+local function appOf(folder)
+	for _, a in ipairs(UI.apps) do
+		if a.spec and a.spec.addon == folder then return a end
+	end
+	return nil
+end
+UI.AppOf = appOf
+
+-- The page for a loaded addon: the one it registered, else one made from its EverlookUI app (its pages as rows), else
+-- one gold button that runs its slash command.
+function UI.HomePageOf(folder)
+	local fam = UI.FamilyEntry(folder) or {}
+	local def = UI.homePages[folder]
+	if def then
+		local merged = {}
+		for k, v in pairs(def) do merged[k] = v end
+		merged.title = merged.title or fam.short or folder
+		merged.icon = merged.icon or fam.icon
+		merged.what = merged.what or fam.what
+		merged.slash = merged.slash or fam.slash
+		if not merged.open and fam.slash then merged.open = function() UI.RunSlash(fam.slash, "") end end
+		return merged
+	end
+	local app = appOf(folder)
+	local page = { addon = folder, title = fam.short or (app and app.name) or folder, icon = fam.icon, what = fam.what,
+		slash = fam.slash or (app and app.slash), made = true }
+	if app then
+		local rows = {}
+		for _, id in ipairs(app:NavOrder()) do
+			local s = app.sections[id]
+			if s and #rows < 6 then
+				rows[#rows + 1] = { label = s.title, icon = s.icon or UI.PageIcon(s.title), onClick = function() app:Open(id) end }
+			end
+		end
+		page.rows = rows
+		page.open = function() app:Open() end
+	elseif page.slash then
+		page.open = function() UI.RunSlash(page.slash, "") end
+	end
+	page.primary = page.open and { label = "Open " .. page.title, onClick = page.open } or nil
+	return page
+end
+
+-- The nav: yours = loaded family members (and any other addon that registered a page), more = the rest that can be
+-- offered: off and broken ones, and missing ones that are public and not hidden. hidden[folder] = true hides one;
+-- skip[folder] = true leaves one out (the home's own addon).
+function UI.HomeLists(hidden, skip)
+	hidden, skip = hidden or {}, skip or {}
+	local yours, more, seen = {}, {}, {}
+	for _, e in ipairs(UI.Family) do
+		seen[e.folder] = true
+		if not skip[e.folder] then
+			local state, reason = UI.AddonState(e.folder)
+			if state == "loaded" then
+				yours[#yours + 1] = { folder = e.folder, entry = e, state = state }
+			elseif not hidden[e.folder] and (state ~= "missing" or not e.private) then
+				more[#more + 1] = { folder = e.folder, entry = e, state = state, reason = reason }
+			end
+		end
+	end
+	local extra = {}
+	for folder in pairs(UI.homePages) do
+		if not seen[folder] and not skip[folder] then extra[#extra + 1] = folder end
+	end
+	table.sort(extra)
+	for _, folder in ipairs(extra) do
+		yours[#yours + 1] = { folder = folder, entry = { folder = folder, short = UI.homePages[folder].title or folder }, state = "loaded" }
+	end
+	return yours, more
+end
+
+-- A value that may be a function; errors don't break the page.
+local function homeValue(v, ...)
+	if type(v) ~= "function" then return v end
+	local ok, r = pcall(v, ...)
+	if ok then return r end
+	local h = geterrorhandler and geterrorhandler()
+	if h then h(r) end
+	return nil
+end
+UI.HomeValue = homeValue
+
+local HOME_ROW_H, HOME_MAX_ROWS = 34, 8
+
+-- The right side of the home: one addon's page. opts.onHide(folder): "Hide this" on a page for a missing addon was
+-- clicked (the home saves it and redraws its list). opts.onChange(): a page's state changed (turned on).
+function UI.HomeView(parent, opts)
+	opts = opts or {}
+	local T = ThemeOf(parent)
+	local v = CreateFrame("Frame", nil, parent)
+	v.eluiTheme = T
+	v.turnedOn = {}
+
+	local icon = v:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(22, 22)
+	icon:SetPoint("TOPLEFT", 6, -6)
+	v.icon = icon
+	local title = Text(v, T.fontHuge, T.text)
+	title:SetPoint("TOPLEFT", 38, -6)
+	title:SetWordWrap(false)
+	v.title = title
+	local what = Text(v, T.font, T.muted)
+	what:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 10, 1)
+	what:SetWordWrap(false)
+	v.what = what
+	local status = Text(v, T.font, T.muted)
+	status:SetPoint("TOPLEFT", 38, -36)
+	status:SetPoint("RIGHT", v, "RIGHT", -10, 0)
+	v.status = status
+
+	local card = CreateFrame("Frame", nil, v)
+	card.eluiTheme = T
+	card.bg = U.Round(card, T.radius, "BACKGROUND")
+	card.bg:SetAllPoints(card)
+	card.bg:SetVertexColor(rgba(T.card))
+	card:SetPoint("LEFT", v, "LEFT", 0, 0)
+	card:SetPoint("RIGHT", v, "RIGHT", 0, 0)
+	v.card = card
+	v.rows = {}
+
+	local primary = UI.Button(v, "", function() if v.primaryFn then v.primaryFn() end end, 180, "accent")
+	v.primary = primary
+	local links = {}
+	v.links = links
+	local function link(i)
+		if not links[i] then links[i] = ToolLink(v, T, { label = "", icon = "gear" }, function(self) if self.fn then self.fn() end end) end
+		return links[i]
+	end
+
+	local function row(i)
+		local r = v.rows[i]
+		if r then return r end
+		r = CreateFrame("Button", nil, card)
+		r:SetHeight(HOME_ROW_H)
+		r.hover = U.Round(r, 4, "BACKGROUND", 1)
+		r.hover:SetAllPoints(r)
+		r.hover:SetVertexColor(rgba(T.surfaceHi))
+		r.hover:Hide()
+		r.icon = r:CreateTexture(nil, "ARTWORK")
+		r.icon:SetSize(16, 16)
+		r.icon:SetPoint("LEFT", 12, 0)
+		r.label = Text(r, T.font, T.text)
+		r.label:SetPoint("LEFT", 40, 0)
+		r.label:SetWordWrap(false)
+		r.chev = r:CreateTexture(nil, "ARTWORK")
+		r.chev:SetSize(12, 12)
+		r.chev:SetPoint("RIGHT", -12, 0)
+		if UI.SetIcon(r.chev, "chevron") then r.chev:SetVertexColor(rgba(T.muted)) end
+		r.value = Text(r, T.font, T.muted)
+		r.value:SetPoint("RIGHT", -32, 0)
+		r.value:SetJustifyH("RIGHT")
+		r.value:SetWordWrap(false)
+		r.line = U.Solid(r, "BORDER", rgba(T.divider))
+		r.line:SetHeight(1)
+		r.line:SetPoint("BOTTOMLEFT", 12, 0)
+		r.line:SetPoint("BOTTOMRIGHT", -12, 0)
+		r:SetScript("OnEnter", function(self)
+			self.hover:Show()
+			self.label:SetTextColor(rgba(T.accent))
+			if self.desc then
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine(self.label:GetText() or "", 1, 1, 1)
+				GameTooltip:AddLine(self.desc, nil, nil, nil, true)
+				GameTooltip:Show()
+			end
+		end)
+		r:SetScript("OnLeave", function(self)
+			self.hover:Hide()
+			self.label:SetTextColor(rgba(T.text))
+			GameTooltip:Hide()
+		end)
+		r:SetScript("OnClick", function(self)
+			if self.fn then
+				local ok, err = pcall(self.fn)
+				if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(err) end end
+			end
+		end)
+		v.rows[i] = r
+		return r
+	end
+
+	-- lays out what's set: rows under the status line, the gold button under the rows, links bottom right
+	local function layout(rowList, primaryDef, linkDefs, statusText)
+		status:SetText(statusText or "")
+		local y = 36 + ((statusText and statusText ~= "") and (math.ceil(status:GetStringHeight() or 14) + 14) or 6)
+		local n = 0
+		for _, d in ipairs(rowList or {}) do
+			if n >= HOME_MAX_ROWS then break end
+			if d.shown == nil or homeValue(d.shown) then
+				n = n + 1
+				local r = row(n)
+				r:ClearAllPoints()
+				r:SetPoint("TOPLEFT", card, "TOPLEFT", 4, -4 - (n - 1) * HOME_ROW_H)
+				r:SetPoint("RIGHT", card, "RIGHT", -4, 0)
+				r.label:SetText(homeValue(d.label) or "")
+				r.value:SetText(homeValue(d.value) or "")
+				r.label:SetPoint("RIGHT", r.value, "LEFT", -12, 0)
+				if UI.SetIcon(r.icon, d.icon or UI.PageIcon(homeValue(d.label))) then r.icon:SetVertexColor(rgba(T.accent)) end
+				r.desc, r.fn = d.desc, d.onClick
+				r.chev:SetShown(d.onClick ~= nil)
+				r:EnableMouse(d.onClick ~= nil or d.desc ~= nil)
+				r.line:Show()
+				r:Show()
+			end
+		end
+		for i = n + 1, #v.rows do v.rows[i]:Hide() end
+		if n > 0 then v.rows[n].line:Hide() end
+		card:SetShown(n > 0)
+		card:ClearAllPoints()
+		card:SetPoint("TOPLEFT", v, "TOPLEFT", 0, -y)
+		card:SetPoint("RIGHT", v, "RIGHT", 0, 0)
+		card:SetHeight(n * HOME_ROW_H + 8)
+		if n > 0 then y = y + n * HOME_ROW_H + 8 + 16 end
+		if primaryDef then
+			primary:SetText(homeValue(primaryDef.label) or "")
+			primary:SetWidth(math.max(140, math.ceil(primary.label:GetStringWidth() or 100) + 40))
+			primary:ClearAllPoints()
+			primary:SetPoint("TOPLEFT", v, "TOPLEFT", n > 0 and 0 or 38, -y)
+			v.primaryFn = primaryDef.onClick
+			primary:Show()
+		else
+			v.primaryFn = nil
+			primary:Hide()
+		end
+		local prev
+		for i = #(linkDefs or {}), 1, -1 do
+			local d = linkDefs[i]
+			local b = link(i)
+			b:SetText(d.label)
+			UI.SetIcon(b.icon, d.icon or "gear")
+			b.fn = d.onClick
+			b:FitWidth()
+			b:ClearAllPoints()
+			if prev then b:SetPoint("BOTTOMRIGHT", prev, "BOTTOMLEFT", -6, 0) else b:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", 0, 0) end
+			b:Show()
+			prev = b
+		end
+		for i = #(linkDefs or {}) + 1, #links do links[i]:Hide() end
+	end
+
+	local function head(e, page, dim)
+		UI.SetIcon(icon, (page and page.icon) or e.icon or "puzzle")
+		icon:SetVertexColor(rgba(dim and T.muted or T.accent))
+		title:SetText((page and page.title) or e.short or e.folder)
+		title:SetTextColor(rgba(dim and T.muted or T.text))
+		what:SetText((page and page.what) or e.what or "")
+	end
+
+	-- not installed: what it does and where to get it; no gold button
+	local function missing(e)
+		head(e, nil, true)
+		local get
+		if e.cf and e.app then get = "Free on CurseForge and in the EverlookDB App: look for \226\128\156" .. e.name .. "\226\128\157."
+		elseif e.cf then get = "Free on CurseForge: look for \226\128\156" .. e.name .. "\226\128\157."
+		elseif e.app then get = "Free in the EverlookDB App: look for \226\128\156" .. e.name .. "\226\128\157."
+		else get = "" end
+		layout(nil, nil, { { label = "Hide this", icon = "close", onClick = function() if opts.onHide then opts.onHide(e.folder) end end } },
+			(e.blurb or "") .. "\n\n" .. get)
+	end
+
+	-- turned off (or it couldn't start): one gold button
+	local function off(e, state, reason)
+		head(e, nil, true)
+		local text = e.blurb or ""
+		local primaryDef
+		if v.turnedOn[e.folder] then
+			text = text .. "\n\nTurned on. It starts after a reload of the game's interface."
+			primaryDef = { label = "Reload now", onClick = function() if ReloadUI then ReloadUI() end end }
+		elseif state == "off" then
+			text = text .. "\n\nIt's installed but turned off."
+			primaryDef = { label = "Turn on", onClick = function()
+				if UI.TurnOnAddon(e.folder) then v.turnedOn[e.folder] = true end
+				v:Refresh()
+				if opts.onChange then opts.onChange() end
+			end }
+		else
+			text = text .. "\n\nIt's installed but didn't start" .. (UI.AddonReasons[reason or ""] and (": " .. UI.AddonReasons[reason]) or "") .. "."
+		end
+		layout(nil, primaryDef, { { label = "Hide this", icon = "close", onClick = function() if opts.onHide then opts.onHide(e.folder) end end } }, text)
+	end
+
+	local function loaded(e, page)
+		head(e, page, false)
+		local rows = homeValue(page.rows)
+		if type(rows) ~= "table" then rows = nil end
+		local linkDefs = {}
+		if page.open and (not page.primary or page.primary.onClick ~= page.open) then
+			linkDefs[#linkDefs + 1] = { label = "Open " .. (page.title or e.short or ""), icon = "external", onClick = page.open }
+		end
+		if page.settings then linkDefs[#linkDefs + 1] = { label = "Settings", icon = "gear", onClick = page.settings } end
+		layout(rows, page.primary, linkDefs, homeValue(page.status))
+	end
+
+	local function draw(self)
+		local folder = self.folder
+		if not folder then return end
+		local e = UI.FamilyEntry(folder) or { folder = folder, short = folder }
+		local state, reason = UI.AddonState(folder)
+		if state == "loaded" or UI.homePages[folder] then loaded(e, UI.HomePageOf(folder))
+		elseif state == "missing" then missing(e)
+		else off(e, state, reason) end
+	end
+	-- Draws the page for `folder` (a family member or any addon that registered a page) and shows it.
+	function v:ShowAddon(folder)
+		self.folder = folder
+		if self:IsShown() then draw(self) else self:Show() end -- OnShow draws it
+	end
+	function v:Refresh() draw(self) end
+	v:SetScript("OnShow", function(self) draw(self) end)
+	return v
 end
 
 ------------------------------------------------------------------------
