@@ -605,7 +605,7 @@ local TitleBar = {}
 
 function UI.TitleBar(f, opts)
 	opts = opts or {}
-	if f.titleBar then return f.titleBar end
+	if rawget(f, "titleBar") then return rawget(f, "titleBar") end
 	local T = ThemeOf(f)
 	local bar = CreateFrame("Frame", nil, f)
 	for k, fn in pairs(TitleBar) do bar[k] = fn end
@@ -692,7 +692,7 @@ function UI.TitleBar(f, opts)
 		bar.hover = hover
 	end
 	f.titleBar = bar
-	if type(f.title) ~= "table" then f.title = title end
+	if type(rawget(f, "title")) ~= "table" then f.title = title end
 	bar:SetScript("OnSizeChanged", function(self) self:Layout() end)
 	bar:SetScript("OnShow", function(self) self:Layout() end)
 	bar:Layout()
@@ -3602,7 +3602,7 @@ function App:CreateSearch(f, width, parent)
 	local function update()
 		local empty = (box:GetText() or "") == ""
 		hint:SetShown(empty)
-		keyHint:SetShown(empty and not box:HasFocus())
+		keyHint:SetShown(empty and not box:HasFocus() and (box:GetWidth() or 0) >= 180) -- a narrow box: the hint alone
 		clear:SetShown(not empty)
 	end
 	box.UpdateHint = update
@@ -3900,7 +3900,7 @@ function App:CreateWindow()
 	W = math.floor((f:GetWidth() or W) + 0.5) -- a size the player gave it last time
 	WindowChrome(f, T)
 	-- the title bar (EverlookUI 23): the addon's icon and name, close; the tagline when you point at the name
-	local bar = UI.TitleBar(f, { app = self, title = self.name, tip = spec.tagline })
+	local bar = UI.TitleBar(f, { app = self, title = self.name, tip = spec.tagline, sub = sidebar and spec.subtitle or nil })
 	f.appIcon, f.logo = bar.iconFrame, bar.title
 	f.tagline = spec.tagline
 	f.nameHandle = bar.hover
@@ -4365,7 +4365,9 @@ function App:UpdatePageHeader()
 	f.pageDesc:SetShown(s ~= nil and s.desc ~= nil and s.desc ~= "")
 	local off = f.headerOffset or 0
 	local textH = off + 20 + 22 + ((s and s.desc and s.desc ~= "") and (6 + math.ceil(f.pageDesc:GetStringHeight() or 12)) or 0) + 14
-	local top = math.max(HEADER_H + off, textH, ph > 0 and (off + 20 + ph + 12) or 0)
+	-- a page without a description takes only the room its title needs (EverlookUI 23)
+	local hasDesc = s and s.desc and s.desc ~= ""
+	local top = math.max(hasDesc and (HEADER_H + off) or 0, textH, ph > 0 and (off + 20 + ph + 12) or 0)
 	if top ~= f.headerTop then
 		f.headerTop = top
 		f.content:ClearAllPoints()
@@ -5982,6 +5984,73 @@ UI.HomeValue = homeValue
 local HOME_ROW_H, HOME_MAX_ROWS = 34, 8
 local HOME_TAB_H = 30
 
+-- A tab strip (EverlookUI 23): the home's addon pages and its Dungeons use the same one. UI.TabStrip(parent, T) is the
+-- strip (HOME_TAB_H high, a thin accent line under it); UI.Tab(strip, T, onClick) one tab: b.label, b.value (a quiet
+-- count after it), b.desc (a tooltip), b:SetActive(on) (accent text and a line under it), b:FitWidth().
+UI.TAB_H = HOME_TAB_H
+function UI.TabStrip(parent, T)
+	T = T or ThemeOf(parent)
+	local ac = T.accent
+	local strip = CreateFrame("Frame", nil, parent)
+	strip:SetHeight(HOME_TAB_H)
+	strip.line = U.Solid(strip, "BORDER", ac[1], ac[2], ac[3], 0.35)
+	strip.line:SetHeight(1)
+	strip.line:SetPoint("BOTTOMLEFT", 0, 0)
+	strip.line:SetPoint("BOTTOMRIGHT", 0, 0)
+	return strip
+end
+
+function UI.Tab(strip, T, onClick)
+	T = T or ThemeOf(strip)
+	local b = CreateFrame("Button", nil, strip)
+	b:SetHeight(HOME_TAB_H)
+	b.hover = U.Round(b, 4, "BACKGROUND")
+	b.hover:SetPoint("TOPLEFT", 0, -2)
+	b.hover:SetPoint("BOTTOMRIGHT", 0, 3)
+	b.hover:SetVertexColor(rgba(T.surfaceHi))
+	b.hover:Hide()
+	b.label = Text(b, T.font, T.muted)
+	b.label:SetPoint("LEFT", 12, 1)
+	b.label:SetWordWrap(false)
+	b.value = Text(b, T.fontSmall, T.muted)
+	b.value:SetPoint("LEFT", b.label, "RIGHT", 6, 0)
+	b.value:SetWordWrap(false)
+	b.under = U.Solid(b, "ARTWORK", rgba(T.accent))
+	b.under:SetHeight(2)
+	b.under:SetPoint("BOTTOMLEFT", 6, 0)
+	b.under:SetPoint("BOTTOMRIGHT", -6, 0)
+	b.under:Hide()
+	b:SetScript("OnEnter", function(self)
+		if not self.active then self.hover:Show(); self.label:SetTextColor(rgba(T.text)) end
+		if self.desc then
+			GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+			GameTooltip:AddLine(self.label:GetText() or "", 1, 1, 1)
+			GameTooltip:AddLine(self.desc, nil, nil, nil, true)
+			GameTooltip:Show()
+		end
+	end)
+	b:SetScript("OnLeave", function(self)
+		self.hover:Hide()
+		if not self.active then self.label:SetTextColor(rgba(T.muted)) end
+		GameTooltip:Hide()
+	end)
+	b:SetScript("OnClick", function(self) GameTooltip:Hide(); if onClick then onClick(self) end end)
+	function b:SetActive(on)
+		self.active = on and true or false
+		self.label:SetTextColor(rgba(on and T.accent or T.muted))
+		self.under:SetShown(self.active)
+		self.hover:Hide()
+	end
+	function b:FitWidth()
+		local w = math.ceil(StringWidth(self.label)) + 24
+		local vw = (self.value:GetText() or "") ~= "" and math.ceil(StringWidth(self.value)) or 0
+		if vw > 0 then w = w + vw + 6 end
+		self:SetWidth(w)
+		return w
+	end
+	return b
+end
+
 -- An addon's own colour (UI.Family's color), for its icon in the home's list and on its page; else the theme's accent.
 function UI.FamilyColor(folder, T)
 	local e = UI.FamilyEntry(folder)
@@ -6042,14 +6111,9 @@ function UI.HomeView(parent, opts)
 	v.wash = wash
 
 	-- the tabs: one strip, the same for every addon; a thin accent line under it
-	local strip = CreateFrame("Frame", nil, v)
-	strip:SetHeight(HOME_TAB_H)
+	local strip = UI.TabStrip(v, T)
 	strip:SetPoint("LEFT", v, "LEFT", 0, 0)
 	strip:SetPoint("RIGHT", v, "RIGHT", 0, 0)
-	strip.line = U.Solid(strip, "BORDER", ac[1], ac[2], ac[3], 0.35)
-	strip.line:SetHeight(1)
-	strip.line:SetPoint("BOTTOMLEFT", 0, 0)
-	strip.line:SetPoint("BOTTOMRIGHT", 0, 0)
 	strip:Hide()
 	v.strip = strip
 	v.tabs = {}
@@ -6084,39 +6148,7 @@ function UI.HomeView(parent, opts)
 	local function tab(i)
 		local b = v.tabs[i]
 		if b then return b end
-		b = CreateFrame("Button", nil, strip)
-		b:SetHeight(HOME_TAB_H)
-		b.hover = U.Round(b, 4, "BACKGROUND")
-		b.hover:SetPoint("TOPLEFT", 0, -2)
-		b.hover:SetPoint("BOTTOMRIGHT", 0, 3)
-		b.hover:SetVertexColor(rgba(T.surfaceHi))
-		b.hover:Hide()
-		b.label = Text(b, T.font, T.muted)
-		b.label:SetPoint("LEFT", 12, 1)
-		b.label:SetWordWrap(false)
-		b.value = Text(b, T.fontSmall, T.muted)
-		b.value:SetPoint("LEFT", b.label, "RIGHT", 6, 0)
-		b.value:SetWordWrap(false)
-		b.under = U.Solid(b, "ARTWORK", rgba(T.accent))
-		b.under:SetHeight(2)
-		b.under:SetPoint("BOTTOMLEFT", 6, 0)
-		b.under:SetPoint("BOTTOMRIGHT", -6, 0)
-		b.under:Hide()
-		b:SetScript("OnEnter", function(self)
-			if not self.active then self.hover:Show(); self.label:SetTextColor(rgba(T.text)) end
-			if self.desc then
-				GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-				GameTooltip:AddLine(self.label:GetText() or "", 1, 1, 1)
-				GameTooltip:AddLine(self.desc, nil, nil, nil, true)
-				GameTooltip:Show()
-			end
-		end)
-		b:SetScript("OnLeave", function(self)
-			self.hover:Hide()
-			if not self.active then self.label:SetTextColor(rgba(T.muted)) end
-			GameTooltip:Hide()
-		end)
-		b:SetScript("OnClick", function(self) GameTooltip:Hide(); v:Run(self.fn, self.index) end)
+		b = UI.Tab(strip, T, function(self) v:Run(self.fn, self.index) end)
 		v.tabs[i] = b
 		return b
 	end
@@ -6342,11 +6374,7 @@ function UI.HomeView(parent, opts)
 				b:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", x, 0)
 				b:SetWidth(widths[i])
 				x = x + widths[i]
-				local on = hosted ~= nil and hosted.tab == i
-				b.active = on
-				b.label:SetTextColor(rgba(on and T.accent or T.muted))
-				b.under:SetShown(on)
-				b.hover:Hide()
+				b:SetActive(hosted ~= nil and hosted.tab == i)
 				b:Show()
 			end
 			y = y + HOME_TAB_H + 10
