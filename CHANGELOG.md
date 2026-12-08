@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Home, and the Auctions page in the EverlookDB window (/edb), have a picture at the top: a lantern-lit market stall at dusk.
+
 ## v0.42.0 (2026-12-08)
 - Crafting profit names the EverlookDB Crafting plan your recipes go to, when you have more than one.
 

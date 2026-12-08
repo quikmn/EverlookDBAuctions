@@ -57,8 +57,14 @@
 --
 -- Scroll bars (EverlookUI 24): UI.ScrollBar(holder, { state, set, page }) is the page scroll's slim bar for anything that
 -- scrolls (a list that scrolls by rows): drag the thumb, click the track to jump a page.
+--
+-- Banners (EverlookUI 25): a 4:1 picture across the top of an addon's main page. spec.banner = "Interface\\AddOns\\
+-- <Addon>\\Media\\XBanner" on UI.App puts it at the top of the app's first page (not on a panel page) and on its /edb
+-- page; banner = on UI.RegisterHomePage does the /edb page alone. UI.SetBanner(tex, path, width, maxH) and
+-- stack:Banner(path) draw one anywhere else (an addon's own window); UI.BannerBackdrop(holder) puts one behind a
+-- page's header (title and a line of text on its left), as the /edb home does.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 24
+local MAJOR, MINOR = "EverlookUI-1", 25
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -852,7 +858,7 @@ function Stack:PlaceAt(e, x)
 	local f = e.frame
 	f:ClearAllPoints()
 	f:SetPoint("TOPLEFT", self.parent, "TOPLEFT", x, -self.y)
-	f:SetWidth(e.kind == "heading" and (self.outer - x) or (self.width - e.indent))
+	f:SetWidth((e.kind == "heading" or e.kind == "banner") and (self.outer - x) or (self.width - e.indent))
 	f:SetHeight(e.height)
 end
 
@@ -863,6 +869,12 @@ function Stack:Flow(e)
 	if not self.cards then
 		self:PlaceAt(e, e.indent)
 		self.y = self.y + e.height + e.gap
+		return
+	end
+	if e.kind == "banner" then -- a picture across the page, outside any card
+		self:CloseCard()
+		self:PlaceAt(e, 0)
+		self.y = self.y + e.height + 12
 		return
 	end
 	if e.kind == "heading" then
@@ -959,6 +971,79 @@ function Stack:Add(frame, height, gap, indent)
 	return frame
 end
 
+-- A banner: a 4:1 picture (a 1024x256 texture) as wide as tex is, at most maxH tall (default UI.BANNER_H). When the
+-- room is wider than 4:1 at that height, the picture is cropped top and bottom (a little more off the sky), when it is
+-- narrower, at the sides; it is never stretched. Returns the height it took.
+UI.BANNER_H = 110 -- low: the page keeps its room
+function UI.SetBanner(tex, path, width, maxH)
+	width = math.max(1, math.floor((width or 400) + 0.5))
+	local h = math.max(1, math.floor(math.min(width / 4, maxH or UI.BANNER_H) + 0.5))
+	tex:SetTexture(path)
+	tex.banner = path
+	local r = (width / h) / 4
+	if r >= 1 then
+		local f = 1 / r
+		local top = (1 - f) * 0.6
+		tex:SetTexCoord(0, 1, top, top + f)
+	else
+		local l = (1 - r) / 2
+		tex:SetTexCoord(l, l + r, 0, 1)
+	end
+	tex:SetSize(width, h)
+	return h
+end
+
+-- The page's banner as its next entry (across the whole page, outside the cards).
+function Stack:Banner(path, maxH)
+	local f = CreateFrame("Frame", nil, self.parent)
+	local tex = f:CreateTexture(nil, "ARTWORK")
+	tex:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+	f.tex = tex
+	f.eluiKind = "banner"
+	f.eluiMeasure = function(fr, width) return UI.SetBanner(fr.tex, path, width, maxH) end
+	return self:Add(f, f.eluiMeasure(f, self.outer), 12)
+end
+
+-- A banner behind a page's header (the /edb home's pages, an addon's own home page): across the top of `parent`,
+-- with a soft dark scrim over its left side so a title and a line of text read on it. b:Set(path) shows it (nil hides
+-- it); b.height is the room it takes (0 when hidden). It follows the parent's width.
+function UI.BannerBackdrop(parent, maxH, T)
+	T = T or ThemeOf(parent)
+	local b = { height = 0, maxH = maxH or 104 }
+	local tex = parent:CreateTexture(nil, "BACKGROUND", nil, 1)
+	tex:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+	tex:Hide()
+	local scrim = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
+	scrim:SetTexture(U.WHITE or "Interface\\Buttons\\WHITE8X8")
+	scrim:SetPoint("TOPLEFT", tex, "TOPLEFT", 0, 0)
+	scrim:SetPoint("BOTTOMLEFT", tex, "BOTTOMLEFT", 0, 0)
+	local bg = T.bg
+	if scrim.SetGradient and CreateColor then
+		pcall(scrim.SetGradient, scrim, "HORIZONTAL", CreateColor(bg[1], bg[2], bg[3], 0.85), CreateColor(bg[1], bg[2], bg[3], 0))
+	elseif scrim.SetGradientAlpha then
+		pcall(scrim.SetGradientAlpha, scrim, "HORIZONTAL", bg[1], bg[2], bg[3], 0.85, bg[1], bg[2], bg[3], 0)
+	else
+		scrim:SetVertexColor(bg[1], bg[2], bg[3], 0.5)
+	end
+	scrim:Hide()
+	b.tex, b.scrim = tex, scrim
+	local function size()
+		if not b.path then return end
+		local w = parent:GetWidth() or 0
+		if w < 2 then w = 600 end
+		b.height = UI.SetBanner(tex, b.path, w, b.maxH)
+		scrim:SetWidth(math.floor(w * 0.6))
+	end
+	parent:HookScript("OnSizeChanged", size)
+	function b:Set(path)
+		self.path = path
+		if path then size(); tex:Show(); scrim:Show()
+		else self.height = 0; tex:Hide(); scrim:Hide() end
+		return self.height
+	end
+	return b
+end
+
 function Stack:Space(px)
 	px = px or self.T.pad
 	local e = { space = px }
@@ -990,7 +1075,7 @@ function Stack:SetWidth(width)
 	for _, e in ipairs(self.entries) do
 		local f = e.frame
 		if f and e.height > 0 and rawget(f, "eluiMeasure") then
-			e.height = f.eluiMeasure(f, (e.kind == "heading" and self.outer or self.width) - e.indent)
+			e.height = f.eluiMeasure(f, ((e.kind == "heading" or e.kind == "banner") and self.outer or self.width) - e.indent)
 		end
 	end
 	self:Relayout()
@@ -3343,6 +3428,8 @@ function App:BuildSection(id)
 	s.stack = UI.Stack(s.scroll.child, width, self.T, { cards = true })
 	s.stack.app, s.stack.section = self, id
 	self.searchBySection[id] = {}
+	-- the app's banner tops its first page in its own window (in the /edb home, the home's page shows it instead)
+	if self.spec.banner and id == self:NavOrder()[1] then s.stack:Banner(self.spec.banner) end
 	s.build(s.stack, self, s)
 	s.scroll.UpdateBar()
 	s.searchFailed = nil
@@ -5782,6 +5869,8 @@ end
 --       badge = fn() -> short text,                 -- the nav row's quiet badge, only when there is something to say
 --       rows = { { label, value = text or fn, icon, desc, onClick = fn, shown = fn } } or fn() -> rows (3-6),
 --       primary = { label, onClick = fn },          -- the one gold button
+--       banner = "Interface\\AddOns\\...\\XBanner",   -- a 4:1 picture behind the page's header (EverlookUI 25;
+--                                                     default: its app's spec.banner)
 --       open = fn,                                  -- "Open <title>": the addon's own window (default: its slash)
 --       settings = fn }                             -- "Settings": the addon's own settings
 --   UI.HomePageOf(folder), UI.OnHomePage(fn)        the page (registered, or one made from its app); listen for new ones
@@ -5948,12 +6037,16 @@ function UI.HomePageOf(folder)
 		merged.icon = merged.icon or fam.icon
 		merged.what = merged.what or fam.what
 		merged.slash = merged.slash or fam.slash
+		if merged.banner == nil then
+			local a = appOf(folder)
+			merged.banner = a and a.spec and a.spec.banner or nil
+		end
 		if not merged.open and fam.slash then merged.open = function() UI.RunSlash(fam.slash, "") end end
 		return merged
 	end
 	local app = appOf(folder)
 	local page = { addon = folder, title = fam.short or (app and app.name) or folder, icon = fam.icon, what = fam.what,
-		slash = fam.slash or (app and app.slash), made = true }
+		slash = fam.slash or (app and app.slash), made = true, banner = app and app.spec and app.spec.banner or nil }
 	if app then
 		local rows = {}
 		for _, id in ipairs(app:NavOrder()) do
@@ -6013,6 +6106,7 @@ UI.HomeValue = homeValue
 
 local HOME_ROW_H, HOME_MAX_ROWS = 34, 8
 local HOME_TAB_H = 30
+local HOME_BANNER_H = 104 -- the banner behind a page's header in the home: low, so the page keeps its room
 
 -- A tab strip (EverlookUI 23): the home's addon pages and its Dungeons use the same one. UI.TabStrip(parent, T) is the
 -- strip (HOME_TAB_H high, a thin accent line under it); UI.Tab(strip, T, onClick) one tab: b.label, b.value (a quiet
@@ -6139,6 +6233,15 @@ function UI.HomeView(parent, opts)
 		wash:SetVertexColor(ac[1], ac[2], ac[3], 0.03)
 	end
 	v.wash = wash
+
+	-- the addon's banner (EverlookUI 25): across the top, the header drawn over its left side on a soft dark scrim
+	local backdrop = UI.BannerBackdrop(v, HOME_BANNER_H, T)
+	v.banner = backdrop.tex
+	v.bannerH = 0
+	function v:SetBanner(path)
+		self.bannerH = backdrop:Set(path)
+		wash:SetShown(not path)
+	end
 
 	-- the tabs: one strip, the same for every addon; a thin accent line under it
 	local strip = UI.TabStrip(v, T)
@@ -6365,8 +6468,17 @@ function UI.HomeView(parent, opts)
 
 	-- lays out the header, the tabs and either what's drawn or the list of rows with the gold button
 	local function layout(rowList, primaryDef, linkDefs, statusText, tabDefs)
+		-- over a banner the status line keeps to the banner's darker left side
+		status:ClearAllPoints()
+		status:SetPoint("TOPLEFT", 38, -36)
+		if v.bannerH > 0 then
+			status:SetPoint("RIGHT", v, "LEFT", math.max(200, math.floor((v:GetWidth() or 600) * 0.5)), 0)
+		else
+			status:SetPoint("RIGHT", v, "RIGHT", -10, 0)
+		end
 		status:SetText(statusText or "")
 		local y = 36 + ((statusText and statusText ~= "") and (math.ceil(status:GetStringHeight() or 14) + 12) or 4)
+		if v.bannerH > 0 then y = math.max(y, v.bannerH + 8) end
 		v.tabDefs = tabDefs or {}
 		local hosted = v.hosted
 		-- tabs
@@ -6476,6 +6588,7 @@ function UI.HomeView(parent, opts)
 	end
 
 	local function head(e, page, dim)
+		v:SetBanner(not dim and page and page.banner or nil)
 		local color = UI.FamilyColor(e.folder, T)
 		UI.SetIcon(icon, (page and page.icon) or e.icon or "puzzle")
 		icon:SetVertexColor(rgba(dim and T.muted or color))
