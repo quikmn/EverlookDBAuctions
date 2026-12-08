@@ -689,6 +689,7 @@ local function make(parent)
   if F then return F end
   local f = UI.own(CreateFrame("Frame", "EverlookAuctionsUpgrades", parent))
   f:EnableMouse(true)
+  UI.dragsWindow(f)   -- its empty space moves the window or page it is in (never the auction house)
   UI.place(f, "upgrades")
   -- opaque: the Buy panel's search row (Filter, Search) sits under this one and mustn't show through
   UI.panel(f, { T.bg[1], T.bg[2], T.bg[3], 1 }, T.edge)
@@ -724,6 +725,7 @@ local function make(parent)
   f.headHit:SetPoint("RIGHT", f, "RIGHT", -10, 0)
   f.headHit:SetHeight(20)
   f.headHit:EnableMouse(true)
+  UI.dragsWindow(f.headHit)   -- the status line moves the window like the empty space around it
   f.headHit:SetScript("OnEnter", function(self)
     if not V.headTip or #V.headTip == 0 then return end
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
@@ -1131,12 +1133,15 @@ local function makeWindow()
   end)
   UI.panel(w, T.bg, T.edgeHi)
   if UI.shadow then UI.shadow(w) end
-  local title = UI.text(w, "title")
-  title:SetPoint("TOPLEFT", 12, -8)
-  title:SetText("EverlookDB Auctions · Gear upgrades from the last scan")
-  local close = UI.button(w, "Close", 60, 18, "small")
-  close:SetPoint("TOPRIGHT", -6, -4)
-  close:SetScript("OnClick", function() w:Hide() end)
+  -- the title bar: the name, close; the view sits under it (V.openWindow)
+  if not (UI.titleBar and UI.titleBar(w, { title = "Gear upgrades", icon = "sword", sub = "from the last scan", place = PLACE, iconColor = PLACE })) then
+    local title = UI.text(w, "title")
+    title:SetPoint("TOPLEFT", 12, -8)
+    title:SetText("Gear upgrades from the last scan")
+    local close = UI.button(w, "Close", 60, 18, "small")
+    close:SetPoint("TOPRIGHT", -6, -4)
+    close:SetScript("OnClick", function() w:Hide() end)
+  end
   local EUI = LibStub and LibStub("EverlookUI-1", true)
   if EUI and EUI.CloseOnEscape then EUI.CloseOnEscape(w) end   -- Escape closes it (never UISpecialFrames)
   local d = U.db()
@@ -1167,7 +1172,7 @@ end
 function V.openWindow()
   if ns.hub and ns.hub.open("gear") then return end
   local w = makeWindow()
-  local f = place(w, false)
+  local f = place(w, false, type(rawget(w, "titleBar")) == "table" and math.floor(w.titleBar:GetHeight() + 1.5) or 26)
   w:Show()
   f:Show()
   V.refresh()

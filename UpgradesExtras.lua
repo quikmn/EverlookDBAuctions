@@ -214,14 +214,19 @@ function ns.upAsk()
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
   UI.place(f, "upgrades")
   UI.panel(f, T.bg, T.edgeHi)
-  UI.placeEdge(f, T.places.upgrades)
   if UI.shadow then UI.shadow(f) end
-  local head = UI.text(f, "title")
-  head:SetPoint("TOPLEFT", 14, -14)
-  head:SetText("Which spec or build do you gear for?")
-  head:SetTextColor(unpack(T.places.upgrades))
+  -- the question in the title bar (close: ask again next time, like Not now without the answer); the note under it
+  local bar = UI.titleBar and UI.titleBar(f, { title = "Which spec or build do you gear for?", icon = "sword",
+    place = T.places.upgrades, iconColor = T.places.upgrades })
+  if not bar then
+    UI.placeEdge(f, T.places.upgrades)
+    local head = UI.text(f, "title")
+    head:SetPoint("TOPLEFT", 14, -10)
+    head:SetText("Which spec or build do you gear for?")
+    head:SetTextColor(unpack(T.places.upgrades))
+  end
   local body = UI.text(f, "dim")
-  body:SetPoint("TOPLEFT", 14, -34)
+  body:SetPoint("TOPLEFT", 14, -35)
   body:SetWidth(332)
   body:SetWordWrap(true)
   body:SetText("Gear upgrades compare items with what you wear, for the specs you tick. Not sure yet? Tick more than one.")

@@ -440,7 +440,7 @@ local function layoutNow()
   local mini = w < MINI_W   -- narrower still: no title, short tabs
   local mode = B.mode or "bought"
   local L = { w = w, compact = compact, mini = mini, wide = wide, looted = mode == "looted", results = mode == "results",
-    craftW = wide and 170 or CRAFT_W, totalW = mini and 80 or TOTAL_W, top = compact and 84 or 104 }
+    craftW = wide and 170 or CRAFT_W, totalW = mini and 80 or TOTAL_W, top = compact and 74 or 94 }
   -- Columns by what matters most in each view, each only while item names keep NAME_MIN of room: in Looted where it
   -- came from, and nothing else (how many goes with the name, the total says what it is worth); elsewhere how many,
   -- then each, then the craft cost. The full date last.
@@ -800,12 +800,12 @@ local function makeFrame()
     B.render()
   end)
   EUI.WindowChrome(f, T)
-  f.closeButton = EUI.CloseButton(f, T)
 
-  -- header: icon, title, the two views, the settings
+  -- header: icon, title, the views, the settings. As a window of its own the title bar has the name, the gear and
+  -- close, and the views sit in it after the name; in the main window's page (B.dock) the page's own title row.
   f.icon = f:CreateTexture(nil, "ARTWORK")
   f.icon:SetSize(18, 18)
-  f.icon:SetPoint("TOPLEFT", 20, -20)
+  f.icon:SetPoint("TOPLEFT", 20, -10)
   if EUI.SetIcon(f.icon, "coins") then f.icon:SetVertexColor(rgba(T.accent)) end
   f.title = text(f, T.fontHuge, T.text)
   f.title:SetPoint("LEFT", f.icon, "RIGHT", 8, 0)
@@ -854,13 +854,16 @@ local function makeFrame()
     GameTooltip:Show()
   end)
   f.gear:SetScript("OnLeave", function(self) self.icon:SetVertexColor(rgba(T.muted)); GameTooltip:Hide() end)
+  local bar = UI.titleBar(f, { title = "AH log", icon = "coins", gearTip = "AH log settings", gearDesc = "Opacity, rows shown, what is logged.",
+    onGear = function() if ns.app then ns.app:Open("ahlog") end end })
+  if not bar then f.closeButton = EUI.CloseButton(f, T) end
   f.sub = text(f, T.font - 1, T.muted)
-  f.sub:SetPoint("TOPLEFT", 20, -48)
+  f.sub:SetPoint("TOPLEFT", 20, -38)
   f.sub:SetPoint("RIGHT", -20, 0)
 
   -- toolbar: search, marked only, clear marks
   f.search = EUI.EditBox(f, 220, 26)
-  f.search:SetPoint("TOPLEFT", 20, -68)
+  f.search:SetPoint("TOPLEFT", 20, -58)
   f.search.hint = text(f.search, T.font, T.muted)
   f.search.hint:SetPoint("LEFT", 8, 0)
   f.search.hint:SetText("Search items")
@@ -884,7 +887,7 @@ local function makeFrame()
     B.render()
   end, 110)
   f.clear:SetHeight(24)
-  f.clear:SetPoint("TOPRIGHT", -20, -69)
+  f.clear:SetPoint("TOPRIGHT", -20, -59)
   -- Income: the period, open auctions only, and the summary card
   f.periods = {}
   for i, pr in ipairs(B.PERIODS) do
@@ -916,7 +919,7 @@ local function makeFrame()
 
   -- the list card: column heads, rows, then the sum and where you are
   f.list = card(f)
-  f.list:SetPoint("TOPLEFT", 16, -104)
+  f.list:SetPoint("TOPLEFT", 16, -94)
   f.list:SetPoint("RIGHT", -16, 0)
   local head = CreateFrame("Frame", nil, f.list)
   head:SetHeight(16)
@@ -2001,21 +2004,30 @@ function renderOnce()
   f:SetWidth(L.w)
   f.sub:SetShown(not L.compact)
   f.search:ClearAllPoints()
-  f.search:SetPoint("TOPLEFT", 20, L.compact and -48 or -68)
+  f.search:SetPoint("TOPLEFT", 20, L.compact and -38 or -58)
   f.search:SetWidth(L.mini and (side and (L.w - 40) or 140) or (L.compact and 150 or 220))
   f.clear:ClearAllPoints()
-  f.clear:SetPoint("TOPRIGHT", -20, L.compact and -49 or -69)
+  f.clear:SetPoint("TOPRIGHT", -20, L.compact and -39 or -59)
   f.list:ClearAllPoints()
   f.list:SetPoint("TOPLEFT", 16, -L.top)
   f.list:SetPoint("RIGHT", -16, 0)
-  -- narrow: smaller tabs closer together, so the gear and close button keep their room
-  f.title:SetShown(not L.mini)
+  -- narrow: smaller tabs closer together, so the gear and close button keep their room. A window of its own: the
+  -- views in the title bar after its name; in the main window's page: after the page's title.
+  local bar = type(rawget(f, "titleBar")) == "table" and f.titleBar or nil
+  local inBar = bar ~= nil and not B.docked
+  if bar then bar:SetShown(inBar) end
+  f.icon:SetShown(not inBar)
+  f.gear:SetShown(not inBar)
+  f.title:SetShown(not inBar and not L.mini)
   for i, b in ipairs(f.tabs) do
+    if b:GetParent() ~= (inBar and bar or f) then b:SetParent(inBar and bar or f) end
+    b:SetHeight(inBar and 22 or 26)
     b:SetWidth(L.mini and 54 or (L.compact and 62 or 84))
     b.label:SetText(L.mini and b.short or b.full)
     b:ClearAllPoints()
     if i == 1 then
-      if L.mini then b:SetPoint("LEFT", f.icon, "RIGHT", 8, 0) else b:SetPoint("LEFT", f.title, "RIGHT", L.compact and 10 or 18, 0) end
+      if inBar then b:SetPoint("LEFT", bar.title, "RIGHT", L.compact and 8 or 14, 0)
+      elseif L.mini then b:SetPoint("LEFT", f.icon, "RIGHT", 8, 0) else b:SetPoint("LEFT", f.title, "RIGHT", L.compact and 10 or 18, 0) end
     else b:SetPoint("LEFT", f.tabs[i - 1], "RIGHT", L.compact and 2 or 4, 0) end
   end
   f.totalHead:SetWidth(L.totalW)
@@ -2043,7 +2055,7 @@ function renderOnce()
     b:SetShown(income or results)
     b:SetWidth(chipW)
     b:ClearAllPoints()
-    if i == #f.periods then b:SetPoint("TOPRIGHT", -20, L.compact and -49 or -69)
+    if i == #f.periods then b:SetPoint("TOPRIGHT", -20, L.compact and -39 or -59)
     else b:SetPoint("RIGHT", f.periods[i + 1], "LEFT", -4, 0) end
     b.label:SetText(L.mini and (b.period == "today" and "Day" or b.period == "week" and "7d" or b.period == "month" and "30d" or "All") or B.PERIODS[i][2])
     b:SetOn(b.period == per)
@@ -2126,7 +2138,7 @@ function B.dock(holder)
   ns.hub.dock(f, holder)
   B.docked = holder
   f.gear:ClearAllPoints()
-  f.gear:SetPoint("TOPRIGHT", -14, -10)
+  f.gear:SetPoint("TOPRIGHT", -14, -7)
   f:Show()
   B.render()
 end

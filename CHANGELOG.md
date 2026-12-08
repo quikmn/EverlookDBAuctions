@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Every window has the same slim title bar: drag it, or any empty space, to move the window; the gear and close sit on the right. The main window's pages start a little higher, with no wasted room at the top.
+
 ## v0.40.0 (2026-12-08)
 - Has its own page in the EverlookDB window (/edb): how fresh your prices are, and Gold and income, Looted today, Gear upgrades, Crafting profit, Deals and Shopping lists in one click, with Search prices right there.
 

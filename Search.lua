@@ -1897,6 +1897,7 @@ local function makeGuide(f)
   g:SetFrameLevel(f:GetFrameLevel() + 20)
   UI.panel(g, T.bg, T.bg)
   g:EnableMouse(true)
+  UI.dragsWindow(g)
   g:Hide()
 
   -- scrolls with the mouse wheel or the scroll bar on the right (drag it, or click above or below the thumb)
@@ -2101,22 +2102,19 @@ local function makeHost()
   if EUI and EUI.WindowChrome and theme then
     h.eluiTheme = theme
     EUI.WindowChrome(h, theme)
-    if EUI.CloseButton then EUI.CloseButton(h, theme) end
   else
     UI.panel(h, T.bg, T.edge)
   end
-  h.icon = h:CreateTexture(nil, "ARTWORK")
-  h.icon:SetSize(16, 16)
-  h.icon:SetPoint("TOPLEFT", 18, -16)
-  if EUI and EUI.SetIcon and EUI.SetIcon(h.icon, "search") then h.icon:SetVertexColor(T.accent[1], T.accent[2], T.accent[3]) end
-  h.title = UI.text(h, "text")
-  h.title:SetPoint("LEFT", h.icon, "RIGHT", 8, 0)
-  h.title:SetText("Prices")
-  h.hint = UI.text(h, "dim")
-  h.hint:SetPoint("LEFT", h.title, "RIGHT", 10, 0)
-  h.hint:SetText("drag this bar to move the window")
+  -- the title bar: the name, close; dragging it (or any empty edge) moves the window
+  local bar = UI.titleBar and UI.titleBar(h, { title = "Prices", icon = "search" })
+  if not bar then
+    h.title = UI.text(h, "text")
+    h.title:SetPoint("TOPLEFT", 18, -9)
+    h.title:SetText("Prices")
+    if EUI and EUI.CloseButton and theme then EUI.CloseButton(h, theme) end
+  end
   h.area = CreateFrame("Frame", nil, h)
-  h.area:SetPoint("TOPLEFT", 10, -42)
+  h.area:SetPoint("TOPLEFT", 10, -((EUI and EUI.TITLEBAR_H or 28) + 4))
   h.area:SetPoint("BOTTOMRIGHT", -10, 12)
   h:SetScript("OnHide", function() if Q.frame and Q.away and not Q.inHub then Q.frame:Hide() end end)
   if EUI and EUI.CloseOnEscape then EUI.CloseOnEscape(h) end   -- Escape closes it (never UISpecialFrames)
@@ -2167,6 +2165,7 @@ local function makeResults(where)
   UI.panel(f, T.bg, T.edge)   -- the blue edge: you are in Advanced search
   UI.placeEdge(f, PLACE)
   f:EnableMouse(true)
+  UI.dragsWindow(f)   -- its empty space moves the window it is in (never the auction house)
   f:SetScript("OnShow", function()
     if not Q.away then blizzardList(false); blizzardSearch(false) end
     modeButton()

@@ -50,8 +50,12 @@
 --
 -- The home (EverlookUI 19, 20): UI.Family lists every EverlookDB addon, UI.AddonState says which are installed, and
 -- UI.RegisterHomePage hands an addon's page (status line, one-click rows, one gold button) to the /edb window.
+--
+-- The title bar (EverlookUI 23): every window of ours has the same thin strip across its top (UI.TitleBar): its icon
+-- and name on the left, gear and close on the right; it drags the window. App windows and dialogs get it themselves;
+-- an addon's own windows call UI.TitleBar(frame, { title, icon, onGear }) and start their content UI.TITLEBAR_H down.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 22
+local MAJOR, MINOR = "EverlookUI-1", 23
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -514,39 +518,239 @@ local function WindowChrome(f, T)
 end
 UI.WindowChrome = WindowChrome
 
--- The close button in a window's top right corner (an X icon, lit on hover).
-local function CloseButton(f, T)
-	local close = CreateFrame("Button", nil, f)
-	close:SetSize(24, 24)
-	close:SetPoint("TOPRIGHT", -10, -10)
-	local hl = U.Round(close, 4, "BACKGROUND")
-	hl:SetAllPoints(close)
+-- A small square icon button (the title bar's gear and close): the icon muted, lit on hover, a tooltip (b.tip,
+-- b.tipBody). fallback: the text shown when the icon texture is missing.
+function UI.IconButton(parent, icon, tip, onClick, size, fallback)
+	local T = ThemeOf(parent)
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(size or 22, size or 22)
+	local hl = U.Round(b, 4, "BACKGROUND")
+	hl:SetAllPoints(b)
 	hl:SetVertexColor(rgba(T.surfaceHi))
 	hl:Hide()
-	local icon = close:CreateTexture(nil, "ARTWORK")
-	icon:SetSize(10, 10)
-	icon:SetPoint("CENTER")
+	b.hl = hl
+	local tex = b:CreateTexture(nil, "ARTWORK")
+	local small = icon == "close"
+	tex:SetSize(small and 10 or 13, small and 10 or 13)
+	tex:SetPoint("CENTER")
+	b.icon = tex
 	local x
-	if UI.SetIcon(icon, "close") then
-		icon:SetVertexColor(rgba(T.muted))
+	if UI.SetIcon(tex, icon) then
+		tex:SetVertexColor(rgba(T.muted))
 	else
-		x = Text(close, T.fontTitle, T.muted)
+		x = Text(b, T.fontTitle, T.muted)
 		x:SetPoint("CENTER")
-		x:SetText("x")
+		x:SetText(fallback or "x")
+		b.text = x
 	end
-	close:SetScript("OnEnter", function()
+	b:SetScript("OnEnter", function(self)
 		hl:Show()
-		if x then x:SetTextColor(rgba(T.text)) else icon:SetVertexColor(rgba(T.text)) end
+		if x then x:SetTextColor(rgba(T.text)) else tex:SetVertexColor(rgba(T.text)) end
+		if self.tip then
+			GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+			GameTooltip:AddLine(self.tip, 1, 1, 1)
+			if self.tipBody then GameTooltip:AddLine(self.tipBody, nil, nil, nil, true) end
+			GameTooltip:Show()
+		end
 	end)
-	close:SetScript("OnLeave", function()
+	b:SetScript("OnLeave", function(self)
 		hl:Hide()
-		if x then x:SetTextColor(rgba(T.muted)) else icon:SetVertexColor(rgba(T.muted)) end
+		if x then x:SetTextColor(rgba(T.muted)) else tex:SetVertexColor(rgba(T.muted)) end
+		if self.tip then GameTooltip:Hide() end
 	end)
-	close:SetScript("OnClick", function() f:Hide() end)
+	b:SetScript("OnClick", function(self, ...)
+		if self.tip then GameTooltip:Hide() end
+		if onClick then onClick(self, ...) end
+	end)
+	b.tip = tip
+	return b
+end
+
+-- The close button in a window's top right corner (an X icon, lit on hover). parent: default the window (the title
+-- bar passes itself).
+local function CloseButton(f, T, parent)
+	local close = UI.IconButton(parent or f, "close", nil, function() f:Hide() end, 24)
+	if not parent then close:SetPoint("TOPRIGHT", -10, -10) end
 	f.eluiClose = close -- (EverlookUI 22) a hosted window hides it
 	return close
 end
 UI.CloseButton = CloseButton
+
+------------------------------------------------------------------------
+-- The title bar (EverlookUI 23): the same thin strip across the top of every window of ours, like a desktop window's.
+-- A shade darker than the window, the window's icon and name on the left, a gear (when the window has settings) and
+-- close on the right; dragging it moves the window (through the window's own drag scripts, so it saves its place).
+-- A window drawn inside the /edb home hides it (the home's bar is the one) and its content moves up into its place.
+--   local bar = UI.TitleBar(f, { title = "Crafting", icon = "hammer", onGear = fn, gearTip = "Settings",
+--                                onClose = fn, sub = "a muted line after the name", tip = "hover text", app = app })
+--   bar:SetTitle(text), bar:SetSub(text), bar:AddLeft(frame) (after the name), bar:AddRight(frame) (left of the gear)
+--   f.titleBar = bar; f.title = bar.title (unless f.title was set); f.eluiClose = bar.close; f.eluiGear = bar.gear
+-- The window's own content starts UI.TITLEBAR_H from its top. The back link (UI.ShowBack) sits after the name.
+-- Call it after the window's own drag scripts are set (or set them later: the bar calls whatever is there).
+------------------------------------------------------------------------
+local TITLEBAR_H = 28
+UI.TITLEBAR_H = TITLEBAR_H
+
+-- The height of a window's own title bar (0 without one): a hosted window's content moves up into its place.
+local function barHeight(f)
+	local bar = rawget(f, "titleBar")
+	return (type(bar) == "table" and bar.GetHeight) and math.floor((bar:GetHeight() or 0) + 1.5) or 0
+end
+
+local function fsWidth(fs)
+	return (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
+end
+
+local TitleBar = {}
+
+function UI.TitleBar(f, opts)
+	opts = opts or {}
+	if f.titleBar then return f.titleBar end
+	local T = ThemeOf(f)
+	local bar = CreateFrame("Frame", nil, f)
+	for k, fn in pairs(TitleBar) do bar[k] = fn end
+	bar.eluiTheme = T
+	bar.window = f
+	bar:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+	bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
+	bar:SetHeight(TITLEBAR_H - 1)
+	bar:SetFrameLevel((f:GetFrameLevel() or 0) + 10)
+	-- a shade darker than the window, round at the top like the window; a line under it
+	bar.bg = U.Round(bar, 7, "BACKGROUND", 1, { tl = true, tr = true })
+	bar.bg:SetAllPoints(bar)
+	bar.bg:SetVertexColor(rgba(T.sidebar))
+	bar.line = U.Solid(bar, "BORDER", rgba(T.border))
+	bar.line:SetHeight(1)
+	bar.line:SetPoint("BOTTOMLEFT", 0, 0)
+	bar.line:SetPoint("BOTTOMRIGHT", 0, 0)
+	-- the window's thin accent line stays on top of it
+	if f.accentLine then
+		local a = f.accentLine
+		local accent = U.Solid(bar, "ARTWORK", rgba(T.accent))
+		accent:SetHeight(2)
+		accent:SetPoint("TOPLEFT", bar, "TOPLEFT", 7, 0)
+		accent:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -7, 0)
+		a:Hide()
+		bar.accent = accent
+	end
+	UI.DragHandle(bar)
+
+	-- left: icon and name (and an optional muted line)
+	local x = 10
+	if opts.app and opts.app.MakeAppIcon then
+		bar.iconFrame = opts.app:MakeAppIcon(bar, 16)
+		bar.iconFrame:SetPoint("LEFT", bar, "LEFT", x, 0)
+		bar.icon = bar.iconFrame.texture
+		x = x + 16 + 8
+	elseif opts.icon ~= false then
+		local icon = bar:CreateTexture(nil, "ARTWORK")
+		icon:SetSize(14, 14)
+		icon:SetPoint("LEFT", bar, "LEFT", x, 0)
+		local name = opts.icon or "puzzle"
+		if UI.SetIcon(icon, name) then
+			if UI.IsIconName(name) then icon:SetVertexColor(rgba(opts.iconColor or T.accent)) end
+			x = x + 14 + 8
+		else
+			icon:Hide()
+		end
+		bar.icon = icon
+	end
+	bar.left0 = x
+	local title = Text(bar, T.font + 1, T.text)
+	title:SetWordWrap(false)
+	title:SetText(opts.title or "")
+	bar.title = title
+	local sub = Text(bar, T.fontSmall, T.muted)
+	sub:SetWordWrap(false)
+	sub:SetText(opts.sub or "")
+	bar.sub = sub
+	bar.lefts = {}
+
+	-- right: close, gear, then the window's own controls
+	bar.close = CloseButton(f, T, bar)
+	bar.close:SetSize(22, 22)
+	bar.close:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
+	bar.close.tip = CLOSE or "Close"
+	if opts.onClose then bar.close:SetScript("OnClick", function() GameTooltip:Hide(); opts.onClose() end) end
+	local rightEdge = bar.close
+	if opts.onGear then
+		bar.gear = UI.IconButton(bar, "gear", opts.gearTip or "Settings", function() opts.onGear() end, 22)
+		bar.gear.tipBody = opts.gearDesc
+		bar.gear:SetPoint("RIGHT", bar.close, "LEFT", -2, 0)
+		rightEdge = bar.gear
+		f.eluiGear = bar.gear
+	end
+	bar.rightEdge = rightEdge
+	bar.rights = {}
+	if opts.tip then
+		local hover = CreateFrame("Frame", nil, bar)
+		hover:SetPoint("LEFT", bar, "LEFT", 4, 0)
+		hover:SetPoint("RIGHT", title, "RIGHT", 4, 0)
+		hover:SetHeight(TITLEBAR_H - 4)
+		Tooltip(hover, opts.title, opts.tip)
+		UI.DragHandle(hover) -- the name moves the window like the rest of the bar
+		bar.hover = hover
+	end
+	f.titleBar = bar
+	if type(f.title) ~= "table" then f.title = title end
+	bar:SetScript("OnSizeChanged", function(self) self:Layout() end)
+	bar:SetScript("OnShow", function(self) self:Layout() end)
+	bar:Layout()
+	return bar
+end
+
+function TitleBar.SetTitle(self, text) self.title:SetText(text or ""); self:Layout() end
+function TitleBar.SetSub(self, text) self.sub:SetText(text or ""); self:Layout() end
+function TitleBar.AddLeft(self, frame)
+	frame:SetParent(self)
+	self.lefts[#self.lefts + 1] = frame
+	self:Layout()
+	return frame
+end
+function TitleBar.AddRight(self, frame, gap)
+	frame:SetParent(self)
+	frame:ClearAllPoints()
+	local prev = self.rights[#self.rights] or self.rightEdge
+	frame:SetPoint("RIGHT", prev, "LEFT", -(gap or 4), 0)
+	self.rights[#self.rights + 1] = frame
+	self:Layout()
+	return frame
+end
+-- the name, the back link, the window's own left pieces and the muted line, one after another; never under the
+-- buttons on the right
+function TitleBar.Layout(self)
+	local title = self.title
+	title:ClearAllPoints()
+	title:SetPoint("LEFT", self, "LEFT", self.left0 or 10, 0)
+	local edge = self.rights[#self.rights] or self.rightEdge
+	local room = 10000
+	local l, el = self:GetLeft(), edge and edge:GetLeft()
+	if l and el and el - l - (self.left0 or 10) - 8 >= 40 then room = el - l - (self.left0 or 10) - 8 end
+	local tw = math.min(room, math.ceil(fsWidth(title)) + 2)
+	title:SetWidth(tw)
+	local used = tw
+	local prev, gap = title, 12
+	local back = self.back
+	if back and back:IsShown() then
+		back:ClearAllPoints()
+		back:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+		prev = back
+		used = used + gap + (back:GetWidth() or 0)
+	end
+	for _, fr in ipairs(self.lefts) do
+		if fr:IsShown() then
+			fr:ClearAllPoints()
+			fr:SetPoint("LEFT", prev, "RIGHT", gap, 0)
+			prev = fr
+			used = used + gap + (fr:GetWidth() or 0)
+		end
+	end
+	self.sub:ClearAllPoints()
+	self.sub:SetPoint("LEFT", prev, "RIGHT", gap, -1)
+	local sw = math.max(1, math.min(math.ceil(fsWidth(self.sub)) + 2, room - used - gap))
+	self.sub:SetWidth(sw)
+	self.sub:SetShown(sw > 24 and (self.sub:GetText() or "") ~= "")
+end
 
 -- Escape closes `frame` through its own key handler. Not UISpecialFrames: Blizzard walks that list when
 -- Escape closes its own windows, and an entry written by an addon taints the walk (secret-value errors
@@ -3695,6 +3899,11 @@ function App:CreateWindow()
 	UI.RegisterWindow(f, { app = self })
 	W = math.floor((f:GetWidth() or W) + 0.5) -- a size the player gave it last time
 	WindowChrome(f, T)
+	-- the title bar (EverlookUI 23): the addon's icon and name, close; the tagline when you point at the name
+	local bar = UI.TitleBar(f, { app = self, title = self.name, tip = spec.tagline })
+	f.appIcon, f.logo = bar.iconFrame, bar.title
+	f.tagline = spec.tagline
+	f.nameHandle = bar.hover
 
 	-- the page area (its top is set below, under the header); the search results live in it too
 	local CL, top = sidebar and (SIDE + 1 + 20) or 16, HEADER_H
@@ -3704,10 +3913,10 @@ function App:CreateWindow()
 	local tools = {}
 	if sidebar then
 		local side = CreateFrame("Frame", nil, f)
-		side:SetPoint("TOPLEFT", 1, -1)
+		side:SetPoint("TOPLEFT", 1, -TITLEBAR_H)
 		side:SetPoint("BOTTOMLEFT", 1, 1)
 		side:SetWidth(SIDE)
-		local sbg = U.Round(side, 7, "BACKGROUND", 2, { tl = true, bl = true })
+		local sbg = U.Round(side, 7, "BACKGROUND", 2, { bl = true })
 		sbg:SetAllPoints(side)
 		sbg:SetVertexColor(rgba(T.sidebar))
 		local sideLine = U.Solid(side, "BORDER", rgba(T.border))
@@ -3716,60 +3925,24 @@ function App:CreateWindow()
 		sideLine:SetPoint("BOTTOMRIGHT")
 		f.sidebar = side
 
-		-- the addon: icon, name (shrinks until its longest word fits, may take two lines), subtitle
-		local icon = self:MakeAppIcon(side, 24)
-		icon:SetPoint("TOPLEFT", 12, -18)
-		f.appIcon = icon
-		local room = SIDE - 44 - 8
-		local logo = Text(side, T.fontTitle + 1, T.text)
-		logo:SetPoint("TOPLEFT", 44, -17)
-		logo:SetWidth(room)
-		local font, size, flags = logo:GetFont()
-		if font and size then
-			local widest = 0
-			for word in tostring(self.name):gmatch("%S+") do
-				logo:SetText(word)
-				widest = math.max(widest, StringWidth(logo))
-			end
-			if widest > room then logo:SetFont(font, math.max(11, math.floor(size * room / widest)), flags) end
-		end
-		logo:SetText(self.name)
-		f.logo = logo
-		local sub = Text(side, T.fontSmall, T.muted)
-		sub:SetPoint("TOPLEFT", logo, "BOTTOMLEFT", 0, -3)
-		sub:SetWidth(room)
-		sub:SetWordWrap(false)
-		sub:SetText(spec.subtitle or "Settings")
-		f.subtitle = sub
-		f.tagline = spec.tagline
-		if spec.tagline then
-			local hover = CreateFrame("Frame", nil, side)
-			hover:SetPoint("TOPLEFT", 8, -10)
-			hover:SetPoint("RIGHT", -8, 0)
-			hover:SetHeight(48)
-			Tooltip(hover, self.name, spec.tagline)
-			UI.DragHandle(hover) -- the name block moves the window like the rest of its empty space
-			f.nameHandle = hover
-		end
-		local headBottom = math.max(18 + 24, 17 + math.ceil(logo:GetStringHeight() or 16) + 3 + 12)
-
-		-- the search box under it, or top centre over the page (spec.searchTop)
+		-- the search box at the top of the sidebar, or in the title bar over the page (spec.searchTop)
 		local navTop
 		if spec.searchTop then
-			local topBar = CreateFrame("Frame", nil, f)
-			topBar:SetPoint("TOPLEFT", f, "TOPLEFT", SIDE + 1, 0)
-			topBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
-			topBar:SetHeight(TOPBAR_H)
+			local topBar = CreateFrame("Frame", nil, bar)
+			topBar:SetPoint("TOPLEFT", bar, "TOPLEFT", SIDE, 0)
+			topBar:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -56, 0)
+			UI.DragHandle(topBar)
 			local box = self:CreateSearch(f, TOPSEARCH_W, topBar)
-			box:SetPoint("TOP", topBar, "TOP", 0, -14)
+			box:SetHeight(22)
+			box:SetPoint("CENTER", topBar, "CENTER", 28, 0)
 			f.topBar = topBar
-			f.headerOffset = TOPBAR_H
-			navTop = headBottom + 18
+			navTop = 12
 		else
 			local box = self:CreateSearch(f, SIDE - 24, side)
-			box:SetPoint("TOPLEFT", f, "TOPLEFT", 13, -(headBottom + 14))
-			navTop = headBottom + 14 + 26 + 14
+			box:SetPoint("TOPLEFT", side, "TOPLEFT", 12, -12)
+			navTop = 12 + 26 + 12
 		end
+		f.headerOffset = TITLEBAR_H - 10
 
 		-- the pages, group by group; a titled group under a small heading (EverlookUI 13). They sit in a scroll area
 		-- between the search and the tools (EverlookUI 17), so a long list scrolls instead of making the window tall.
@@ -3859,7 +4032,7 @@ function App:CreateWindow()
 		navScroll:SetScript("OnShow", navUpdate)
 		f.navUpdate = navUpdate
 		-- never so short that fewer than about four pages show
-		local need = math.ceil(navTop + 4 * 32 + 30 + #tools * 26 + 18)
+		local need = math.ceil(TITLEBAR_H + navTop + 4 * 32 + 30 + #tools * 26 + 18)
 		if need > MIN_H then
 			if f.SetResizeBounds then f:SetResizeBounds(W, need) elseif f.SetMinResize then f:SetMinResize(W, need) end
 		end
@@ -3873,27 +4046,15 @@ function App:CreateWindow()
 		f.pageDesc:SetPoint("TOPLEFT", f.pageTitle, "BOTTOMLEFT", 0, -6)
 		top = HEADER_H + (f.headerOffset or 0)
 	else
-		-- one page: icon, name and "v1.0 · /cmd" in a title row, the search box on its right, the tagline under it
-		local icon = self:MakeAppIcon(f, 28)
-		icon:SetPoint("TOPLEFT", 16, -16)
-		f.appIcon = icon
+		-- one page: "v1.0 · /cmd" after the name in the title bar, the search box at its right end, the tagline under it
 		local boxW = 200
-		local title = Text(f, T.fontTitle + 2, T.text)
-		title:SetPoint("TOPLEFT", 54, -16)
-		title:SetWordWrap(false)
-		title:SetText(self.name)
-		f.logo = title
-		local meta = Text(f, T.fontSmall, T.muted)
-		meta:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
-		meta:SetWordWrap(false)
-		meta:SetText(self:VersionLine())
+		local meta = bar.sub
+		bar:SetSub(self:VersionLine())
 		f.versionText = meta
-		local nameRoom = W - 54 - 44 - boxW - 16
-		title:SetWidth(math.min(nameRoom, math.ceil(StringWidth(title)) + 2))
-		local box = self:CreateSearch(f, boxW)
-		box:SetPoint("TOPRIGHT", f, "TOPRIGHT", -44, -15)
-		top = 58
-		f.tagline = spec.tagline
+		local box = self:CreateSearch(f, boxW, bar)
+		box:SetHeight(22)
+		bar:AddRight(box, 8)
+		top = TITLEBAR_H + 10
 		if spec.tagline then
 			local tag = Text(f, T.fontSmall + 1, T.muted)
 			tag:SetPoint("TOPLEFT", 16, -top)
@@ -3901,23 +4062,25 @@ function App:CreateWindow()
 			tag:SetText(spec.tagline)
 			f.taglineText = tag
 			top = top + math.ceil(tag:GetStringHeight() or 12) + 10
+			local line = U.Solid(f, "ARTWORK", rgba(T.divider))
+			line:SetHeight(1)
+			line:SetPoint("TOPLEFT", 1, -top)
+			line:SetPoint("TOPRIGHT", -1, -top)
+			top = top + 14
+		else
+			top = TITLEBAR_H + 12 -- the title bar's line is the line over the page
 		end
-		local line = U.Solid(f, "ARTWORK", rgba(T.divider))
-		line:SetHeight(1)
-		line:SetPoint("TOPLEFT", 1, -top)
-		line:SetPoint("TOPRIGHT", -1, -top)
-		top = top + 14
 	end
 	f.contentLeft, f.headerTop = CL, top
 
-	f.close = CloseButton(f, T)
+	f.close = bar.close
 
 	content:SetPoint("TOPLEFT", CL, -top)
 	content:SetPoint("BOTTOMRIGHT", -16, FOOTER_H + 8)
 
 	-- the area of a panel page (EverlookUI 13): everything right of the sidebar under the top bar
 	local panelArea = CreateFrame("Frame", nil, f)
-	panelArea:SetPoint("TOPLEFT", f, "TOPLEFT", sidebar and (SIDE + 1) or 1, -(f.headerOffset or (sidebar and 0 or top)))
+	panelArea:SetPoint("TOPLEFT", f, "TOPLEFT", sidebar and (SIDE + 1) or 1, -(sidebar and TITLEBAR_H or top))
 	panelArea:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
 	panelArea:Hide()
 	f.panelArea = panelArea
@@ -4190,11 +4353,11 @@ function App:UpdatePageHeader()
 		end
 		pw, ph = def.frame:GetWidth() or 0, def.frame:GetHeight() or 0
 		def.frame:ClearAllPoints()
-		def.frame:SetPoint("TOPRIGHT", f, "TOPRIGHT", -44, -(14 + (f.headerOffset or 0)))
+		def.frame:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -(20 + (f.headerOffset or 0)))
 		def.frame:Show()
 		self:RefreshPreview()
 	end
-	local textW = f.contentWidth - (def and (pw + 44 - 16 + 12) or 32)
+	local textW = f.contentWidth - (def and (pw + 12) or 32)
 	f.pageTitle:SetWidth(math.max(120, textW))
 	f.pageDesc:SetWidth(math.max(120, textW))
 	f.pageTitle:SetText(s and s.title or "")
@@ -4202,7 +4365,7 @@ function App:UpdatePageHeader()
 	f.pageDesc:SetShown(s ~= nil and s.desc ~= nil and s.desc ~= "")
 	local off = f.headerOffset or 0
 	local textH = off + 20 + 22 + ((s and s.desc and s.desc ~= "") and (6 + math.ceil(f.pageDesc:GetStringHeight() or 12)) or 0) + 14
-	local top = math.max(HEADER_H + off, textH, ph > 0 and (off + 14 + ph + 14) or 0)
+	local top = math.max(HEADER_H + off, textH, ph > 0 and (off + 20 + ph + 12) or 0)
 	if top ~= f.headerTop then
 		f.headerTop = top
 		f.content:ClearAllPoints()
@@ -4863,18 +5026,14 @@ local function Dialog(app, suffix, W, H, title, intro, onShow)
 	f:Hide()
 	f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
 	WindowChrome(f, T)
-	local t = Text(f, T.fontHuge, T.text)
-	t:SetPoint("TOPLEFT", T.pad, -14)
-	t:SetPoint("RIGHT", f, "RIGHT", -44, 0)
-	t:SetWordWrap(false)
-	t:SetText(title)
+	local bar = UI.TitleBar(f, { app = app, title = title })
 	local sub = Text(f, T.fontSmall + 1, T.muted)
-	sub:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -8)
+	sub:SetPoint("TOPLEFT", f, "TOPLEFT", T.pad, -(TITLEBAR_H + 10))
 	sub:SetWidth(W - 2 * T.pad)
 	sub:SetText(intro)
-	f.title, f.intro = t, sub
-	f.top = 14 + 22 + 8 + math.ceil(sub:GetStringHeight() or 12) + 14
-	f.close = CloseButton(f, T)
+	f.title, f.intro = bar.title, sub
+	f.top = TITLEBAR_H + 10 + math.ceil(sub:GetStringHeight() or 12) + 14
+	f.close = bar.close
 	f:SetScript("OnShow", function(self)
 		-- over the settings window it was opened from (same strata): above its deepest controls
 		local w = app.window
@@ -5116,9 +5275,9 @@ end
 
 local function makeBack(f)
 	local T = ThemeOf(f)
-	local b = CreateFrame("Button", nil, f)
+	local b = CreateFrame("Button", nil, f.titleBar or f)
 	b:SetHeight(16)
-	b:SetFrameLevel((f:GetFrameLevel() or 0) + 20)
+	b:SetFrameLevel(((f.titleBar or f):GetFrameLevel() or 0) + 20)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetSize(9, 9)
 	b.icon:SetPoint("LEFT", 0, 0)
@@ -5151,7 +5310,8 @@ function UI.ShowBack(f)
 		if b and b:IsShown() then
 			b:Hide()
 			if b.swapped then b.swapped:Show(); b.swapped = nil end
-			if f.eluiBackAt then pcall(f.eluiBackAt, b, false) end
+			if f.eluiBackAt then pcall(f.eluiBackAt, b, false)
+			elseif f.titleBar then f.titleBar:Layout() end
 		end
 		return
 	end
@@ -5162,6 +5322,11 @@ function UI.ShowBack(f)
 	if b.swapped then b.swapped:Show(); b.swapped = nil end
 	if f.eluiBackAt then
 		f.eluiBackAt(b, true)
+	elseif f.titleBar then
+		-- in the title bar, after the window's name (EverlookUI 23)
+		f.titleBar.back = b
+		b:Show()
+		f.titleBar:Layout()
 	else
 		-- an app window: in place of the line under its name; else beside the window's title; else top left
 		local slot = f.app and (f.subtitle or f.versionText)
@@ -5282,7 +5447,8 @@ function UI.HostMinSize(f)
 		w = w or mw or f:GetWidth()
 		h = h or mh or f:GetHeight()
 	end
-	return tonumber(w) or 0, tonumber(h) or 0
+	-- its title bar isn't drawn inside the home
+	return tonumber(w) or 0, math.max(0, (tonumber(h) or 0) - barHeight(f))
 end
 
 -- Can `f` be drawn inside the home? Not when it says so (noHost), not a protected frame (secure buttons: the home
@@ -5297,7 +5463,7 @@ function UI.CanHost(f)
 end
 
 -- the window's own frame and controls that the home stands in for while it's hosted
-local HOSTED_CHROME = { "bgFill", "bgEdge", "accentLine", "eluiClose", "close", "grip", "eluiBack" }
+local HOSTED_CHROME = { "bgFill", "bgEdge", "accentLine", "titleBar", "eluiClose", "close", "grip", "eluiBack" }
 
 local function topWindow(f)
 	for _ = 1, 30 do
@@ -5375,7 +5541,19 @@ function UI.HostFrame(f, container, view)
 	f:SetFrameStrata(container:GetFrameStrata())
 	f:SetFrameLevel((container:GetFrameLevel() or 0) + 2)
 	f:ClearAllPoints()
-	f:SetAllPoints(container)
+	-- a window with a title bar: the bar is hidden and the content under it moves up to the home's top; the strip
+	-- above the container doesn't take clicks (the home's tabs are there)
+	local bh = barHeight(f)
+	if bh > 0 then
+		f:SetPoint("TOPLEFT", container, "TOPLEFT", 0, bh)
+		f:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", 0, 0)
+		if f.GetHitRectInsets and f.SetHitRectInsets then
+			saved.insets = { f:GetHitRectInsets() }
+			f:SetHitRectInsets(0, 0, bh, 0)
+		end
+	else
+		f:SetAllPoints(container)
+	end
 	-- Escape: the window's own first (a search clears), then the whole home closes
 	f.eluiEscape = function(self)
 		if saved.escape and saved.escape(self) then return true end
@@ -5407,6 +5585,7 @@ function UI.UnhostFrame(f)
 		if #saved.points == 0 then f:SetPoint("CENTER") end
 		if saved.w and saved.h then f:SetSize(saved.w, saved.h) end
 		if f.SetClampedToScreen and saved.clamped ~= nil then f:SetClampedToScreen(saved.clamped) end
+		if saved.insets and f.SetHitRectInsets then f:SetHitRectInsets(unpack(saved.insets)) end
 		f:SetScript("OnDragStart", saved.drag)
 		f:SetScript("OnDragStop", saved.dragStop)
 		f.eluiEscape = saved.escape

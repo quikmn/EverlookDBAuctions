@@ -235,16 +235,18 @@ function H.dock(f, holder, x, y)
   f:SetPoint("TOPLEFT", holder, "TOPLEFT", x or 0, y or 0)
   f.edbDocked = holder
   if f.SetMovable then f:SetMovable(false) end
-  if f.RegisterForDrag then f:RegisterForDrag() end
   f:SetScript("OnDragStart", nil)
   f:SetScript("OnDragStop", nil)
+  -- its empty space moves the main window, like the page around it
+  if ns.UI and ns.UI.dragsWindow then ns.UI.dragsWindow(f) elseif f.RegisterForDrag then f:RegisterForDrag() end
   f:SetScript("OnKeyDown", nil)
   if f.EnableKeyboard then f:EnableKeyboard(false) end
   if f.SetToplevel then f:SetToplevel(false) end
   f:SetFrameStrata(holder:GetFrameStrata())
   f:SetFrameLevel((holder:GetFrameLevel() or 1) + 2)
-  for _, k in ipairs({ "bgFill", "bgEdge", "accentLine", "closeButton", "grip" }) do
-    if f[k] and f[k].Hide then f[k]:Hide() end
+  for _, k in ipairs({ "bgFill", "bgEdge", "accentLine", "closeButton", "grip", "titleBar" }) do
+    local part = rawget(f, k)
+    if part and part.Hide then part:Hide() end
   end
 end
 
@@ -264,13 +266,13 @@ function H.head(holder, icon, title, sub)
   local h = {}
   h.icon = holder:CreateTexture(nil, "ARTWORK")
   h.icon:SetSize(18, 18)
-  h.icon:SetPoint("TOPLEFT", PAD, -20)
+  h.icon:SetPoint("TOPLEFT", PAD, -10)
   if EUI.SetIcon(h.icon, icon) then h.icon:SetVertexColor(rgba(T.accent)) end
   h.title = text(holder, T.fontHuge, T.text)
   h.title:SetPoint("LEFT", h.icon, "RIGHT", 8, 0)
   h.title:SetText(title)
   h.sub = text(holder, T.font - 1, T.muted)
-  h.sub:SetPoint("TOPLEFT", PAD, -48)
+  h.sub:SetPoint("TOPLEFT", PAD, -38)
   h.sub:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
   h.sub:SetWordWrap(false)
   h.sub:SetText(sub or "")
@@ -280,7 +282,7 @@ end
 -- A page body under the title row, inset like the AH log's card.
 local function body(holder, top)
   local b = CreateFrame("Frame", nil, holder)
-  b:SetPoint("TOPLEFT", holder, "TOPLEFT", 16, -(top or 64))
+  b:SetPoint("TOPLEFT", holder, "TOPLEFT", 16, -(top or 60))
   b:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -16, 16)
   return b
 end
@@ -375,10 +377,11 @@ local function buildHome(holder)
 
   -- Prices anywhere: the remote auction house, a search box on Home
   local p = card(holder, "search", "Prices anywhere", nil)
-  p:SetPoint("TOPLEFT", PAD, -76)
+  p:SetPoint("TOPLEFT", PAD, -66)
   p:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
   p:SetHeight(104)
   p:EnableMouse(true)
+  if ns.UI and ns.UI.dragsWindow then ns.UI.dragsWindow(p) end   -- nothing to click on the card itself
   p.line1:SetPoint("RIGHT", -16, 0)
   p.line2:SetPoint("RIGHT", -16, 0)
   local box = EUI.EditBox(p, 360, 26)
@@ -421,7 +424,7 @@ local function buildHome(holder)
       local i = c.slotIndex - 1
       local col, row = i % 2, math.floor(i / 2)
       c:ClearAllPoints()
-      c:SetPoint("TOPLEFT", holder, "TOPLEFT", PAD + col * (cw + 12), -(76 + 104 + 12 + row * (CARD_H + 12)))
+      c:SetPoint("TOPLEFT", holder, "TOPLEFT", PAD + col * (cw + 12), -(66 + 104 + 12 + row * (CARD_H + 12)))
       c:SetWidth(cw)
     end
   end
@@ -539,16 +542,16 @@ local function buildFavor(holder)
   favor.head = H.head(holder, "star", "Merchant's Favor", "Waylaid Crates, ranked by gold per Favor at your auction house's prices.")
   -- EverlookDB Crafting's whole crate list lives here (it fills this frame itself)
   favor.body = CreateFrame("Frame", nil, holder)
-  favor.body:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -70)
+  favor.body:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -60)
   favor.body:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 4)
   -- without a Crafting that can do that: the three best crates and a note
   favor.have = card(holder, "star", "Your Favor", nil)
-  favor.have:SetPoint("TOPLEFT", PAD, -76)
+  favor.have:SetPoint("TOPLEFT", PAD, -66)
   favor.have:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
   favor.rows = {}
   for i = 1, 3 do
     local c = card(holder, "check", "", nil)
-    c:SetPoint("TOPLEFT", PAD, -(76 + (CARD_H + 12) * i))
+    c:SetPoint("TOPLEFT", PAD, -(66 + (CARD_H + 12) * i))
     c:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
     favor.rows[i] = c
   end
@@ -611,7 +614,7 @@ local function buildSkill(holder)
   skill.head = H.head(holder, "flask", "Level a profession",
     "The cheapest way to level a profession at your auction house's prices, any profession, yours or not.")
   skill.note = text(holder, T.font, T.muted)
-  skill.note:SetPoint("TOPLEFT", PAD, -76)
+  skill.note:SetPoint("TOPLEFT", PAD, -66)
   skill.note:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
   skill.note:SetWordWrap(true)
   skill.holder = holder
@@ -642,7 +645,7 @@ local function fillSkill()
     end
     local col, row = (i - 1) % SKILL_COLS, math.floor((i - 1) / SKILL_COLS)
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", skill.holder, "TOPLEFT", PAD + col * (SKILL_W + 8), -118 - row * (SKILL_H + 8))
+    b:SetPoint("TOPLEFT", skill.holder, "TOPLEFT", PAD + col * (SKILL_W + 8), -108 - row * (SKILL_H + 8))
     b.profId = d.id
     b.title:SetText(d.title)
     b.line1:SetText(d.sub)
@@ -658,7 +661,7 @@ local search, gear = {}, {}
 local function buildSearch(holder)
   search.head = H.head(holder, "search", "Advanced search",
     "Every item in the last full scan or the Price Feed, anywhere. Live prices and buying need the auction house.")
-  search.body = body(holder, 70)
+  search.body = body(holder, 60)
   search.note = awayNote(search.body, "Advanced search")
 end
 local function showSearch()
@@ -672,7 +675,7 @@ local function hideSearch() if ns.closeSearchIn then ns.closeSearchIn(search.bod
 local function buildGear(holder)
   gear.head = H.head(holder, "sword", "Gear upgrades",
     "The best upgrade for your spec in every slot, from the last full scan. Buying needs the auction house.")
-  gear.body = body(holder, 70)
+  gear.body = body(holder, 60)
   gear.body:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -16, 8)   -- the slot grid needs the height
   gear.note = awayNote(gear.body, "Gear upgrades")
 end

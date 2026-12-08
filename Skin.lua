@@ -73,6 +73,71 @@ function UI.own(f)
   return f
 end
 
+-- The slim title bar every window of the addon has (EverlookUI's): name left, gear and close right, drag it to move
+-- the window. opts as EverlookUI's TitleBar, plus place (a colour: the line along the top in the place's colour) and
+-- noDrag (a panel that hangs off Blizzard's auction house: its bar never moves the auction house). Nil without the
+-- library.
+function UI.titleBar(f, opts)
+  local EUI = LibStub and LibStub("EverlookUI-1", true)
+  if not (EUI and EUI.TitleBar) then return nil end
+  opts = opts or {}
+  if not rawget(f, "eluiTheme") and EUI.MakeTheme then f.eluiTheme = EUI.MakeTheme(T.accent) end
+  if type(rawget(f, "titleBar")) ~= "table" then rawset(f, "titleBar", false) end   -- not made yet
+  local okB, bar = pcall(EUI.TitleBar, f, opts)
+  if not okB and geterrorhandler then pcall(geterrorhandler(), bar) end
+  if not okB or type(bar) ~= "table" or not bar.title then return nil end
+  if opts.place then
+    if not bar.accent then
+      bar.accent = bar:CreateTexture(nil, "ARTWORK")
+      bar.accent:SetHeight(2)
+      bar.accent:SetPoint("TOPLEFT", bar, "TOPLEFT", 5, 0)
+      bar.accent:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -5, 0)
+    end
+    bar.accent:SetColorTexture(opts.place[1], opts.place[2], opts.place[3], 1)
+  end
+  if opts.noDrag then
+    for _, h in ipairs({ bar, rawget(bar, "hover") or bar }) do
+      h:RegisterForDrag()
+      h:SetScript("OnDragStart", nil)
+      h:SetScript("OnDragStop", nil)
+    end
+  end
+  return bar
+end
+
+-- A part of a window that takes the mouse but has nothing to click (a list's background, a view laid over a
+-- window): dragging it moves the window it sits in, through that window's own drag scripts. Only one of ours (the
+-- addon's or EverlookUI's): a view inside Blizzard's auction house never moves it.
+function UI.dragsWindow(f)
+  if not (f and f.RegisterForDrag) then return f end
+  local function top(self)
+    local w = self
+    for _ = 1, 30 do
+      local p = w:GetParent()
+      if not p or p == UIParent then break end
+      w = p
+    end
+    if w == self then return nil end
+    if not (own[w] or rawget(w, "eluiTheme") or rawget(w, "app")) then return nil end
+    return w
+  end
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self)
+    local w = top(self)
+    local fn = w and w:GetScript("OnDragStart")
+    if fn then fn(w) elseif w and w.IsMovable and w:IsMovable() then w:StartMoving() end
+    self.edbDragging = w
+  end)
+  f:SetScript("OnDragStop", function(self)
+    local w = self.edbDragging
+    self.edbDragging = nil
+    if not w then return end
+    local fn = w:GetScript("OnDragStop")
+    if fn then fn(w) else w:StopMovingOrSizing() end
+  end)
+  return f
+end
+
 -- Marks f as a place (a key of T.places); everything inside it takes that place's colour. Returns the colour.
 function UI.place(f, name)
   assert(T.places[name], "unknown place " .. tostring(name))
