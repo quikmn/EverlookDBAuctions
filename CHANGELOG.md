@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.43.1 (2026-12-08)
 - Gear upgrades for Feral druids now count a weapon's DPS. In Cat and Bear Form your attacks hit with your weapon's damage, so a staff or mace that hits harder is a real upgrade for cat and bear (for a bear it shows as more threat at 60).
 - Weapons that give an extra attack are valued with your form's own swing speed in Cat and Bear Form.
 
