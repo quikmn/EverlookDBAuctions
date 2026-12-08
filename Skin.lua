@@ -408,8 +408,9 @@ UI.ring = ring
 --   "danger"   something that takes an auction or a list away (Cancel, Delete): red text, a red tint on hover
 --   "quiet"    a small housekeeping action that is not about money (Update prices, Try again): no fill, a thin
 --              edge and text in the colour of the place it is in (UI.place), a faint tint on hover; compact text
---   plain      everything else: raised grey; can be a toggle (b:EdbActive(true)) with a gold edge and text, or in the
---              colour of its own place when the button itself is marked with UI.place (the Advanced search button)
+--   plain      everything else: raised grey; can be a toggle (b:EdbActive(true)): a soft gold tint and gold text (no
+--              outline), or in the colour of its own place when the button itself is marked with UI.place (the
+--              Advanced search button)
 -- Add "small" for the compact text in rows and toolbars ("small", "small danger"). An active primary button
 -- (b:EdbActive(true), e.g. Confirm) gets a soft gold ring. Add tooltips with HookScript, so the hover look keeps
 -- working.
@@ -431,10 +432,19 @@ local function buttonColors(b)
     return down and T.input or (over or on) and T.badBg or T.raised, (over or on) and T.bad or T.edge, T.bad
   end
   local onColor = rawget(b, "edbPlace") and T.places[b.edbPlace] or T.accent
-  return down and T.input or (over or on) and T.raisedHi or T.raised,
-    on and onColor or over and T.edgeHi or T.edge,
-    on and onColor or T.text
+  if on then
+    -- a picked toggle: a soft tint of its colour over the whole button and its text in that colour. No outline in
+    -- another colour than the fill: a 1 px coloured rim on a 20 px button reads as cut off where a pixel row of it
+    -- lands between screen pixels (its top edge looked missing).
+    local k = down and 0.14 or over and 0.30 or 0.22
+    local base = T.raised
+    local tint = { base[1] + (onColor[1] - base[1]) * k, base[2] + (onColor[2] - base[2]) * k,
+      base[3] + (onColor[3] - base[3]) * k, 1 }
+    return tint, tint, onColor
+  end
+  return down and T.input or over and T.raisedHi or T.raised, over and T.edgeHi or T.edge, T.text
 end
+UI.buttonColors = buttonColors   -- for tests
 
 local function drawButton(b, k, c)
   if k == "fill" then setFill(b, c)
@@ -448,7 +458,9 @@ local function buttonState(b, instant)
   fadeTo(b, b.edbCur, { fill = fill, edge = edge, text = text }, drawButton, instant == true)
   local enabled = b:IsEnabled()
   if b.edbRing then b.edbRing:SetShown(b.edbOn and enabled and true or false) end
-  b.edbSheen:SetShown(enabled and not b.edbDown and b.edbRole ~= "quiet" and true or false)
+  -- no sheen line on a picked plain toggle: on its tint it would read as a broken top edge
+  local tinted = b.edbOn and b.edbRole == nil
+  b.edbSheen:SetShown(enabled and not b.edbDown and b.edbRole ~= "quiet" and not tinted and true or false)
 end
 
 function UI.button(parent, label, w, h, kind)
@@ -519,6 +531,55 @@ function UI.oneLine(text)
   text = tostring(text or "")
   if not text:find("[\r\n]") then return text end
   return (text:gsub("%s*[\r\n]+%s*", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Escape in a text box cancels what was typed: the text from before you typed comes back (and whatever follows the
+-- box as you type is told, as if you had typed the old text), then the box lets go of the keyboard. "Before" is the
+-- text when you clicked into the box, or what the addon wrote into it since (Max, a new item).
+function UI.escRestores(e)
+  e:HookScript("OnEditFocusGained", function(self) self.edbBefore = self:GetText() or "" end)
+  e:HookScript("OnTextChanged", function(self, typed)
+    if not typed and self:HasFocus() then self.edbBefore = self:GetText() or "" end
+  end)
+  e:SetScript("OnEscapePressed", function(self)
+    local before = self.edbBefore
+    if before and before ~= (self:GetText() or "") then
+      self:SetText(before)
+      local changed = self:GetScript("OnTextChanged")
+      if changed then changed(self, true) end
+    end
+    self:ClearFocus()
+  end)
+  return e
+end
+
+-- A dropdown list (EverlookUI's popup) that Escape closes first: at the auction house Escape would otherwise close
+-- the whole auction house and leave the list hanging. Every other key reaches the game. Returns true when it opened.
+local popKeys
+function UI.popup(owner, items, current, onPick, opts)
+  local E = LibStub and LibStub("EverlookUI-1", true)
+  if not (E and E.OpenPopup) then return false end
+  E.OpenPopup(owner, items, current, onPick, opts)
+  if not popKeys and E.TakeEscape and E.IsPopupShown and E.ClosePopup then
+    popKeys = CreateFrame("Frame", nil, UIParent)
+    popKeys:SetFrameStrata("FULLSCREEN_DIALOG")
+    popKeys:SetScript("OnKeyDown", function(self, key)
+      local esc = key == "ESCAPE"
+      if not (InCombatLockdown and InCombatLockdown()) then pcall(self.SetPropagateKeyboardInput, self, not esc) end
+      if esc then E.ClosePopup(); self:Hide() end
+    end)
+    popKeys:SetScript("OnUpdate", function(self) if not E.IsPopupShown() then self:Hide() end end)
+    -- the auction house closed under an open list: the list goes too
+    popKeys.ev = CreateFrame("Frame")
+    popKeys.ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
+    popKeys.ev:SetScript("OnEvent", function() if E.IsPopupShown() then E.ClosePopup() end end)
+    UI.popKeys = popKeys   -- for tests
+  end
+  if popKeys then
+    popKeys:Show()
+    E.TakeEscape(popKeys)
+  end
+  return true
 end
 
 function UI.input(parent, w, h, opts)
@@ -617,7 +678,13 @@ function UI.input(parent, w, h, opts)
   e:HookScript("OnEditFocusGained", edge)
   e:HookScript("OnEditFocusLost", edge)
   e:HookScript("OnTextChanged", edge)
-  e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  -- Escape: what you typed is dropped (the text from before comes back) and the box lets go of the keyboard.
+  -- opts.keep: Escape only leaves the box (a long query, a price that is set as you type)
+  if opts.keep then
+    e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  else
+    UI.escRestores(e)
+  end
   e:SetScript("OnEnterPressed", enter)
   edge()
   return UI.own(e)

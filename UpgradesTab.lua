@@ -114,6 +114,9 @@ local function itemTip(owner, e)
     local okT = pcall(GameTooltip.SetHyperlink, GameTooltip, e.link or ("item:" .. e.id))
     if not okT then GameTooltip:SetText(e.name) end
     GameTooltip:AddLine(("Bought %s for %s."):format(V.agoText(e.t), money(e.price)), T.dim[1], T.dim[2], T.dim[3], true)
+    if e.where then
+      GameTooltip:AddLine(("It is %s: put it on. It counts as yours for this slot."):format(V.whereText(e)), GOOD[1], GOOD[2], GOOD[3], true)
+    end
     GameTooltip:Show()
     return
   end
@@ -372,24 +375,44 @@ local function makeCard(parent, group)
   b.slot = UI.text(b, "head")
   b.slot:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 8, 1)
   b.slot:SetText((U.SLOT_NAME[group] or "Bought"):upper())
+  -- two lines that can't run into each other: the slot's name and the gain on the first, the item's name and its
+  -- price on the second. Each line's left text ends where its right text starts (a long price shortens the item's
+  -- name, never covers the slot's name).
   b.pct = UI.text(b, "body")
   b.pct:SetPoint("TOPRIGHT", -8, -6)
   b.pct:SetJustifyH("RIGHT")
+  b.slot:SetPoint("RIGHT", b.pct, "LEFT", -6, 0)
   b.price = UI.text(b, "small")
-  b.price:SetPoint("RIGHT", b.pct, "LEFT", -8, 0)
+  b.price:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -8, 7)
   b.price:SetJustifyH("RIGHT")
   b.name = UI.text(b, "small")
   b.name:SetPoint("BOTTOMLEFT", b.icon, "BOTTOMRIGHT", 8, 0)
-  b.name:SetPoint("RIGHT", b, "RIGHT", -8, 0)
+  b.name:SetPoint("RIGHT", b.price, "LEFT", -6, 0)
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:SetScript("OnClick", function(self, button)
     if itemClick(self.best, button) then return end
     V.sel = self.group
     render()
   end)
-  b:SetScript("OnEnter", function(self) if self.best then itemTip(self, self.best) end end)
+  b:SetScript("OnEnter", function(self)
+    if self.best then itemTip(self, self.best) elseif self.have then itemTip(self, self.have) end
+  end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
   return b
+end
+
+-- a small green tick, in a line of text
+local TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t "
+
+-- Where gear you bought waits: "in your mailbox" or "in your bags".
+function V.whereText(have)
+  return have and have.where == "bags" and "in your bags" or "in your mailbox"
+end
+
+-- The picked slot's panel when you bought something for it and nothing listed is better.
+function V.haveNote(have)
+  return ("You bought %s %s for %s. It is %s: put it on. This slot shows upgrades again when an auction beats it.")
+    :format(have.link or plain(have.name), V.agoText(have.t), money(have.price), V.whereText(have))
 end
 
 local function fillBoughtCard(b, list)
@@ -421,6 +444,14 @@ local function fillCard(b, slot)
     b.name:SetText(qualityHex(e.quality) .. plain(e.name) .. "|r")
     b.pct:SetText(UI.hex(GOOD) .. upText(e) .. "|r")
     b.price:SetText(money(e.livePrice or e.price))
+  elseif slot and slot.have then
+    -- you bought this slot's upgrade and nothing listed beats it: it is yours, waiting to be put on
+    local h = slot.have
+    b.icon:EdbSet(h.icon, h.quality)
+    b.icon:SetAlpha(1)
+    b.name:SetText(qualityHex(h.quality) .. plain(h.name) .. "|r")
+    b.pct:SetText(TICK .. UI.hex(GOOD) .. "Bought|r")
+    b.price:SetText(UI.hex(T.dim) .. (h.where == "bags" and "in bags" or "in mail") .. "|r")
   else
     b.icon:EdbSet(nil)
     b.icon:SetAlpha(0.5)
@@ -428,6 +459,7 @@ local function fillCard(b, slot)
     b.pct:SetText("")
     b.price:SetText("")
   end
+  b.have = (not e and slot and slot.have) or nil
 end
 
 local function buildOption(L)
@@ -600,14 +632,27 @@ function V.pickOther(value, profs)
   end
 end
 
+-- a dropdown list that Escape closes first (at the auction house Escape would otherwise close the whole house)
+local function openList(owner, items, cur, onPick, opts)
+  if UI.popup then return UI.popup(owner, items, cur, onPick, opts) end
+  if EUI and EUI.OpenPopup then EUI.OpenPopup(owner, items, cur, onPick, opts) end
+end
+
+-- "Other..." is marked only while what is shown comes from its list: weights of your own, or a levelling build
+function V.otherActive()
+  local shown = V.spec()
+  if not shown then return false end
+  if shown.build then return true end
+  local ctx = V.ctx()
+  return U.as(ctx, U.activeProfile, shown.key) and true or false
+end
+
 local function makeSpecButtons(f)
   f.specs = {}
-  f.other = UI.button(f.specBar, "Other...", 64, 20, "quiet")
+  f.other = UI.button(f.specBar, "Other...", 64, 20, "small")
   f.other:SetScript("OnClick", function(self)
     local items, cur, profs = V.otherItems()
-    if EUI and EUI.OpenPopup then
-      EUI.OpenPopup(self, items, cur, function(v) V.pickOther(v, profs) end, { width = 280 })
-    end
+    openList(self, items, cur, function(v) V.pickOther(v, profs) end, { width = 280 })
   end)
   UI.tip(f.other, "Other specs and your own weights", "Levelling builds, specs without a button, and stat weights of your own.")
 end
@@ -676,9 +721,9 @@ end
 
 local function openChars(owner)
   if not (EUI and EUI.OpenPopup) then return end
-  EUI.OpenPopup(owner, V.charItems(), V.who or "", function(v)
+  openList(owner, V.charItems(), V.who or "", function(v)
     if v == "\0forget" then
-      EUI.OpenPopup(owner, V.forgetItems(), nil, function(key) V.forgetChar(key) end, { width = 260 })
+      openList(owner, V.forgetItems(), nil, function(key) V.forgetChar(key) end, { width = 260 })
     else
       V.pickChar(v)
     end
@@ -929,6 +974,7 @@ local function renderNow()
   if f.charText then f.charText:SetText(charLabel()) end
   layoutSpecs(f)
   for _, b in ipairs(f.specs) do b:EdbActive(spec and b.spec.key == spec.key) end
+  if f.other and f.other.EdbActive then f.other:EdbActive(V.otherActive()) end
   if not f.max:HasFocus() then f.max:SetText(U.get("max") and U.moneyShort(U.get("max")) or "") end
   if not f.min:HasFocus() then f.min:SetText((tonumber(U.get("min")) or 0) > 0 and tostring(U.get("min")) or "") end
   f.modeBig:EdbActive(U.get("rich") and true or false)
@@ -968,11 +1014,14 @@ local function renderNow()
   local n = slot and #slot.list or 0
   f.optTitle:SetText(("%s: %d %s"):format(U.SLOT_NAME[sel], n, n == 1 and "upgrade" or "upgrades"))
   local note
-  if slot and #slot.list == 0 then
+  if slot and #slot.list == 0 and slot.have then
+    note = V.haveNote(slot.have)
+  elseif slot and #slot.list == 0 then
     note = V.slotNote(slot)
   elseif slot then
     local best = slot.best
     local vs = best and best.cmp.vs and best.cmp.vs.link
+    if vs and best.cmp.vs.bought then vs = vs .. " (bought, not put on yet)" end
     note = (U.get("rich") and "Biggest first" or "Most per gold first") .. ", gains in % of your gear"
       .. (best and U.whyText(best.cmp, 2) and (". Best: " .. U.whyText(best.cmp, 2)) or "") .. "."
       .. (vs and ("\nAgainst " .. vs) or (best and best.cmp.note == "empty" and "\nYou wear nothing there." or ""))
@@ -1233,6 +1282,8 @@ end
 -- A purchase went through (Purchases.lua): when its buying started from Upgrades (right-click on an upgrade), come
 -- back here a moment later, on the Bought list. A list being bought (Buy this list) is left to finish.
 function ns.onBought(e)
+  -- gear you buy counts as yours for its slot from now on (waiting in the mailbox): the slots are worked out again
+  if U.noteBought and U.noteBought(e) then U.changed() end
   if ns.fromUpgrades ~= "item" then return end
   local okI, _, _, _, equip = pcall(C_Item.GetItemInfoInstant, e and e.id)
   if not okI or type(equip) ~= "string" or equip == "" then return end

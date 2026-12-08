@@ -1,5 +1,20 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Shopping lists: pressing New no longer leaves you stuck with a list you didn't want. Esc in the name box takes the new list away and brings back the one you had open; Enter keeps it. The hint is right above the box.
+- Shopping lists: a search you removed, or Reset bought, can be put back with Undo (bottom right). While you change a search, the tab says "Enter: save, Esc: cancel".
+- Esc in a number or filter box drops what you typed and puts back what was there (quantity, max price, level, hours, Crafting profit's filters and crafts). Enter keeps it.
+- Deals: a deal you took off with a right-click can be put back with Undo.
+- Moving the loot cards: Esc puts them back where they were; right-click keeps the new spot.
+- A dropdown list in Consumables or Crafting profit closes on Esc, instead of the whole auction house closing behind it.
+- The Prices window: Esc closes the Guide first, then the window.
+- Removing a watched item (Price alerts) asks for a second click.
+- Gear upgrades: gear you bought counts as yours for its slot while it waits in your mailbox or bags. The slot shows it with a tick ("Bought", in mail or in bags) instead of recommending it again, and only recommends something when an auction is better than what you bought. Once you put it on, or it has left your bags, the slot works as before.
+- Gear upgrades: the price on a slot card no longer covers the slot's name. The price now sits on the second line beside the item's name.
+- Gear upgrades: the picked spec and the picked Best value / Biggest button have a soft gold tint with gold text, in place of an outline that looked cut off at the top. "Other..." is a plain button, marked only while a build or weights from its list are shown; its lists close on Esc.
+- AH log: a purchase was logged again each time its mail was taken in steps (so the Bought list and the spending totals showed it twice or more). It is now logged once, and the extra copies already saved are taken out.
+- AH log: Clear marks asks for a second click; Esc closes an open list first and clears the search.
+
 ## v0.42.1 (2026-12-08)
 - Home, and the Auctions page in the EverlookDB window (/edb), have a picture at the top: a lantern-lit market stall at dusk.
 

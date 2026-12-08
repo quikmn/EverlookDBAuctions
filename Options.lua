@@ -334,7 +334,7 @@ local function build()
   app:Command("test", "test", "reload after every full scan, so it is saved at once", function()
     if ns.toggleTestMode then ns.toggleTestMode() end
   end).hidden = true
-  app:Command("lootmove", "lootmove", "move the loot cards: drag the green box, right-click it when done (lootmove reset puts them back)", function(rest)
+  app:Command("lootmove", "lootmove", "move the loot cards: drag the green box, right-click it when done, Esc cancels (lootmove reset puts them back)", function(rest)
     if not ns.lootCards then return end
     if (rest or ""):lower():match("reset") then ns.lootCards.resetPos() else ns.lootCards.move() end
   end, { "lootpos", "movecards" })

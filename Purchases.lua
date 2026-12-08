@@ -38,7 +38,18 @@ local function list()
   local d = db()
   if not d then return {} end
   d.bought = d.bought or {}
+  -- once: the copies an old version logged when a purchase's mail was taken are taken out
+  if not d.boughtCopiesDropped then
+    d.boughtCopiesDropped = P.dropMailCopies(d.bought) + 1
+  end
   return d.bought
+end
+-- the log is read (and cleaned, the once) at login too: the gold pages read it without opening this window
+B.readLog = list
+if CreateFrame then
+  local atLogin = CreateFrame("Frame")
+  pcall(atLogin.RegisterEvent, atLogin, "PLAYER_LOGIN")
+  atLogin:SetScript("OnEvent", function() pcall(list) end)
 end
 local function incomeList()
   local d = db()
@@ -874,6 +885,10 @@ local function makeFrame()
     B.offset = 0
     B.render()
   end)
+  -- Escape clears the search first, then leaves the box
+  f.search:SetScript("OnEscapePressed", function(self)
+    if (self:GetText() or "") ~= "" then self:SetText("") else self:ClearFocus() end
+  end)
   f.marked = chip(f, "Marked only", function(self)
     B.markedOnly = not B.markedOnly
     self:SetOn(B.markedOnly)
@@ -882,10 +897,11 @@ local function makeFrame()
   end)
   f.marked:SetPoint("LEFT", f.search, "RIGHT", 8, 0)
   f.marked:SetOn(false)
-  f.clear = EUI.Button(f, "Clear marks", function()
+  -- every mark at once can't be taken back: the first click asks, the second does it
+  f.clear = (EUI.ConfirmButton or EUI.Button)(f, "Clear marks", function()
     for _, e in ipairs(list()) do e.m = nil end
     B.render()
-  end, 110)
+  end, 110, "plain")
   f.clear:SetHeight(24)
   f.clear:SetPoint("TOPRIGHT", -20, -59)
   -- Income: the period, open auctions only, and the summary card
@@ -1050,6 +1066,13 @@ local function makeFrame()
 
   f:SetScript("OnShow", function() end)
   EUI.CloseOnEscape(f)
+  -- Escape closes an open list (the recipe picker, the category menu) first, then the window
+  f.eluiEscape = function()
+    local closed = false
+    if B.picker and B.picker:IsShown() then B.picker:Hide(); closed = true end
+    if B.catMenu and B.catMenu:IsShown() then B.catMenu:Hide(); closed = true end
+    return closed
+  end
   f:HookScript("OnHide", function()
     if B.picker then B.picker:Hide() end
     if B.catMenu then B.catMenu:Hide() end

@@ -229,7 +229,12 @@ function W.took(m, part, slot)
   if part == "item" or part == "all" then
     if (m.itemCount or 0) > 0 or (m.items and #m.items > 0) then
       local okT = pcall(L.mailTaken, s, m, "item", part == "item" and slot or nil, ch, h)
-      if okT and m.cat == "ah_won" and ns.purchases and ns.purchases.noteWon then pcall(ns.purchases.noteWon, m) end
+      -- once per mail: a mail is taken in several calls (each stack, Open All, a mail addon trying again), and
+      -- every call after the first used to add the purchase to the AH log again
+      local entry = L.mailEntry(s, m)
+      local first = not (entry and entry.wonNoted)
+      if entry then entry.wonNoted = true end
+      if okT and first and m.cat == "ah_won" and ns.purchases and ns.purchases.noteWon then pcall(ns.purchases.noteWon, m) end
     end
   end
   local r = L.mailEntry(s, m) and L.byId(s, L.mailEntry(s, m).rec)

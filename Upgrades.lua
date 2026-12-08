@@ -1167,6 +1167,137 @@ function U.groupsFor(equipLoc)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
+-- Gear you bought and haven't put on yet counts as yours: it waits in the mailbox or your bags, so its slot is
+-- measured against it (nothing is recommended there unless a listing beats what you bought). Kept per character
+-- (EverlookAuctionsCharDB.up.bought = { newest first: { id, key, link, t, c } }); an entry stops counting once the
+-- item is worn (then the worn item is the measure), once it has left your bags again (sold, traded, destroyed), or
+-- after 30 days (a mail doesn't wait longer).
+
+U.BOUGHT_DAYS = 30
+U.BOUGHT_MAX = 30
+
+local function gearLoc(id)
+  local okI, _, _, _, equipLoc = pcall(C_Item.GetItemInfoInstant, id)
+  if okI and type(equipLoc) == "string" and U.GROUP_OF[equipLoc] then return equipLoc end
+end
+
+local function boughtRec(e)
+  if type(e) ~= "table" or not tonumber(e.id) or not gearLoc(e.id) then return nil end
+  local link = type(e.link) == "string" and e.link or nil
+  local key = link and ns.variantOf and ns.variantOf(e.id, link) or (e.id .. ":0")
+  return { id = e.id, key = key, link = link, t = e.t or time(), c = tonumber(e.c) or 0 }
+end
+
+-- this character's list; the first time, the gear bought in the last day comes over from the purchase log
+function U.boughtGear()
+  local c = U.char()
+  if not c.bought then
+    c.bought = {}
+    local d = ns.db and ns.db()
+    local log = d and d.bought or {}
+    local cut = time() - 86400
+    for i = #log, 1, -1 do
+      local e = log[i]
+      if type(e) ~= "table" or (e.t or 0) < cut then break end
+      if not e.won then
+        local rec = boughtRec(e)
+        if rec then c.bought[#c.bought + 1] = rec end
+      end
+    end
+  end
+  return c.bought
+end
+
+-- a purchase went through (ns.onBought): gear is remembered for this character
+function U.noteBought(e)
+  local rec = boughtRec(e)
+  if not rec then return nil end
+  local list = U.boughtGear()
+  table.insert(list, 1, rec)
+  while #list > U.BOUGHT_MAX do table.remove(list) end
+  return rec
+end
+
+local function bagCount(id)
+  local fn = C_Item and C_Item.GetItemCount or GetItemCount
+  local okC, n = pcall(fn, id)
+  n = okC and plain(n) or nil
+  return tonumber(n) or 0
+end
+
+-- The bought gear that still waits to be put on: { { id, key, link, t, c, where = "bags" | "mail" } }, newest first.
+function U.boughtWaiting(worn)
+  local out = {}
+  local list = U.boughtGear()
+  local now = time()
+  local wornKeys = {}
+  for _, it in pairs(worn or {}) do wornKeys[it.key] = (wornKeys[it.key] or 0) + 1 end
+  for i = #list, 1, -1 do
+    local b = list[i]
+    if (b.t or 0) < now - U.BOUGHT_DAYS * 86400 then
+      table.remove(list, i)
+    elseif (wornKeys[b.key] or 0) > 0 then
+      wornKeys[b.key] = wornKeys[b.key] - 1
+      table.remove(list, i)            -- you wear it: the worn item is the measure now
+    elseif bagCount(b.id) > 0 then
+      b.seen = true                    -- taken from the mail
+    elseif b.seen then
+      table.remove(list, i)            -- it was in your bags and has left them: sold or gone
+    end
+  end
+  for _, b in ipairs(list) do
+    out[#out + 1] = { id = b.id, key = b.key, link = b.link, t = b.t, c = b.c, where = b.seen and "bags" or "mail" }
+  end
+  return out
+end
+
+-- The worn gear with what you bought put in its slot where it is better for this spec (a copy; `worn` itself is
+-- left alone), and have[group] = the bought item counted there.
+function U.withBought(worn, spec)
+  local have = {}
+  local waiting = U.boughtWaiting(worn)
+  if #waiting == 0 or not spec then return worn, have end
+  local w = U.weights(spec)
+  local out = {}
+  for slot, it in pairs(worn) do out[slot] = it end
+  local function slotOf(it) for slot, x in pairs(out) do if x == it then return slot end end end
+  for i = #waiting, 1, -1 do   -- oldest first: a newer, better buy takes the slot over
+    local b = waiting[i]
+    local equipLoc = gearLoc(b.id)
+    local link = b.link or ("item:" .. b.id)
+    local st = equipLoc and U.stats(link, b.id)
+    local group = equipLoc and U.GROUP_OF[equipLoc]
+    if st and group and (not U.usable or U.usable(b.id, spec, ns.itemInfo and ns.itemInfo(b.id))) then
+      local ws, _, note, parts = U.against(group, equipLoc, w, spec.role, out)
+      local s = U.score(st, w, group, b.id, spec.role)
+      if note ~= "twohand" and s > (ws or 0) then
+        local target
+        for _, p in ipairs(parts or {}) do
+          local slot = slotOf(p[1])
+          if slot then out[slot] = nil; target = target or slot end
+        end
+        if not target then
+          for _, slot in ipairs(U.SLOTS[group]) do if not out[slot] then target = slot break end end
+        end
+        if equipLoc == "INVTYPE_2HWEAPON" then target = 16 end
+        if target then
+          local okN, name, _, quality, _, _, _, _, _, _, icon = pcall(C_Item.GetItemInfo, link)
+          local info = ns.itemInfo and ns.itemInfo(b.id)
+          local rec = { bought = true, id = b.id, key = b.key, link = b.link, t = b.t, price = b.c, q = 1, where = b.where,
+            name = (b.link and b.link:match("%[(.-)%]")) or (okN and name) or (info and info[1]) or ("item " .. b.id),
+            quality = (okN and quality) or (info and info[2]), icon = (okN and icon) or (info and info[8]) }
+          out[target] = { link = link, id = b.id, key = b.key, equipLoc = equipLoc, stats = st, bought = rec }
+          for g, h in pairs(have) do if h.slot == target then have[g] = nil end end
+          rec.slot = target
+          have[group] = rec
+        end
+      end
+    end
+  end
+  return out, have
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- The upgrades in the last full scan
 
 -- The newest full scan of the house: our own or the shared one, whichever is newer. Returns the scan and its source
@@ -1323,6 +1454,12 @@ function U.collect(spec, onDone, sync, who)
   -- worn items the game hasn't loaded yet count as loading: read again in a moment
   local missing = U.wornMissing(worn)
   if missing > 0 and ctx then ctx.worn = nil end
+  -- what you bought and haven't put on yet counts as worn (this character only: an alt's purchases aren't known)
+  local have = {}
+  if not ctx then
+    local okB, w2, h2 = pcall(U.withBought, worn, spec)
+    if okB and w2 then worn, have = w2, h2 or {} end
+  end
   local maxPrice, minPct = filters()
   local clock = debugprofilestop or function() return 0 end
   local function batch()
@@ -1349,6 +1486,7 @@ function U.collect(spec, onDone, sync, who)
     end
     job = nil
     finish(r)
+    for group, rec in pairs(have) do if r.slots[group] then r.slots[group].have = rec end end
     r.pending = r.pending + missing
     U.result = r
     if onDone then onDone(r) end

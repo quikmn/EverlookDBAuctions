@@ -63,8 +63,19 @@
 -- page; banner = on UI.RegisterHomePage does the /edb page alone. UI.SetBanner(tex, path, width, maxH) and
 -- stack:Banner(path) draw one anywhere else (an addon's own window); UI.BannerBackdrop(holder) puts one behind a
 -- page's header (title and a line of text on its left), as the /edb home does.
+--
+-- Always a way back (EverlookUI 28): Escape on a window that took another's place goes back to that one (as its back
+-- link does; UI.EscapeWindow), a dropdown list closes on Escape wherever it was opened and with its owner, a "Click
+-- again" button lets go on Escape (UI.DisarmConfirm), and a page drawn inside the /edb home has an "Overview" link
+-- back to the addon's list (view:ShowList()).
+--
+-- More ways back (EverlookUI 29): a page's own Escape steps run before its window (or the /edb home it's drawn in)
+-- closes: app:Section(..., { escape = fn(frame, app, section) -> true when it used the key }), spec.onEscape(app),
+-- app:Escape(), view:Escape(). A text box without get (a filter) clears on Escape and has an x. UI.ModePanel is the
+-- one small panel for a mode (move, test, edit): text, one button, an Escape hint. UI.Modal covers a window, or the
+-- pane it is drawn in inside /edb, for a question that must be answered first. A ButtonRow's desc may be a function.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 25
+local MAJOR, MINOR = "EverlookUI-1", 29
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -466,9 +477,14 @@ UI.Text = Text
 local function Tooltip(frame, title, body)
 	if not body and not title then return end
 	frame:HookScript("OnEnter", function(self)
+		-- title and body may be functions (EverlookUI 29): read when the pointer comes, so they follow state
+		local t, b = title, body
+		if type(t) == "function" then local ok, r = pcall(t, self); t = ok and r or nil end
+		if type(b) == "function" then local ok, r = pcall(b, self); b = ok and r or nil end
+		if not t and not b then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		if title then GameTooltip:AddLine(title, 1, 1, 1) end
-		if body then GameTooltip:AddLine(body, nil, nil, nil, true) end
+		if t then GameTooltip:AddLine(t, 1, 1, 1) end
+		if b then GameTooltip:AddLine(b, nil, nil, nil, true) end
 		GameTooltip:Show()
 	end)
 	frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -805,6 +821,25 @@ function UI.TakeEscape(frame)
 	return ok
 end
 
+-- Escape with a text box focused goes to the box, not to the window: a box's own Escape first closes an open dropdown
+-- list (EverlookUI 28), the way the window's does. True when it closed one.
+local function PopupEscape()
+	if UI.IsPopupShown and UI.IsPopupShown() then UI.ClosePopup() return true end
+	return false
+end
+UI.PopupEscape = PopupEscape
+
+-- Escape on a window of ours (EverlookUI 28): a window that took another's place (it has a back link) goes back to
+-- that one, the way its back link does; a window opened on its own closes. The X always closes.
+function UI.EscapeWindow(f)
+	if type(f) ~= "table" then return end
+	if f.eluiCameFrom and not f.eluiHosted and UI.HandBack then
+		UI.HandBack(f)
+		if not f:IsShown() then return end -- (it couldn't go back: a locked window in combat; it closes)
+	end
+	f:Hide()
+end
+
 function UI.CloseOnEscape(frame)
 	escFrames[frame] = true
 	WatchCombat()
@@ -819,10 +854,13 @@ function UI.CloseOnEscape(frame)
 			if not esc and not taken and not self:GetPropagateKeyboardInput() then self:EnableKeyboard(false) end
 		end
 		if not esc then return end
-		-- an open dropdown list closes first, then frame.eluiEscape gets a go (a search clears); then the window closes
-		if UI.IsPopupShown and UI.IsPopupShown() then UI.ClosePopup() return end
+		-- an open dropdown list closes first, then a "Click again" button lets go, then frame.eluiEscape gets a go (a
+		-- search clears); then the window goes back to the one it came from, or closes
+		if PopupEscape() then return end
+		if UI.DisarmConfirm and UI.DisarmConfirm(self) then return end
+		if UI.EscapeModal and UI.EscapeModal(self) then return end
 		if self.eluiEscape and self.eluiEscape(self) then return end
-		self:Hide()
+		UI.EscapeWindow(self)
 	end)
 end
 
@@ -1019,26 +1057,40 @@ function UI.BannerBackdrop(parent, maxH, T)
 	scrim:SetPoint("BOTTOMLEFT", tex, "BOTTOMLEFT", 0, 0)
 	local bg = T.bg
 	if scrim.SetGradient and CreateColor then
-		pcall(scrim.SetGradient, scrim, "HORIZONTAL", CreateColor(bg[1], bg[2], bg[3], 0.85), CreateColor(bg[1], bg[2], bg[3], 0))
+		pcall(scrim.SetGradient, scrim, "HORIZONTAL", CreateColor(bg[1], bg[2], bg[3], 0.94), CreateColor(bg[1], bg[2], bg[3], 0))
 	elseif scrim.SetGradientAlpha then
-		pcall(scrim.SetGradientAlpha, scrim, "HORIZONTAL", bg[1], bg[2], bg[3], 0.85, bg[1], bg[2], bg[3], 0)
+		pcall(scrim.SetGradientAlpha, scrim, "HORIZONTAL", bg[1], bg[2], bg[3], 0.94, bg[1], bg[2], bg[3], 0)
 	else
-		scrim:SetVertexColor(bg[1], bg[2], bg[3], 0.5)
+		scrim:SetVertexColor(bg[1], bg[2], bg[3], 0.6)
 	end
 	scrim:Hide()
-	b.tex, b.scrim = tex, scrim
+	-- a lighter one from the right edge, under the header's links (Settings, Unlock to move)
+	local rscrim = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
+	rscrim:SetTexture(U.WHITE or "Interface\Buttons\WHITE8X8")
+	rscrim:SetPoint("TOPRIGHT", tex, "TOPRIGHT", 0, 0)
+	rscrim:SetHeight(40)
+	if rscrim.SetGradient and CreateColor then
+		pcall(rscrim.SetGradient, rscrim, "HORIZONTAL", CreateColor(bg[1], bg[2], bg[3], 0), CreateColor(bg[1], bg[2], bg[3], 0.8))
+	elseif rscrim.SetGradientAlpha then
+		pcall(rscrim.SetGradientAlpha, rscrim, "HORIZONTAL", bg[1], bg[2], bg[3], 0, bg[1], bg[2], bg[3], 0.8)
+	else
+		rscrim:SetVertexColor(bg[1], bg[2], bg[3], 0.5)
+	end
+	rscrim:Hide()
+	b.tex, b.scrim, b.rscrim = tex, scrim, rscrim
 	local function size()
 		if not b.path then return end
 		local w = parent:GetWidth() or 0
 		if w < 2 then w = 600 end
 		b.height = UI.SetBanner(tex, b.path, w, b.maxH)
-		scrim:SetWidth(math.floor(w * 0.6))
+		scrim:SetWidth(math.floor(w * 0.66))
+		rscrim:SetWidth(math.floor(w * 0.45))
 	end
 	parent:HookScript("OnSizeChanged", size)
 	function b:Set(path)
 		self.path = path
-		if path then size(); tex:Show(); scrim:Show()
-		else self.height = 0; tex:Hide(); scrim:Hide() end
+		if path then size(); tex:Show(); scrim:Show(); rscrim:Show()
+		else self.height = 0; tex:Hide(); scrim:Hide(); rscrim:Hide() end
 		return self.height
 	end
 	return b
@@ -1309,18 +1361,41 @@ end
 
 -- For something that can't be undone: the first click asks, a second click within 4 seconds does it.
 -- A narrow button (a list row's) asks "Click again", which fits where "Click again to confirm" would not.
+-- Escape lets go of it too (EverlookUI 28): UI.DisarmConfirm(window) -> true when a button in `window` (default:
+-- anywhere on screen) was waiting for its second click.
+local armedConfirm, armedButton
+function UI.DisarmConfirm(within)
+	local fn, b = armedConfirm, armedButton
+	if not (fn and b) then return false end
+	if not (b.IsVisible and b:IsVisible()) then return false end
+	if within then
+		local p, n, inside = b, 0, false
+		while p and n < 40 do
+			if p == within then inside = true break end
+			p, n = p.GetParent and p:GetParent(), n + 1
+		end
+		if not inside then return false end
+	end
+	return fn()
+end
+
 function UI.ConfirmButton(parent, label, onConfirm, width, style)
 	local b
 	local armed, before = nil, nil -- armed: a token for the 4-second timer; before: the label to put back
 	local ask = (width or 120) < 150 and "Click again" or "Click again to confirm"
-	local function disarm()
-		if armed then armed = nil; b:SetText(before or label) end
+	local disarm
+	disarm = function()
+		if armedConfirm == disarm then armedConfirm, armedButton = nil, nil end
+		if armed then armed = nil; b:SetText(before or label) return true end
+		return false
 	end
 	b = UI.Button(parent, label, function(self, ...)
 		if not armed then
 			before = self:GetText()
 			local token = {}
 			armed = token
+			if armedConfirm and armedConfirm ~= disarm then armedConfirm() end -- one at a time
+			armedConfirm, armedButton = disarm, self
 			self:SetText(ask)
 			C_Timer.After(4, function() if armed == token then disarm() end end)
 			return
@@ -1344,7 +1419,8 @@ function UI.ButtonRow(stack, buttons)
 		b:SetPoint("LEFT", x, 0)
 		x = x + (d.width or 140) + 8
 		f.buttons[i] = b
-		if d.desc then Tooltip(b, d.label, d.desc) end
+		-- desc (and the tooltip's title, the button's label now) may follow state: desc = function() ... end
+		if d.desc then Tooltip(b, function(self) return self:GetText() or d.label end, d.desc) end
 	end
 	if buttons.refresh then
 		function f:Refresh() buttons.refresh(f) end
@@ -1354,7 +1430,7 @@ function UI.ButtonRow(stack, buttons)
 		local function addKeys(k) for _, w in ipairs(type(k) == "table" and k or { k }) do keys[#keys + 1] = w end end
 		for _, d in ipairs(buttons) do
 			if type(d.label) == "string" then labels[#labels + 1] = d.label end
-			if d.desc then descs[#descs + 1] = d.desc end
+			if type(d.desc) == "string" then descs[#descs + 1] = d.desc end
 			addKeys(d.keywords)
 		end
 		addKeys(buttons.keywords)
@@ -1514,7 +1590,7 @@ function UI.Slider(stack, opt)
 		self:ClearFocus()
 		f:Refresh()
 	end)
-	box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); f:Refresh() end)
+	box:SetScript("OnEscapePressed", function(self) if PopupEscape() then return end self:ClearFocus(); f:Refresh() end)
 	box:SetScript("OnEditFocusGained", function(self) self.border:SetColor(rgba(T.accent)) end)
 	box:SetScript("OnEditFocusLost", function(self) self.border:SetColor(rgba(T.border)) end)
 	Tooltip(f, opt.label, cut and opt.desc or nil)
@@ -1535,6 +1611,7 @@ local function ClosePopup()
 end
 UI.ClosePopup = ClosePopup
 function UI.IsPopupShown() return popup ~= nil and popup:IsShown() end
+function UI.PopupFrames() return popup, catcher end -- (for tests and a window manager)
 
 -- items = { { value, text, icon?, title? }, ... }. A title row can't be clicked.
 -- opts.width overrides the owner's width; opts.atCursor opens it at the mouse.
@@ -1546,7 +1623,25 @@ local function OpenPopup(owner, items, current, onPick, opts)
 		catcher:SetAllPoints(UIParent)
 		catcher:SetFrameStrata("FULLSCREEN_DIALOG")
 		catcher:SetScript("OnClick", ClosePopup)
+		-- Escape closes the list wherever it was opened from (EverlookUI 28: a menu at the pointer, a frame that takes no
+		-- keys); every other key reaches the game. Out of combat only, like a window's Escape.
+		escFrames[catcher] = true
+		WatchCombat()
+		catcher:SetScript("OnShow", function(self) UI.TakeEscape(self) end)
+		catcher:SetScript("OnKeyDown", function(self, key)
+			local esc = key == "ESCAPE"
+			if not (InCombatLockdown and InCombatLockdown()) then
+				pcall(self.SetPropagateKeyboardInput, self, not esc)
+				if not esc and not self:GetPropagateKeyboardInput() then self:EnableKeyboard(false) end
+			end
+			if esc then ClosePopup() end
+		end)
 		popup = CreateFrame("Frame", nil, UIParent)
+		-- its owner went away (its window closed, its page changed): the list goes with it
+		popup:SetScript("OnUpdate", function(self)
+			local o = self.owner
+			if o and o.IsVisible and not o:IsVisible() then ClosePopup() end
+		end)
 		popup:SetFrameStrata("FULLSCREEN_DIALOG")
 		popup:SetFrameLevel(catcher:GetFrameLevel() + 10)
 		popup:SetClampedToScreen(true)
@@ -1603,6 +1698,7 @@ local function OpenPopup(owner, items, current, onPick, opts)
 	else
 		popup:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
 	end
+	popup.owner = (not opts.atCursor) and owner or nil -- a menu at the pointer may outlive what was clicked (a bar that hides)
 	catcher:Show()
 	popup:Show()
 end
@@ -1746,7 +1842,7 @@ function UI.EditBox(parent, width, height)
 	box.bg, box.border = U.RoundBox(box, 4, T.surface, T.border)
 	box:SetScript("OnEditFocusGained", function(self) self.border:SetColor(rgba(T.accent)) end)
 	box:SetScript("OnEditFocusLost", function(self) self.border:SetColor(rgba(T.border)) end)
-	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	box:SetScript("OnEscapePressed", function(self) if PopupEscape() then return end self:ClearFocus() end)
 	return box
 end
 
@@ -1794,9 +1890,45 @@ function UI.Input(stack, opt)
 		if opt.onEnter then opt.onEnter(self:GetText(), self) end
 		self:ClearFocus()
 	end)
+	if not opt.get and opt.clear ~= false then
+		-- a box that isn't bound (a filter, a search): Escape clears it (EverlookUI 29), the list it filters comes back;
+		-- an empty box lets go. An x at its right end does the same while there is text. opt.clear = false: neither.
+		local function clearText()
+			if (box:GetText() or "") == "" then return false end
+			box:SetText("")
+			updateHint()
+			if opt.onChange then opt.onChange("") end
+			return true
+		end
+		f.Clear = clearText
+		box:SetScript("OnEscapePressed", function(self)
+			if PopupEscape() then return end
+			if not clearText() then self:ClearFocus() end
+		end)
+		if opt.onChange then
+			box:SetTextInsets(8, 24, 0, 0)
+			local x = CreateFrame("Button", nil, box)
+			x:SetSize(22, 22)
+			x:SetPoint("RIGHT", -2, 0)
+			local xt = Text(x, T.font, T.muted)
+			xt:SetPoint("CENTER")
+			xt:SetText("x")
+			x:SetScript("OnEnter", function() xt:SetTextColor(rgba(T.text)) end)
+			x:SetScript("OnLeave", function() xt:SetTextColor(rgba(T.muted)) end)
+			x:SetScript("OnClick", function() clearText() end)
+			Tooltip(x, "Clear", "Escape does the same.")
+			x:Hide()
+			f.clearButton = x
+			box:HookScript("OnTextChanged", function(self) x:SetShown((self:GetText() or "") ~= "") end)
+		end
+	end
 	if opt.get then
 		-- Escape throws away what was typed (leaving the box would otherwise save it)
-		box:SetScript("OnEscapePressed", function(self) self:SetText(opt.get() or ""); self:ClearFocus() end)
+		box:SetScript("OnEscapePressed", function(self)
+			if PopupEscape() then return end
+			self:SetText(opt.get() or "")
+			self:ClearFocus()
+		end)
 	end
 	if opt.button then
 		local b = UI.Button(f, opt.button.label, function() opt.button.onClick(box:GetText(), box) end, bw, opt.button.style)
@@ -3315,6 +3447,7 @@ function App:Section(id, title, build, opts)
 	local s = { id = id, title = title, build = build }
 	if type(opts) == "table" then
 		s.group, s.panel, s.show, s.hide = opts.group, opts.panel and true or nil, opts.show, opts.hide
+		s.escape = opts.escape -- (EverlookUI 29) fn(frame, app, section) -> true when the page used Escape itself
 	end
 	self.sections[id] = s
 	self.order[#self.order + 1] = id
@@ -3739,9 +3872,10 @@ function App:CreateSearch(f, width, parent)
 	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	-- Escape clears the search; Escape in an empty box closes the window
 	box:SetScript("OnEscapePressed", function(self)
+		if PopupEscape() then return end
 		local had = (self:GetText() or "") ~= "" or app.searching
 		self:ClearFocus()
-		if had then app:StopSearch() else app:Close() end
+		if had then app:StopSearch() else UI.EscapeWindow(f) end
 	end)
 	update()
 	f.searchBox = box
@@ -4262,6 +4396,12 @@ function App:CreateWindow()
 	f:SetScript("OnSizeChanged", function(_, w) app:OnWindowSized(w) end)
 
 	-- Ctrl+Z is Undo (Ctrl+F, set by CreateSearch, focuses the search box)
+	-- Escape: a search clears first (CreateSearch), then the page's own steps (App:Escape); then the window closes
+	local searchEscape = f.eluiEscape
+	f.eluiEscape = function(self)
+		if searchEscape and searchEscape(self) then return true end
+		return app:Escape()
+	end
 	local searchKey = f.eluiKey
 	f.eluiKey = function(self, key)
 		if key == "Z" and IsControlKeyDown() then app:Undo() return true end
@@ -4699,6 +4839,24 @@ end
 
 function App:Close()
 	if self.window then self.window:Hide() end
+end
+
+-- Escape, before the window (or the home the page is drawn in) closes (EverlookUI 29): the page shown gets a go
+-- (its section's escape: a picker closes, a filter clears, an edit is cancelled), then spec.onEscape(app). True when
+-- one of them used the key.
+function App:Escape()
+	local s = self.current and self.sections[self.current]
+	if s and type(s.escape) == "function" and not self.searching then
+		local ok, used = pcall(s.escape, s.holder or s.stack, self, s)
+		if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(used) end
+		elseif used then return true end
+	end
+	if type(self.spec.onEscape) == "function" then
+		local ok, used = pcall(self.spec.onEscape, self)
+		if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(used) end
+		elseif used then return true end
+	end
+	return false
 end
 
 function App:IsShown() return self.window ~= nil and self.window:IsShown() end
@@ -5335,8 +5493,9 @@ end
 -- One window of ours at a time (EverlookUI 22). Our windows (every app window, the /edb home, and any frame an addon
 -- names with UI.FamilyWindow) take each other's place: when one opens while another is on screen, the other hides and
 -- the new one opens where it stood (top left corner on top left corner), with a small "< Name" back link in its
--- header that brings the old one back. Closing a window (Escape, its X) just closes it. Windows of other addons and
--- the game's own are never touched.
+-- header that brings the old one back; Escape goes back the same way (EverlookUI 28, UI.EscapeWindow). A window's X
+-- just closes it, and so does Escape on a window opened on its own. Windows of other addons and the game's own are
+-- never touched.
 --   UI.FamilyWindow(frame, info)   frame takes part; info: { backLabel, noHost, noHandOff, minWidth, minHeight }
 --   UI.HandOff(from, to)           show `to` in `from`'s place (from: default the one of ours on screen)
 --   UI.HandBack(frame)             the back link: hide `frame`, show the one it came from
@@ -5410,6 +5569,7 @@ local function makeBack(f)
 		self.icon:SetVertexColor(rgba(T.text))
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
 		GameTooltip:AddLine("Back to " .. (self.label:GetText() or ""), 1, 1, 1)
+		GameTooltip:AddLine("Escape goes back too.", T.muted[1], T.muted[2], T.muted[3])
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function(self)
@@ -5673,11 +5833,12 @@ function UI.HostFrame(f, container, view)
 	else
 		f:SetAllPoints(container)
 	end
-	-- Escape: the window's own first (a search clears), then the whole home closes
+	-- Escape: the window's own first (a search clears), then the home's own (it goes back, or closes)
 	f.eluiEscape = function(self)
 		if saved.escape and saved.escape(self) then return true end
+		if UI.EscapeModal and UI.EscapeModal(self) then return true end
 		local top = topWindow(container)
-		if top and top.Hide then top:Hide() end
+		if top and top.Hide then UI.EscapeWindow(top) end
 		return true
 	end
 	if not f:IsShown() then f:Show() end
@@ -5875,7 +6036,8 @@ end
 --       settings = fn }                             -- "Settings": the addon's own settings
 --   UI.HomePageOf(folder), UI.OnHomePage(fn)        the page (registered, or one made from its app); listen for new ones
 --   UI.HomeLists(hidden, skip)                      the nav: yours (loaded) and more (off, broken, missing; not hidden)
---   UI.HomeView(parent, opts)                       the right side: v:ShowAddon(folder) draws that addon's page
+--   UI.HomeView(parent, opts)                       the right side: v:ShowAddon(folder) draws that addon's page;
+--                                                   v:ShowList() goes back from a drawn tab to its list (EverlookUI 28)
 -- No secure frames anywhere here, so the window can always close on Escape, in combat too.
 ------------------------------------------------------------------------
 UI.homePages = UI.homePages or {}
@@ -6241,6 +6403,25 @@ function UI.HomeView(parent, opts)
 	function v:SetBanner(path)
 		self.bannerH = backdrop:Set(path)
 		wash:SetShown(not path)
+		self.onBanner = path and true or nil
+		self:BannerText()
+	end
+	-- on a picture the header's text gets a solid shadow, and its grey lines a lighter grey, so they read
+	local function legible(fs, on, color)
+		if not fs then return end
+		if on then fs:SetShadowColor(0, 0, 0, 1); fs:SetShadowOffset(1, -1) else fs:SetShadowOffset(0, 0) end
+		if color then fs:SetTextColor(rgba(color)) end
+	end
+	local LIGHT = { 0.82, 0.84, 0.88, 1 }
+	function v:BannerText()
+		local on = self.onBanner
+		legible(title, on)
+		legible(what, on, on and LIGHT or T.muted)
+		legible(status, on, on and LIGHT or T.muted)
+		for _, l in ipairs(self.links or {}) do
+			legible(l.label, on, on and LIGHT or (l.def and l.def.style == "accent" and T.accent or T.muted))
+			if l.icon then l.icon:SetVertexColor(rgba(on and LIGHT or T.muted)) end
+		end
 	end
 
 	-- the tabs: one strip, the same for every addon; a thin accent line under it
@@ -6274,6 +6455,8 @@ function UI.HomeView(parent, opts)
 	local function link(i)
 		if not links[i] then
 			links[i] = ToolLink(v, T, { label = "", icon = "gear" }, function(self) if self.fn then self.fn() end end)
+			-- after the pointer leaves, a link on a banner goes back to the banner's lighter grey
+			links[i]:HookScript("OnLeave", function() if v.onBanner then v:BannerText() end end)
 		end
 		return links[i]
 	end
@@ -6417,6 +6600,34 @@ function UI.HomeView(parent, opts)
 		return true
 	end
 
+	-- Back to the addon's list (its rows and the gold button) from whatever is drawn here: the "Overview" link, or a
+	-- click on the addon in the home's own list. It stays on the list for this visit and the next (the tab shown last
+	-- is forgotten). True when something was drawn.
+	function v:ShowList()
+		if not self.hosted then return false end
+		self:Release()
+		self.autoFor = self.folder
+		local st = opts.store and opts.store()
+		if type(st) == "table" and self.folder then st[self.folder] = nil end
+		self:Paint()
+		return true
+	end
+
+	-- Escape, before the home closes (EverlookUI 29): what's drawn here gets a go first (an app page's own steps, a
+	-- window's own Escape). The home asks this from its own Escape. True when the key was used.
+	function v:Escape()
+		local cur = self.hosted
+		if not cur then return false end
+		if cur.app and cur.app.Escape then return cur.app:Escape() and true or false end
+		local saved = cur.frame and cur.frame.eluiHosted
+		if saved and type(saved.escape) == "function" then
+			local ok, used = pcall(saved.escape, cur.frame)
+			if not ok then report(used) return false end
+			return used and true or false
+		end
+		return false
+	end
+
 	-- A hosted window closed itself: the page shows its list again.
 	function v:Lost(f)
 		if self.hosted and self.hosted.frame == f then
@@ -6557,6 +6768,8 @@ function UI.HomeView(parent, opts)
 		if n > 0 then y = y + n * HOME_ROW_H + 8 + 16 end
 		-- one gold button: only while nothing is drawn (what's drawn may have its own); else it's a link top right
 		local lnk = {}
+		-- something is drawn: the way back to the list, first in the row
+		if hosted then lnk[1] = { label = "Overview", icon = "chevron-left", run = true, onClick = function() v:ShowList() end } end
 		if primaryDef and not hosted then
 			primary:SetText(homeValue(primaryDef.label) or "")
 			primary:SetWidth(math.max(140, math.ceil(primary.label:GetStringWidth() or 100) + 40))
@@ -6585,6 +6798,7 @@ function UI.HomeView(parent, opts)
 		end
 		for i = #lnk + 1, #links do links[i]:Hide() end
 		what:SetPoint("RIGHT", prev or v, prev and "LEFT" or "RIGHT", -8, 0)
+		v:BannerText()
 	end
 
 	local function head(e, page, dim)
@@ -6664,18 +6878,21 @@ function UI.HomeView(parent, opts)
 		local state, reason = UI.AddonState(folder)
 		if state == "loaded" or UI.homePages[folder] then
 			local tabs = loaded(e, UI.HomePageOf(folder))
-			-- the first visit of this page while the home is open: the tab used last (or the first) is shown
+			-- the first visit of this page while the home is open: the tab you used last is shown again, but only one
+			-- that showed a page here before (remembered when it did) or one the addon marks page = true. Opening the
+			-- page never clicks anything else for you: a tab that does something (unlock, copy, test) only runs when
+			-- you click it. Nothing remembered: the page's list.
 			if not self.hosted and #tabs > 0 and self.autoFor ~= folder then
 				self.autoFor = folder
 				local st = opts.store and opts.store()
 				local want = type(st) == "table" and st[folder] or nil
 				local pick
 				for i, d in ipairs(tabs) do
-					if homeValue(d.label) == want and not self.nohost[key(d.label)] then pick = i break end
+					if not d.action and homeValue(d.label) == want and not self.nohost[key(d.label)] then pick = i break end
 				end
 				if not pick then
 					for i, d in ipairs(tabs) do
-						if not self.nohost[key(d.label)] then pick = i break end
+						if d.page == true and not self.nohost[key(d.label)] then pick = i break end
 					end
 				end
 				if pick then self:Run(tabs[pick].onClick, pick) end
@@ -6701,6 +6918,185 @@ function UI.HomeView(parent, opts)
 		self.autoFor = nil
 	end)
 	return v
+end
+
+------------------------------------------------------------------------
+-- A mode panel (EverlookUI 29): the one small panel every addon shows while a mode is on (moving frames, a test, an
+-- edit mode), so a mode always has the same visible way out. A line of text, one button that ends the mode, and a
+-- muted hint under it; Escape ends it too (out of combat; every other key reaches the game).
+--   local p = UI.ModePanel({ text = "Drag the bars where you want them." or fn, button = "Done" or fn,
+--                            hint = "Esc: lock" (default "Esc: <button>"; with onCancel "Esc: cancel"),
+--                            onEnd = fn(panel),      -- the button: keep what was done, leave the mode
+--                            onCancel = fn(panel),   -- Escape, when leaving by Escape should undo (default: onEnd)
+--                            title = "Whack", icon = "sword", theme = T, width = 300, name = "GlobalName",
+--                            point = { "TOP", UIParent, "TOP", 0, -120 } })
+--   p:Open() / p:Close() (no callback) / p:Refresh() (reads text and button again) / p:IsShown()
+--   p:End() and p:Cancel() do what the button and Escape do. The panel moves by dragging; it never takes focus.
+------------------------------------------------------------------------
+function UI.ModePanel(def)
+	assert(type(def) == "table", "ModePanel needs a table")
+	local T = def.theme or UI.Theme
+	local W = math.max(220, math.min(420, def.width or 300))
+	local p = CreateFrame("Frame", def.name, UIParent)
+	p.eluiTheme = T
+	p.def = def
+	p:SetSize(W, 96)
+	p:SetFrameStrata("DIALOG")
+	p:SetClampedToScreen(true)
+	p:EnableMouse(true)
+	p:SetMovable(true)
+	p:RegisterForDrag("LeftButton")
+	p:SetScript("OnDragStart", function(self) self:StartMoving() end)
+	p:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+	local pt = def.point
+	if type(pt) == "table" and pt[1] then p:SetPoint(unpack(pt)) else p:SetPoint("TOP", UIParent, "TOP", 0, -120) end
+	p:Hide()
+	WindowChrome(p, T)
+	UI.RegisterWindow(p, { title = def.title or "Mode", noTaskbar = true, noHost = true })
+	local top = 12
+	if def.title then
+		local bar = UI.TitleBar(p, { title = def.title, icon = def.icon, onClose = function() p:End() end })
+		p.title = bar.title
+		top = TITLEBAR_H + 10
+	end
+	local text = Text(p, T.font, T.text)
+	text:SetPoint("TOPLEFT", 14, -top)
+	text:SetWidth(W - 28)
+	text:SetJustifyH("LEFT")
+	p.text = text
+	local hint = Text(p, T.fontSmall + 1, T.muted)
+	hint:SetWordWrap(false)
+	p.hint = hint
+	local function value(x)
+		if type(x) ~= "function" then return x end
+		local ok, r = pcall(x, p)
+		if ok then return r end
+		report(r)
+		return nil
+	end
+	local function run(fn)
+		if type(fn) ~= "function" then return end
+		local ok, err = pcall(fn, p)
+		if not ok then report(err) end
+	end
+	-- the button ends the mode; Escape cancels it (the same thing unless the addon tells them apart)
+	function p:End()
+		if self.ending then return end
+		self.ending = true
+		self:Hide()
+		run(def.onEnd)
+		self.ending = nil
+	end
+	function p:Cancel()
+		if self.ending then return end
+		if not def.onCancel then return self:End() end
+		self.ending = true
+		self:Hide()
+		run(def.onCancel)
+		self.ending = nil
+	end
+	local button = UI.Button(p, "", function() p:End() end, 110, "accent")
+	p.button = button
+	function p:Refresh()
+		text:SetText(tostring(value(def.text) or ""))
+		local label = tostring(value(def.button) or "Done")
+		button:SetText(label)
+		button:SetWidth(math.max(90, math.ceil(StringWidth(button.label)) + 32))
+		hint:SetText(tostring(value(def.hint) or (def.onCancel and "Esc: cancel" or ("Esc: " .. label:lower()))))
+		local th = math.ceil(text:GetStringHeight() or 14)
+		button:ClearAllPoints()
+		button:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -(top + th + 10))
+		hint:ClearAllPoints()
+		hint:SetPoint("LEFT", button, "RIGHT", 12, 0)
+		hint:SetPoint("RIGHT", p, "RIGHT", -12, 0)
+		p:SetHeight(top + th + 10 + 26 + 12)
+	end
+	function p:Open()
+		self:Refresh()
+		self:Show()
+		if self.Raise then self:Raise() end
+		return self
+	end
+	function p:Close() self:Hide() end
+	p:SetScript("OnShow", function(self) self:Refresh() end)
+	UI.CloseOnEscape(p)
+	p.eluiEscape = function(self) self:Cancel() return true end
+	return p
+end
+
+------------------------------------------------------------------------
+-- A modal cover (EverlookUI 29): a question that must be answered before anything else in a window (unsaved changes:
+-- Save / Discard / Keep editing). It covers the whole window; when the window's page is drawn inside the /edb home it
+-- covers the home instead, so nothing behind it can be clicked there either (the tabs, the list, another addon).
+--   local m = UI.Modal(owner, { onCancel = fn(m), dim = 0.6 })   owner: an app, or a frame inside one of our windows
+--   m:Open() / m:Close()     m.box: a card in the middle to put the text and buttons on (m.box:SetSize(w, h))
+--   Escape and a click outside the card run onCancel (default: nothing happens, the question stays); m:IsShown()
+------------------------------------------------------------------------
+local openModals = {}
+function UI.EscapeModal(window)
+	for i = #openModals, 1, -1 do
+		local m = openModals[i]
+		if m:IsShown() and (not window or m.over == window or topWindow(m) == topWindow(window)) then
+			m:Cancel()
+			return true -- the question took the key, answered or not
+		end
+	end
+	return false
+end
+
+function UI.Modal(owner, opts)
+	opts = opts or {}
+	local app = type(owner) == "table" and owner.sections and owner or nil
+	local T = (app and app.T) or (type(owner) == "table" and owner.GetParent and ThemeOf(owner)) or UI.Theme
+	local m = CreateFrame("Button", nil, UIParent)
+	m.eluiTheme = T
+	m:EnableMouse(true)
+	m:Hide()
+	m.shade = U.Solid(m, "BACKGROUND", 0, 0, 0, opts.dim or 0.6)
+	m.shade:SetAllPoints(m)
+	if m.EnableMouseWheel then m:EnableMouseWheel(true); m:SetScript("OnMouseWheel", function() end) end
+	local box = CreateFrame("Frame", nil, m)
+	box.eluiTheme = T
+	box:SetSize(opts.width or 340, opts.height or 130)
+	box:SetPoint("CENTER")
+	box:EnableMouse(true)
+	box.bg, box.edge = U.RoundBox(box, 6, T.surface, T.border)
+	m.box = box
+	-- what to cover right now: the window the owner sits in; for an app whose page is drawn in the home, the home
+	local function target()
+		if app then
+			if app.hostIn then return topWindow(app.hostIn) end
+			return app.window
+		end
+		return owner and topWindow(owner) or nil
+	end
+	function m:Cancel()
+		if type(opts.onCancel) == "function" then
+			local ok, err = pcall(opts.onCancel, self)
+			if not ok then report(err) end
+		end
+	end
+	function m:Open()
+		local over = target()
+		if not over then return self end
+		ClosePopup()
+		self.over = over
+		self:SetParent(over)
+		self:ClearAllPoints()
+		self:SetAllPoints(over)
+		self:SetFrameStrata(over:GetFrameStrata())
+		self:SetFrameLevel(math.min(9500, (over:GetFrameLevel() or 0) + 200))
+		self:Show()
+		for i = #openModals, 1, -1 do if openModals[i] == self then table.remove(openModals, i) end end
+		openModals[#openModals + 1] = self
+		return self
+	end
+	function m:Close() self:Hide() end
+	m:SetScript("OnHide", function(self)
+		for i = #openModals, 1, -1 do if openModals[i] == self then table.remove(openModals, i) end end
+	end)
+	m:SetScript("OnClick", function(self) self:Cancel() end)
+	return m
 end
 
 ------------------------------------------------------------------------

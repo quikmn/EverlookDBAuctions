@@ -96,6 +96,7 @@ local function buildListRow(L)
     if not self.index then return end
     ns.db().listSel = self.index
     SH.deleteArmed = nil
+    SH.fresh = nil   -- picking a list keeps the one just made
     if ns.consumables then ns.consumables.close() end
     render()
   end)
@@ -132,9 +133,20 @@ local function buildQueryRow(L)
   b.remove:SetScript("OnClick", function()
     local l = picked()
     if l and b.index then
-      local q = table.remove(l.queries, b.index)
+      local at = b.index
+      local q = table.remove(l.queries, at)
+      local want = l.want and q and l.want[q]
       if l.want and q then l.want[q] = nil end
       if SH.editing and SH.editing.query == q then SH.editing = nil end
+      -- Undo (the button at the bottom right) puts it back where it was, with its amount
+      if q then
+        SH.undo = { list = l, fn = function()
+          table.insert(l.queries, math.min(at, #l.queries + 1), q)
+          if want then l.want = l.want or {}; l.want[q] = want end
+          return "Put back " .. plain(q) .. "."
+        end }
+        setStatus("Removed " .. plain(q) .. ". Undo puts it back.", T.dim)
+      end
       render()
     end
   end)
@@ -197,7 +209,7 @@ function render()
   local l = picked()
   for _, w in ipairs(f.needList) do w:SetShown(l ~= nil) end
   f.none:SetShown(l == nil)
-  if not l then return end
+  if not l then f.undoBtn:Hide(); return end
   if f.name:HasFocus() and f.name.edbList ~= l then f.name:ClearFocus() end   -- saves the name for its own list
   if not f.name:HasFocus() then f.name:SetText(plain(l.name)) end
   f.queries.empty:SetText("No searches yet. Type one above and press Add.")
@@ -226,6 +238,43 @@ function render()
   local e = SH.editing
   if e and e.list ~= l then SH.editing, e = nil, nil end
   f.addBtn:SetText(e and "Save" or "Add")
+  -- the way out of what a click started, in words: a list just made, a search being changed
+  local fresh = SH.fresh and SH.fresh.list == l
+  f.nameLabel:SetText(fresh and ("LIST NAME   " .. C_MUTE .. "Enter: keep it \194\183 Esc: cancel|r") or "LIST NAME")
+  f.addLabel:SetText(e and ("CHANGE THE SEARCH   " .. C_MUTE .. "Enter: save \194\183 Esc: cancel|r") or "ADD A SEARCH")
+  f.undoBtn:SetShown(SH.undo ~= nil and SH.undo.list == l)
+end
+
+-- Cancels New: the list just made goes again (while it is still empty) and the list picked before comes back.
+-- Returns true when a list was taken away.
+function SH.cancelNew()
+  local fr = SH.fresh
+  SH.fresh = nil
+  if not fr then return false end
+  local all = lists()
+  for i, x in ipairs(all) do
+    if x == fr.list then
+      if #x.queries > 0 then return false end
+      table.remove(all, i)
+      ns.db().listSel = fr.before and math.max(1, math.min(fr.before, #all)) or nil
+      setStatus("No list made.", T.dim)
+      render()
+      return true
+    end
+  end
+  return false
+end
+
+-- Undo for the last thing taken away in the picked list (a removed search, Reset bought).
+function SH.undoLast()
+  local u = SH.undo
+  SH.undo = nil
+  if not u then return false end
+  local still = false
+  for _, x in ipairs(lists()) do if x == u.list then still = true end end
+  if still then setStatus(u.fn(), T.good) end
+  render()
+  return still
 end
 
 -- Saves a typed search into list l: a new one, or in place of the search being changed (keeping its amount to
@@ -369,11 +418,13 @@ local function makeFrame()
   title:SetText("Shopping lists")
   title:SetTextColor(unpack(PLACE))
   local function startList()
-    newList("Shopping list")
+    local _, before = picked()
+    SH.fresh = { list = newList("Shopping list"), before = before }   -- Escape in the name box takes it away again
+    SH.deleteArmed = nil
     render()
     f.name:SetFocus()
     f.name:HighlightText()
-    setStatus("New list made. Name it, then type a search under Add a search and press Add.", T.good)
+    setStatus("New list made. Type its name and press Enter, then add a search. Esc: no new list.", T.good)
   end
   local new = UI.button(left, "New", 76, 22, "small")
   new:SetPoint("TOPLEFT", 10, -34)
@@ -441,6 +492,7 @@ local function makeFrame()
 
   local nl = needs(UI.label(R, "LIST NAME"))
   nl:SetPoint("TOPLEFT", 12, -10)
+  f.nameLabel = nl
   f.name = needs(UI.input(R, 170, 24, { max = 60 }))
   f.name:SetPoint("TOPLEFT", 12, -24)
   -- the name is kept when you press Enter or click elsewhere (New list puts you straight in here, and the next
@@ -457,10 +509,15 @@ local function makeFrame()
   f.name:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
   f.name:SetScript("OnEscapePressed", function(self)
     self.edbUndo = true
+    local fresh = SH.fresh
     self:ClearFocus()
+    -- a list New just made: Escape takes it away again, back to the list from before
+    SH.fresh = fresh
+    SH.cancelNew()
   end)
   f.name:HookScript("OnEditFocusLost", function(self)
     if self.edbUndo then self.edbUndo = nil else saveName(self) end
+    SH.fresh = nil   -- named (Enter, or a click elsewhere): the new list stays
     render()
   end)
 
@@ -515,6 +572,7 @@ local function makeFrame()
   local al = needs(UI.label(R, "ADD A SEARCH"))
   al:SetTextColor(unpack(PLACE))
   al:SetPoint("TOPLEFT", 12, -70)
+  f.addLabel = al
   f.count = needs(UI.text(R, "mute"))
   f.count:SetPoint("TOPRIGHT", -12, -70)
   f.count:SetJustifyH("RIGHT")
@@ -559,8 +617,11 @@ local function makeFrame()
   f.reset:SetPoint("RIGHT", -6, 0)
   f.reset:SetScript("OnClick", function()
     local l = picked()
-    if l then l.got = nil end
-    setStatus("What was bought is no longer counted: Buy this list asks for the whole amounts again.", T.dim)
+    if not l then return end
+    local got = l.got
+    l.got = nil
+    SH.undo = { list = l, fn = function() l.got = got; return "What was bought counts again." end }
+    setStatus("What was bought is no longer counted: Buy this list asks for the whole amounts again. Undo puts it back.", T.dim)
     render()
   end)
   UI.tip(f.reset, "Forget what was bought", "Buy this list counts what it bought, so it never buys the same twice. This starts the list over.")
@@ -640,12 +701,19 @@ local function makeFrame()
   end)
   f.io = io
 
+  -- Undo, beside the status line: shown after a search was removed or Reset bought was pressed
+  f.undoBtn = UI.button(f, "Undo", 56, 18, "small")
+  f.undoBtn:SetPoint("BOTTOMRIGHT", -10, 6)
+  f.undoBtn:SetScript("OnClick", function() SH.undoLast() end)
+  UI.tip(f.undoBtn, "Undo", "Puts back what you just removed from this list.")
+  f.undoBtn:Hide()
   f.status = UI.text(f, "dim")
   f.status:SetPoint("BOTTOMLEFT", 12, 9)
-  f.status:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  f.status:SetPoint("RIGHT", f.undoBtn, "LEFT", -8, 0)
 
   f:SetScript("OnShow", function()
     f.io:Hide()
+    SH.fresh, SH.undo = nil, nil
     local d = ns.db()
     f.io.countHave:EdbChecked(not (d and d.importCountHave == false))
     render()

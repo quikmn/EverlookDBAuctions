@@ -30,6 +30,33 @@ function P.add(list, e, max)
   return e
 end
 
+-- Takes out the purchases that were logged a second time when their mail was taken (v0.42 and before: taking one
+-- mail in several steps added it again each time). Such a copy is a "won" entry written in the very second another
+-- entry of the same item and price was marked as arrived. Returns how many were removed.
+function P.dropMailCopies(list)
+  local arrived = {}   -- "id:c" -> { [second] = true } of entries marked arrived
+  for _, e in ipairs(list) do
+    if type(e) == "table" and e.arrived then
+      local k = tostring(e.id) .. ":" .. tostring(e.c)
+      arrived[k] = arrived[k] or {}
+      arrived[k][e.arrived] = true
+    end
+  end
+  local n = 0
+  for i = #list, 1, -1 do
+    local e = list[i]
+    if type(e) == "table" and e.won and e.t then
+      local at = arrived[tostring(e.id) .. ":" .. tostring(e.c)]
+      if at and (at[e.t] or at[e.t - 1] or at[e.t + 1]) then
+        -- the copy before it in the chain was marked arrived when this one was written; it stays the one entry
+        table.remove(list, i)
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
 -- Adds money taken from the mail; returns it, or nil when there was none.
 function P.addIncome(list, e, max)
   if type(e) ~= "table" or not tonumber(e.c) or e.c <= 0 then return nil end
