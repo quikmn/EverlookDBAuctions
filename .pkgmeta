@@ -8,3 +8,4 @@ ignore:
   - tests
   - curseforge
   - screenshots
+  - Media/market_art.py

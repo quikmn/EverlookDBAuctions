@@ -42,6 +42,7 @@ local function build()
   local app = UI:NewApp({
     name = "EverlookDB Auctions",
     addon = ADDON,
+    banner = "Interface\\AddOns\\" .. ADDON .. "\\Media\\AuctionsBanner", -- on its /edb page (Home draws its own)
     slash = "/eah",
     tagline = "Prices, Quick sell and shopping lists for the auction house. Sellers and bidders are never saved.",
     subtitle = "Prices, gold and gear",

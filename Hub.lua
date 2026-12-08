@@ -374,10 +374,22 @@ local function buildHome(holder)
   home.frame = holder
   local head = H.head(holder, "home", "Home", H.HOME_SUB)
   home.head = head
+  -- the night market behind the title (EverlookUI 25): the line under the title keeps to its darker left side
+  local top = 66
+  if EUI.BannerBackdrop then
+    home.banner = EUI.BannerBackdrop(holder, 100, T)
+    local bh = home.banner:Set("Interface\\AddOns\\" .. ADDON .. "\\Media\\AuctionsBanner")
+    if bh > 0 then
+      top = math.max(top, bh + 10)
+      head.sub:SetPoint("RIGHT", holder, "LEFT", 380, 0)
+      head.sub:SetWordWrap(true)
+    end
+  end
+  home.top = top
 
   -- Prices anywhere: the remote auction house, a search box on Home
   local p = card(holder, "search", "Prices anywhere", nil)
-  p:SetPoint("TOPLEFT", PAD, -66)
+  p:SetPoint("TOPLEFT", PAD, -top)
   p:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
   p:SetHeight(104)
   p:EnableMouse(true)
@@ -424,7 +436,7 @@ local function buildHome(holder)
       local i = c.slotIndex - 1
       local col, row = i % 2, math.floor(i / 2)
       c:ClearAllPoints()
-      c:SetPoint("TOPLEFT", holder, "TOPLEFT", PAD + col * (cw + 12), -(66 + 104 + 12 + row * (CARD_H + 12)))
+      c:SetPoint("TOPLEFT", holder, "TOPLEFT", PAD + col * (cw + 12), -(top + 104 + 12 + row * (CARD_H + 12)))
       c:SetWidth(cw)
     end
   end
