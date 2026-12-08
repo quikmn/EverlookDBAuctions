@@ -146,6 +146,7 @@ def main() -> int:
     failures += item_tip()
     failures += health()
     failures += hub()
+    failures += home_page()
     failures += disenchanting()
     failures += list_import()
     failures += buy_list()
@@ -4376,6 +4377,85 @@ def hub():
         card.more.scripts.OnClick(card.more)
         check(G.HUB_APP.shown and G.HUB_APP.current == "log" and ns.purchases.mode == "income",
               f"the link opens the AH log on Income ({G.HUB_APP.current}, {ns.purchases.mode})")
+    return failures
+
+
+def home_page():
+    """Its page in the EverlookDB window (Hub.lua, EverlookUI's RegisterHomePage): registered at load, the price age as
+    status and badge, the six rows and Search prices, each opening the main window on its page."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("MOCK_DB = {}; time = time or os.time; date = date or os.date")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    ns.db = lua.eval("function() return MOCK_DB end")
+    run(source_of("Hub.lua"), "Hub.lua", "EverlookDBAuctions", ns)
+    H = ns.hub
+    G = lua.globals()
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("home page: " + what)
+
+    UI = lua.eval('(LibStub("EverlookUI-1"))')
+    page = UI.homePages["EverlookDBAuctions"]
+    check(page is not None, "registered at load")
+    if page is None:
+        return failures
+    labels = [page.rows[i].label for i in range(1, len(page.rows) + 1)]
+    check(labels == ["Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists"],
+          f"the rows: {labels}")
+    check(page.primary.label == "Search prices", f"the gold button: {page.primary.label}")
+    check(UI.HomePageOf("EverlookDBAuctions").title == "Auctions", "the short name from the family")
+
+    # status and badge from the price age
+    now = lua.eval("time({ year = 2026, month = 12, day = 8, hour = 12, min = 0, sec = 0 })")
+    H.priceLines = lua.eval("function() return { 'Alliance: 8,123 prices, your scan 12 min old', 'Price Feed: other players\\' scan, 5 min old' } end")
+    check(H.homeStatus(now) == "Alliance: 8,123 prices, your scan 12 min old", f"status: {H.homeStatus(now)}")
+    H.priceLines = lua.eval("function() return { 'Alliance: no scan of your own yet (open the auction house once)', 'Price Feed: other players\\' scan, 5 min old' } end")
+    check(H.homeStatus(now) == "Price Feed: other players' scan, 5 min old", f"no scan of your own: the feed's line ({H.homeStatus(now)})")
+    check(H.homeBadge(now) is None, "no prices: no badge")
+    ns.pricesAt = lua.eval("function(now) return function() return now - 3600, false end end")(now)
+    check(H.homeBadge(now) is None, "an hour old: no badge")
+    ns.pricesAt = lua.eval("function(now) return function() return now - 2 * 86400 - 60, true end end")(now)
+    check(H.homeBadge(now) == "2d", f"two days old: {H.homeBadge(now)}")
+
+    # clicks open the main window on the page
+    lua.execute("""
+      HUB_APP = { sections = { home = {}, search = {}, log = {}, gear = {}, crafts = {}, deals = {}, shopping = {}, general = {} }, shown = false }
+      function HUB_APP:Open(id) self.shown = true; self.current = id or self.current or "home" end
+      function HUB_APP:Close() self.shown = false end
+      function HUB_APP:IsShown() return self.shown end
+    """)
+    ns.app = G.HUB_APP
+    H.ready = True
+    ns.purchases = lua.table()
+    want = ["log", "log", "gear", "crafts", "deals", "shopping"]
+    for i, pid in enumerate(want, 1):
+        page.rows[i].onClick()
+        check(G.HUB_APP.current == pid, f"{labels[i - 1]} opens {pid} ({G.HUB_APP.current})")
+    page.rows[1].onClick()
+    check(ns.purchases.mode == "income", "Gold and income without the Gold page: the AH log's Income")
+    ns.gold = lua.table()
+    G.HUB_APP.sections.gold = lua.table()
+    page.rows[1].onClick()
+    check(G.HUB_APP.current == "gold", f"Gold and income: the Gold page ({G.HUB_APP.current})")
+    page.rows[2].onClick()
+    check(ns.purchases.mode == "looted", "Looted today: the AH log's Looted")
+    page.primary.onClick()
+    check(G.HUB_APP.current == "search", f"Search prices: Advanced search ({G.HUB_APP.current})")
+    page.settings()
+    check(G.HUB_APP.current == "general", f"Settings: General ({G.HUB_APP.current})")
+    G.HUB_APP.sections.deals = None
+    check(not page.rows[5].shown(), "Deals hidden when the page isn't there")
+    check(page.rows[6].shown(), "Shopping lists shown")
+    ns.deals = lua.eval("{ list = { {}, {}, {} }, countText = function(n) return n .. ' deals' end }")
+    check(page.rows[5].value() == "3 deals", f"Deals value: {page.rows[5].value()}")
+    ns.purchases.lootToday = lua.eval("function() return 4, 100, 5 end")
+    check(page.rows[2].value() == "4 items", f"Looted today value: {page.rows[2].value()}")
     return failures
 
 
