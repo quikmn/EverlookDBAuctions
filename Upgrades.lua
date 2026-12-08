@@ -906,6 +906,15 @@ end
 -- The average worth of an item's procs and Use: effects (UpgradesData.lua, from wowsims): a stat buff counts as its
 -- stats times its average uptime, damage as attack power (14 AP = 1 DPS) or spell damage (1 spell damage is about
 -- 0.4 DPS), healing as healing, an extra attack as one main-hand swing. An estimate.
+-- The main-hand swing in seconds: a druid in Cat Form swings every 1.0 s and in Bear Form every 2.5 s whatever the
+-- weapon (the paw hits with the weapon's DPS), everyone else about 2.6 s.
+function U.swingSpeed(role)
+  if U.class() == "DRUID" then
+    if role == "melee" then return 1.0 elseif role == "tank" then return 2.5 end
+  end
+  return 2.6
+end
+
 function U.procValue(id, w, role, wornMH)
   local list = data().procs and data().procs[id]
   if not list then return 0 end
@@ -930,7 +939,7 @@ function U.procValue(id, w, role, wornMH)
         v = v + dps * 14 * math.max(w.ap or 0, w.rap or 0)
       end
     elseif e.k == "extra" then
-      local swing = (wornMH or 30) * 2.6
+      local swing = (wornMH or 30) * U.swingSpeed(role)
       v = v + swing * (e.n or 1) * procRate(e, role) * 14 * (w.ap or 0)
     end
   end

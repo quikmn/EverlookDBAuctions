@@ -6784,6 +6784,37 @@ def upgrades_ours():
     check((w.sp or 0) == 1 and why.int == "Holy Shock" and meta.mana and meta.mana.int, f"Holy Shock: its own weights (spell damage 1): {w.sp}")
     U.testTalents = None
     U.set("talents", False)
+
+    # 8. Feral druids: Cat and Bear Form hit with the weapon's DPS, so weapon DPS has a weight at every level and a
+    # harder-hitting weapon with the same stats ranks higher; an extra attack is a paw swing (1.0 s cat, 2.5 s bear)
+    for scen in ("solo", "group"):
+        U.set("scenario", scen)
+        for lvl in (10, 20, 30, 40, 50, 60):
+            as_char("DRUID", lvl, "feral")
+            w = U.weights(U.spec("feral"))[0]
+            check((w.mhdps or 0) > 2 * (w.ap or 1), f"cat {lvl} {scen}: weapon DPS weighs more than 2 AP ({w.mhdps} vs ap {w.ap})")
+        for lvl in (5, 20, 40, 59):
+            as_char("DRUID", lvl, "bear")
+            w = U.weights(U.spec("bear"))[0]
+            check((w.mhdps or 0) > 0, f"bear {lvl} {scen}: weapon DPS has a weight ({w.mhdps})")
+        as_char("DRUID", 60, "bear")
+        meta = U.weights(U.spec("bear"))[4]
+        check(meta.tps and (meta.tps.mhdps or 0) > 5 * (meta.tps.ap or 1), f"bear 60 {scen}: weapon DPS is big for threat ({meta.tps and meta.tps.mhdps})")
+    U.set("scenario", "solo")
+    as_char("DRUID", 40, "feral")
+    cat = U.spec("feral")
+    staff = {"ITEM_MOD_STRENGTH_SHORT": 10, "ITEM_MOD_AGILITY_SHORT": 10, "ITEM_MOD_STAMINA_SHORT": 8}
+    gear(401, "INVTYPE_2HWEAPON", 2, 10, T(dict(staff, ITEM_MOD_DAMAGE_PER_SECOND_SHORT=20)), "Old Staff")
+    gear(402, "INVTYPE_2HWEAPON", 2, 10, T(dict(staff, ITEM_MOD_DAMAGE_PER_SECOND_SHORT=30)), "Staff")
+    gear(403, "INVTYPE_2HWEAPON", 2, 10, T(dict(staff, ITEM_MOD_DAMAGE_PER_SECOND_SHORT=40)), "Big Staff")
+    worn(T({16: 401}))
+    r2 = U.compare(U.stats("item:402", 402), 402, "INVTYPE_2HWEAPON", cat)
+    r3 = U.compare(U.stats("item:403", 403), 403, "INVTYPE_2HWEAPON", cat)
+    check(r2 and r3 and r3.score > r2.score > 0 and r3.delta > r2.delta > 0, f"cat: the higher-DPS staff ranks higher ({r2 and r2.score}, {r3 and r3.score})")
+    check(U.isUpgrade(r3, 0), "cat: 20 more weapon DPS with the same stats is an upgrade")
+    check(U.swingSpeed("melee") == 1.0 and U.swingSpeed("tank") == 2.5, "a druid's extra attack is a 1.0 s cat or 2.5 s bear swing")
+    as_char("WARRIOR", 40, "fury")
+    check(U.swingSpeed("melee") == 2.6, "everyone else: a 2.6 s swing")
     return failures
 
 

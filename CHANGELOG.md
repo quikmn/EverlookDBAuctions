@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Gear upgrades for Feral druids now count a weapon's DPS. In Cat and Bear Form your attacks hit with your weapon's damage, so a staff or mace that hits harder is a real upgrade for cat and bear (for a bear it shows as more threat at 60).
+- Weapons that give an extra attack are valued with your form's own swing speed in Cat and Bear Form.
+
 ## v0.43.0 (2026-12-08)
 - Shopping lists: pressing New no longer leaves you stuck with a list you didn't want. Esc in the name box takes the new list away and brings back the one you had open; Enter keeps it. The hint is right above the box.
 - Shopping lists: a search you removed, or Reset bought, can be put back with Undo (bottom right). While you change a search, the tab says "Enter: save, Esc: cancel".
