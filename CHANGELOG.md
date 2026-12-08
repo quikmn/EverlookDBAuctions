@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.42.1 (2026-12-08)
 - Home, and the Auctions page in the EverlookDB window (/edb), have a picture at the top: a lantern-lit market stall at dusk.
 
 ## v0.42.0 (2026-12-08)
