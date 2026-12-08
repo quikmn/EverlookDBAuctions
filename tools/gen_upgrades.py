@@ -379,6 +379,19 @@ def public_why(text):
     return text
 
 
+def paw_ratio(ours, up_to):
+    """Weapon DPS per attack power in our bracket nearest to up_to (solo first; a tank's threat weights), or None."""
+    best = None
+    for b in ours:
+        for w in (b["w"], b.get("tps") or {}):
+            if w.get("mhdps") and w.get("ap"):
+                key = (abs(b["upTo"] - up_to), b.get("scenario") != "solo")
+                if best is None or key < best[0]:
+                    best = (key, w["mhdps"] / w["ap"])
+                break
+    return best and best[1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--wowsims", required=True, help="wowsims/forever sources (ui/specs, sim/core): presets for the fallbacks, rating constants")
@@ -478,8 +491,13 @@ def main():
                     else:
                         out[k] = lv
             out = {k: v for k, v in out.items() if v > 0}
-            if cls == "DRUID":   # forms ignore the weapon's damage: only its stats count
-                out.pop("mhdps", None)
+            if cls == "DRUID" and role in ("melee", "tank") and out.get("ap"):
+                # Cat and Bear Form hit with the weapon's DPS (the paw: Claw, Shred, Maul, Swipe and auto attacks), so
+                # weapon DPS is worth what our own sims measure: their weapon DPS per attack power at the nearest
+                # simulated level (a tank's from its threat weights: survival weights have no weapon in them)
+                r = paw_ratio(ours, up_to)
+                if r:
+                    out["mhdps"] = out["ap"] * r
             why = ("no simulation of ours for this level: Forever Leveling BiS' model (MIT)"
                    + (f", met to {anchor[1]}" if top else "")) if up_to < 60 else f"no simulation of ours: {anchor[1] or 'the model'}"
             if role == "tank" and up_to < 60:
