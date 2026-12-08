@@ -6681,13 +6681,13 @@ def upgrades_ours():
     check(U.get("scenario") == "solo", "/eah up solo")
     w, _, _, _, meta = U.weights(fury)
 
-    # 2. the standard errors decide "about the same": 30 Agility + 1 Stamina against 31 Strength
+    # 2. the standard errors decide "about the same": 31 Agility + 1 Stamina against 31 Strength
     gear(301, "INVTYPE_CHEST", 4, 3, T({"ITEM_MOD_STRENGTH_SHORT": 31}), "Worn Chest")
-    gear(302, "INVTYPE_CHEST", 4, 3, T({"ITEM_MOD_AGILITY_SHORT": 30, "ITEM_MOD_STAMINA_SHORT": 1}), "Agile Chest")
+    gear(302, "INVTYPE_CHEST", 4, 3, T({"ITEM_MOD_AGILITY_SHORT": 31, "ITEM_MOD_STAMINA_SHORT": 1}), "Agile Chest")
     gear(303, "INVTYPE_CHEST", 4, 3, T({"ITEM_MOD_STRENGTH_SHORT": 40}), "Strong Chest")
     worn(T({5: 301}))
     r = U.compare(U.stats("item:302", 302), 302, "INVTYPE_CHEST", fury)
-    expect = 2 * ((30 * meta.se.agi) ** 2 + (1 * meta.se.sta) ** 2 + (31 * meta.se.str) ** 2) ** 0.5
+    expect = 2 * ((31 * meta.se.agi) ** 2 + (1 * meta.se.sta) ** 2 + (31 * meta.se.str) ** 2) ** 0.5
     check(abs(r.err - expect) < 1e-6, f"the margin is twice the standard error from our se ({r.err} vs {expect})")
     check(r.delta > 0 and r.delta <= r.err and r.same and not U.isUpgrade(r, 0), f"inside the margin: about the same ({r.delta} <= {r.err})")
     r = U.compare(U.stats("item:303", 303), 303, "INVTYPE_CHEST", fury)

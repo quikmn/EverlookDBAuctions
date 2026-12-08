@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Gear upgrades while levelling now weigh Stamina, armor and dodge for the harder-hitting outdoor mobs and your bigger health from Stamina. It counts the pulls that go wrong too, like an extra mob joining when you're already hurt, so gear that keeps you alive ranks higher.
+
 ## v0.43.4 (2026-12-08)
 - Windows no longer jump when you drag them. Search, the AH log, Crafting profit and Gear upgrades follow your mouse and stay where you put them, also when their list gets longer or shorter afterwards.
 
