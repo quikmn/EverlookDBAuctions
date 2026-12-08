@@ -256,7 +256,7 @@ def crafting_box():
         check(len(l.queries) == 1 and l.queries[1] == 'name is "Copper Bar"' and l.want['name is "Copper Bar"'] == 5,
               "the ticked item with the edited amount")
         check(db.listSel == 1, "the new list is picked in the Shopping tab")
-    check("Saved as" in L.status.text, f"status: {L.status.text}")
+    check("Added" in L.status.text and "shopping list" in L.status.text, f"status: {L.status.text}")
     L.create.scripts.OnClick(L.create)
     check(len(db.lists) == 1 and "Updated" in L.status.text, "pressing again updates the same list")
     keys = sorted(k for k in db.keys())
@@ -5368,7 +5368,7 @@ def profit_window():
         want = lists[1].want
         check(want['name is "Linen Cloth"'] == 24 and want['name is "Coarse Thread"'] == 12 and want['name is "Bolt of Linen Cloth"'] is None,
               f"bolts broken down into cloth: {[(k, want[k]) for k in want]}")
-    check(W.status is not None and "Saved as" in W.status[1], "says it was saved")
+    check(W.status is not None and "Added" in W.status[1], "says it was saved")
     lua.execute("C_Timer.After = REAL_AFTER; for _, fn in ipairs(LATER) do fn() end")
     check(W.status is None, "the saved note fades away after a few seconds")
     W.crafts[4238] = None
@@ -5674,7 +5674,7 @@ def profit_tab():
     holder = lua.eval("CreateFrame('Frame')")
     W.dock(holder)
     check(not W.inAH and same(f.parent, holder) and f.shown, "the main window's page takes the view back")
-    check(f.title.shown and f.make.label.text == "Make shopping list", "with its own title and the usual button there")
+    check(f.title.shown and f.make.label.text == "Add to shopping list", "with its own title and the usual button there")
     check(W.rowsShown() == 12, f"every row in the main window: {W.rowsShown()}")
     tabs[0].onClick()
     check(W.inAH and same(f.parent, ah), "the tab takes it again")
@@ -5877,7 +5877,7 @@ def profit_paid_check():
     check("at what you paid" in f.sum.text and "Cost " in f.sum.text, f"the queue line: {f.sum.text}")
     check("Check prices before you buy." in f.sum.text, f"the nudge: {f.sum.text}")
     check("estimates from" in f.sub.text and "Check prices before you buy." in f.sub.text, f"the subtitle: {f.sub.text}")
-    check(f.check.label.text == "Check prices" and f.make.label.text == "Make shopping list", "both buttons")
+    check(f.check.label.text == "Check prices" and f.make.label.text == "Add to shopping list", "both buttons")
     check(f.make.usable is not False, "Make shopping list isn't blocked before a check")
     check("Blue cost" in f.note.text, f"the note explains blue: {f.note.text}")
     # the tooltip: paid vs market
@@ -7125,6 +7125,7 @@ def upgrades_alts():
     V.showSpec("discipline")
     G.DB.lists = lua.table()
     ns.recipeList = lua.eval("""{ save = function(lists, name, rows) local l = { name = name, rows = rows }; lists[#lists + 1] = l; return l, true end }""")
+    ns.shoppingSaid = lua.eval("function(n, name) return 'Added ' .. n .. ' to ' .. name end")
     V.makeList()
     check(len(G.DB.lists) == 1 and G.DB.lists[1].name == "Gear upgrades: Prayer, Discipline", f"the list: {G.DB.lists[1].name if len(G.DB.lists) else None}")
 

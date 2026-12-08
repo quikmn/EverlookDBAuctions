@@ -571,8 +571,8 @@ function D.settingsFor(app, UI)
     keywords = { "disenchant", "announce", "message", "chat", "quiet" },
     get = function() return s().announce == true end, set = function(v) s().announce = v end,
   })
-  app:Section("disenchanting", "Disenchanting", function(stack)
-    UI.Header(stack, "Disenchanting", "The \"Disenchant\" line on item tooltips and the log of every disenchant you do.")
+  app:Section("disenchanting", "Disenchant settings", function(stack)
+    UI.Header(stack, "Disenchant settings", "The \"Disenchant\" line on item tooltips and the log of every disenchant you do.")
     if app:GetSetting("tipdisenchant") then app:Widget(stack, "tipdisenchant") end
     app:Widget(stack, "debreakdown")
     app:Widget(stack, "deobserved")

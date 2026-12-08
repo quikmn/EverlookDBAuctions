@@ -972,8 +972,8 @@ function D.settingsFor(app, EUI)
       if not okC then app:Print("Deal searches not saved: " .. why); return end
       local d = db(); if d then d.dealSearches = v ~= "" and v or nil end
     end, after = after })
-  app:Section("dealsettings", "Deals", function(stack)
-    EUI.Header(stack, "Deals", "Worked out from each full scan and the Price Feed: the price bar and Home say how many there are, the Deals page and the auction house's Deals view list them.")
+  app:Section("dealsettings", "Deal settings", function(stack)
+    EUI.Header(stack, "Deal settings", "Worked out from each full scan and the Price Feed: the price bar and Home say how many there are, the Deals page and the auction house's Deals view list them.")
     app:Widget(stack, "dealpct")
     app:Widget(stack, "dealmin")
     EUI.Header(stack, "Which kinds")

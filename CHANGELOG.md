@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Every button that fills a shopping list now says "Add to shopping list", and the reply names the list.
+- Clearer names: the Home card "Loot" is now "Looted today", the "Where is it?" page is now "Characters", and the settings pages "Deal settings", "Disenchant settings" and "Crafting cost and profit" no longer share a name with a main page.
+
 ## v0.39.0 (2026-12-08)
 - Quests: a new tab at the auction house lists what the quests in your log ask you to bring that the auction house sells, like Lean Wolf Flank for Seasoned Wolf Kabobs or a Bronze Tube. Each row shows what you have in your bags and bank, what the quest needs, the price and what the rest costs. The tab says how many are missing ("Quests (2)") as soon as the auction house opens. Buy on a row, or Buy all missing, goes through them one at a time; nothing is bought without your click. `/eah quests` opens it; turn the tab off in the settings (General).
 

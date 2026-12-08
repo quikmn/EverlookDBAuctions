@@ -6,11 +6,11 @@
 --   the other way). Filters: words in the name, skill from-to, profit at least, margin at least, cost at most, only
 --   what you can make now (the materials are in your bags), and, with EverlookDB Crafting, the recipes of your alts
 --   (ticked per character; a row then says who can make it). "Clear filters" puts them all back.
---   The one gold button, Make shopping list, saves what the planned crafts need (materials cheaper to craft broken
+--   The one gold button, Add to shopping list, saves what the planned crafts need (materials cheaper to craft broken
 --   down, minus what you have) as a list in the auction house's Shopping tab.
 --   With EverlookDB Crafting (API v8) the planned crafts are its crafting queue, one queue for both addons: a row's box
 --   shows and sets how many of that recipe are queued, a click on a row with an empty box queues 5, Clear queue empties
---   it (two clicks), and Make shopping list / Buy materials buy what the whole queue still misses (Crafting works that
+--   it (two clicks), and Add to shopping list / Buy materials buy what the whole queue still misses (Crafting works that
 --   out from what you have on every character, as its queue window shows it). Without it, planned crafts stay here.
 --   The table is a "worth a look" hint, estimated from the last scan; Check prices gives the verdict before you buy.
 --   What you paid: a material you bought at this auction house in the last 3 days (the AH log, db.bought) costs what
@@ -25,7 +25,7 @@
 --   lower), recipes whose result has no AH price are counted under the list, and prices over a day old are grey.
 -- Settings (db.profit = { v, from, to, min (copper), maxCost (copper), minMargin (whole %), q (the search words),
 -- canMake, sort, desc, noCraft, pos }); the alts ticked are per character (EverlookAuctionsCharDB.profitAlts =
--- { [character GUID, as EverlookDB Crafting keys them] = true }). Its settings page is "Crafting" in /eah.
+-- { [character GUID, as EverlookDB Crafting keys them] = true }). Its settings page is "Crafting cost and profit" in /eah.
 local ADDON, ns = ...
 local Pr = ns.profit
 local R = ns.recipeList
@@ -990,7 +990,7 @@ local function makeFrame()
   -- under the card: the selection, the one gold button, what happened
   f.sum = text(f, T.font, T.text)
   f.sum:SetWordWrap(true)
-  f.make = EUI.Button(f, "Make shopping list", function()
+  f.make = EUI.Button(f, "Add to shopping list", function()
     if W.inAH then W.buyMaterials() else W.makeList() end
   end, 170, "accent")
   -- Check prices: plain, right before the gold button (check, then buy)
@@ -1076,11 +1076,11 @@ function W.nudge(picks)
   return ""
 end
 
--- The gold button, and Check prices right before it (both usable with something planned; Make shopping list never
+-- The gold button, and Check prices right before it (both usable with something planned; Add to shopping list never
 -- waits for a check).
 function W.paintButtons(crafts)
   local f = W.frame
-  f.make:SetText(W.inAH and "Buy materials" or "Make shopping list")
+  f.make:SetText(W.inAH and "Buy materials" or "Add to shopping list")
   f.make:SetUsable(crafts > 0)
   local c = W.check
   f.check:SetText(c and ("Checking %d/%d"):format(math.min(c.i, #c.order), #c.order) or "Check prices")
@@ -1338,7 +1338,7 @@ function W.flash(msg, color)
   end)
 end
 
--- Make shopping list: what the planned crafts need, as one list in the Shopping tab.
+-- Add to shopping list: what the planned crafts need, as one list in the Shopping tab.
 -- With the crafting queue: what the whole queue still misses (EverlookDB Crafting works it out, after what you have on
 -- every character, materials you can make broken down), vendor goods left out; saved as the list "Crafting queue".
 function W.makeQueueList(q)
@@ -1364,8 +1364,7 @@ function W.makeQueueList(q)
     W.status = { new == "loading" and "Item names are still loading. Try again in a moment." or "Couldn't make the list.", T.danger }
   else
     d.listSel = i
-    local msg = ("%s \"%s\" in the auction house's Shopping tab: %d %s for the whole queue."):format(new and "Saved as" or "Updated",
-      l.name, #l.queries, #l.queries == 1 and "item" or "items")
+    local msg = ns.shoppingSaid(#l.queries, l.name, not new) .. " It covers the whole queue."
     if #leftOut > 0 then msg = msg .. " Left out, vendors sell them: " .. table.concat(leftOut, ", ") .. "." end
     W.flash(msg, T.ok)
     if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
@@ -1407,8 +1406,7 @@ function W.makeList()
     W.status = { new == "loading" and "Item names are still loading. Try again in a moment." or "Couldn't make the list.", T.danger }
   else
     d.listSel = i
-    local msg = ("%s \"%s\" in the auction house's Shopping tab: %d %s."):format(new and "Saved as" or "Updated", l.name,
-      #l.queries, #l.queries == 1 and "item" or "items")
+    local msg = ns.shoppingSaid(#l.queries, l.name, not new)
     if #leftOut > 0 then msg = msg .. " Left out, vendors sell them: " .. table.concat(leftOut, ", ") .. "." end
     W.flash(msg, T.ok)
     if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
@@ -1887,9 +1885,9 @@ local function addToApp(app)
   })
   app:Command("profit", "profit", "the recipes you know that sell for more than their materials cost (works anywhere)",
     function() W.toggle() end, { "profits", "craftprofit", "flip" })
-  app:Section("profit", "Crafting", function(stack)
+  app:Section("profit", "Crafting cost and profit", function(stack)
     local EU = EUI
-    EU.Header(stack, "Crafting", "The crafting cost box beside your profession window, and Crafting profit: the recipes you know whose result sells for more than its materials cost, after the cut (/eah profit).")
+    EU.Header(stack, "Crafting cost and profit", "The crafting cost box beside your profession window, and Crafting profit: the recipes you know whose result sells for more than its materials cost, after the cut (/eah profit).")
     if app:GetSetting("crafting") then app:Widget(stack, "crafting") end
     EU.Header(stack, "Crafting profit")
     EU.ButtonRow(stack, {
