@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.43.6 (2026-12-12)
 - The Consumables planner's picks are fresh: they count Stamina at 15 health a point, as the game does since the December 1 hotfix, and use the newest stat weights. While levelling it now suggests Stamina food and drinks like Rumsey Rum Dark more often, plus healing potions and newer foods such as Bear Bruscitti, Clam Linguine and Plain Ol' Paletusk.
 
 ## v0.43.5 (2026-12-08)
