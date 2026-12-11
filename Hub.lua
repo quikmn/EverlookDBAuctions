@@ -23,6 +23,7 @@ H.PAGES = {
   { id = "log", title = "AH log", icon = "coins" },
   { id = "crafts", title = "Crafting profit", icon = "hammer" },
   { id = "gear", title = "Gear upgrades", icon = "sword" },
+  { id = "raidkit", title = "Raid kit", icon = "shield" },
   { id = "favor", title = "Merchant's Favor", icon = "star" },
   { id = "skillup", title = "Level a profession", icon = "flask" },
 }
@@ -263,6 +264,7 @@ local function text(parent, size, color, justify)
 end
 
 function H.head(holder, icon, title, sub)
+  T = T or (ns.app and ns.app.T) or EUI.Theme
   local h = {}
   h.icon = holder:CreateTexture(nil, "ARTWORK")
   h.icon:SetSize(18, 18)
@@ -351,10 +353,12 @@ end
 
 local home = {}
 
--- Search the last scan and the Price Feed from Home: Advanced search with the words in it.
-function H.searchPrices(words)
+-- Search the last scan and the Price Feed from Home: Advanced search with the words in it. backTo: the page a Back
+-- button on Search returns to (the Raid kit's rows), nil for none.
+function H.searchPrices(words, backTo)
   words = tostring(words or ""):gsub("^%s+", ""):gsub("%s+$", "")
   H.pendingQuery = words ~= "" and words or nil
+  H.searchBack = backTo
   H.open("search")
 end
 
@@ -675,14 +679,37 @@ local function buildSearch(holder)
     "Every item in the last full scan or the Price Feed, anywhere. Live prices and buying need the auction house.")
   search.body = body(holder, 60)
   search.note = awayNote(search.body, "Advanced search")
+  -- Back to the page that sent a search here (the Raid kit's rows)
+  search.back = EUI.Button(holder, "Back", function()
+    local to = H.searchBack
+    H.searchBack = nil
+    if to then H.open(to) end
+  end, 76)
+  search.back:SetPoint("TOPRIGHT", -PAD, -10)
+  search.back:Hide()
 end
 local function showSearch()
+  if search.back then
+    search.back:SetShown(H.searchBack ~= nil)
+    search.head.sub:SetPoint("RIGHT", search.back:GetParent(), "RIGHT", H.searchBack and -110 or -PAD, 0)
+  end
   if ns.openSearchIn then ns.openSearchIn(search.body, H.pendingQuery) end
   H.pendingQuery = nil
   local q = rawget(_G, "EverlookAuctionsQueryResults")
   search.note:SetShown(not (q and q:GetParent() == search.body and q:IsShown()))
 end
-local function hideSearch() if ns.closeSearchIn then ns.closeSearchIn(search.body) end end
+local function hideSearch()
+  H.searchBack = nil   -- the Back is for the visit a row sent you on
+  if ns.closeSearchIn then ns.closeSearchIn(search.body) end
+end
+-- Escape on Search after a row of another page sent you here: back there.
+local function escapeSearch()
+  local to = H.searchBack
+  if not to then return false end
+  H.searchBack = nil
+  H.open(to)
+  return true
+end
 
 local function buildGear(holder)
   gear.head = H.head(holder, "sword", "Gear upgrades",
@@ -738,7 +765,7 @@ function H.addPages(a)
     a:Section(id, p.title, build, o)
   end
   page("home", buildHome, function() fillHome() end)
-  page("search", buildSearch, showSearch, hideSearch)
+  page("search", buildSearch, showSearch, hideSearch, { escape = escapeSearch })
   -- Deals (Deals.lua): cheap auctions in the newest scan
   if ns.deals and ns.deals.page then ns.deals.page(a, EUI) end
   page("log", function() end, showLog, hideLog)
@@ -748,6 +775,9 @@ function H.addPages(a)
   if ns.shopping and ns.shopping.page then ns.shopping.page(a, EUI) end
   page("crafts", buildCrafts, showCrafts, hideCrafts)
   page("gear", buildGear, showGear, hideGear)
+  -- Raid kit (RaidKit.lua): a raid night's consumables and their cost
+  local RK = ns.raidKit
+  if RK then page("raidkit", RK.build, RK.show, RK.hide, { escape = function() return RK.escape() end }) end
   page("favor", buildFavor, function() fillFavor() end)
   page("skillup", buildSkill, function() fillSkill() end)
   -- Disenchanting (DisenchantLog.lua): a page of cards like the settings pages, listed with the addon's own pages
@@ -840,6 +870,8 @@ function H.homePage()
         onClick = function() H.open("deals") end },
       { label = "Shopping lists", icon = "list", desc = "Your lists, ready to buy at the auction house.", shown = has("shopping"),
         onClick = function() H.open("shopping") end },
+      { label = "Raid kit", icon = "shield", desc = "Consumables for a raid night: what to buy and what it costs.", shown = has("raidkit"),
+        onClick = function() if ns.raidKit then ns.raidKit.open() else H.open("raidkit") end end },
     },
     open = function() H.open() end,
     settings = function() H.open("general") end,

@@ -151,6 +151,7 @@ def main() -> int:
     failures += list_import()
     failures += buy_list()
     failures += consumables()
+    failures += raid_kit()
     failures += quests_tab()
     failures += shard_flips()
     failures += reload_nudge()
@@ -4426,7 +4427,7 @@ def home_page():
     if page is None:
         return failures
     labels = [page.rows[i].label for i in range(1, len(page.rows) + 1)]
-    check(labels == ["Search", "Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists"],
+    check(labels == ["Search", "Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists", "Raid kit"],
           f"the rows: {labels}")
     check(page.primary is None, "no Search prices link: Search is the first tab")
     check(page.rows[1].page is True, "Search is the page shown when you open Auctions")
@@ -8260,6 +8261,256 @@ def consumables():
                         if it is None or "F" in it[2] or "q" in it[2]:
                             bad.append(f"{cls} {spec} {lv} {tier} {k}")
     check(not bad, f"a flask or a quest-only item outside Sweat: {bad[:5]}")
+    return failures
+
+
+def raid_kit():
+    """Raid kit (RaidKit.lua, RaidKitData.lua): the counting (hours, deaths, the potions' shared cooldown), the
+    fallback past thin markets, the protection potion Onyxia's Lair starts with, the copied list, ticks, and the page
+    in the main window (Back, a row's search with a way back, Escape)."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("MOCK_DB = {}; time = time or os.time; date = date or os.date; NOW = 1800000000")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    ns.db = lua.eval("function() return MOCK_DB end")
+    for name in ["UpgradesData.lua", "ConsumablesData.lua", "RaidKitData.lua", "Hub.lua", "RaidKit.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    RK = ns.raidKit
+    G = lua.globals()
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("raid kit: " + what)
+
+    def rows(t):
+        return [t[i] for i in range(1, len(t) + 1)]
+
+    def row(plan, rid):
+        for sec in ("main", "extras"):
+            for r in rows(plan[sec]):
+                if r.id == rid:
+                    return r
+        return None
+
+    def plan(cls, spec, raid=838, hours=2, pulls=10, deaths=2, prot=None, thin=None):
+        o = lua.table_from({"class": cls, "spec": spec, "raid": raid, "hours": hours, "pulls": pulls, "deaths": deaths})
+        o.prot = prot if prot is not None else RK.defaultProtection(raid)
+        if thin is not None:
+            o.thin = thin
+        return RK.plan(o)
+
+    # the raids from our data, and the protection potion each starts with
+    raids = [(r.id, r.name) for r in rows(RK.raids())]
+    check(raids == [(838, "Onyxia's Lair"), (2981, "Hyjal Summit"), (78790, "Barrow Deeps")], f"the raids: {raids}")
+    check(RK.defaultProtection(838) == "fire", "Onyxia's Lair: fire protection by default")
+    check(RK.defaultProtection(2981) == "none" and RK.defaultProtection(78790) == "none", "the other raids: none by default")
+    MOCK = G.MOCK_DB
+    lua.execute("UnitClass = function() return 'Warrior', 'WARRIOR' end")
+    MOCK.raidKit = lua.eval("{ raid = 838 }")
+    check(RK.inputs().prot == "fire", "the inputs start with fire at Onyxia")
+    MOCK.raidKit.raid = 2981
+    check(RK.inputs().prot == "none", "and none at Hyjal Summit")
+    MOCK.raidKit.prot[2981] = "nature"
+    check(RK.inputs().prot == "nature", "a protection picked for a raid sticks to that raid")
+    MOCK.raidKit.raid = 838
+    check(RK.inputs().prot == "fire", "Onyxia keeps its own")
+    i = RK.inputs()
+    check(i.hours == 2 and i.pulls == 10 and i.deaths == 2, f"defaults 2 hours, 10 pulls, 2 deaths: {i.hours} {i.pulls} {i.deaths}")
+    check(i["class"] == "WARRIOR" and i.spec is not None, "class and spec from the player")
+
+    # counting: durations over the hours, one more per death for what a death takes
+    it = RK.item
+
+    def cnt(*a):
+        r = RK.count(*a)
+        return r[0] if isinstance(r, tuple) else r
+
+    check(cnt(it(9187), 2, 0) == 2 and cnt(it(9187), 3, 0) == 3, "a 1-hour elixir: one an hour")
+    check(cnt(it(13452), 2, 0) == 4 and cnt(it(13452), 2.5, 0) == 5, "a 30-minute elixir: two an hour, rounded up")
+    check(cnt(it(20452), 2, 0) == 8, "15-minute food: 8 for 2 hours")
+    check(cnt(it(13452), 2, 3) == 7 and cnt(it(20452), 2, 1) == 9 and cnt(it(10309), 2, 2) == 6,
+          "elixirs, food and scrolls: one more per death")
+    check(cnt(it(21151), 2, 2) == 10, "rum: lost on death too")
+    check(cnt(it(13510), 2, 0) == 1 and cnt(it(13510), 3, 0) == 2 and cnt(it(13510), 2, 4) == 1,
+          "a flask: counted for the hours, a death doesn't take it")
+    check(cnt(it(12404), 2, 3) == 4, "a stone: counted for the hours, a death doesn't take it")
+    check(cnt(it(9187), 0.5, 0) == 1, "at least one")
+
+    # a Fury warrior at Onyxia: one flask, a stone, fire protection one a pull, rage potions in the rest
+    f = plan("WARRIOR", "fury")
+    flasks = [r for r in rows(f.main) if r.kind == "flask"]
+    check(len(flasks) == 1 and flasks[0].n == 1, f"one flask for 2 hours: {[(r.id, r.n) for r in flasks]}")
+    prot = [r for r in rows(f.main) if r.kind == "protection"]
+    check(len(prot) == 1 and prot[0].id == 13457 and prot[0].n == 10, "Greater Fire Protection Potion, one a pull")
+    pots = [r for r in rows(f.main) if r.kind == "potion"]
+    check(len(pots) == 1 and pots[0].id == 13442 and pots[0].n == 10,
+          f"Mighty Rage Potion in the other use of each pull's cooldown: {[(r.id, r.n) for r in pots]}")
+    f2 = plan("WARRIOR", "fury", prot="none")
+    pots2 = [r for r in rows(f2.main) if r.kind == "potion"]
+    check(not [r for r in rows(f2.main) if r.kind == "protection"] and pots2[0].n == 20, "no protection: two rage potions a pull")
+    f3 = plan("WARRIOR", "fury", pulls=6, deaths=0, hours=3)
+    check([r.n for r in rows(f3.main) if r.kind == "protection"] == [6], "protection follows the pulls")
+    check(row(f3, 13457) is not None and row(f3, 13442).n == 6, "rage potions follow the pulls")
+    check(21151 in [x.id for x in rows(f.extras)], "Stamina rum: an extra for a non-tank")
+    check(row(f, 21151).n == 10, "rum for 2 hours and 2 deaths")
+    for r in rows(f.main):
+        if r.kind in ("elixir", "food", "scroll"):
+            n = cnt(it(r.id), 2, 2)
+            check(r.n == n, f"{r.id}: counted for 2 hours and 2 deaths ({r.n} vs {n})")
+    check(all(r.kind != "elixir" or not RK.questOnly(r.id) for r in rows(f.main)), "no juju: a quest hands them out")
+
+    # a mage: mana potions, two a pull without protection, one with; a rune as an extra
+    m = plan("MAGE", "fire", raid=2981)
+    mp = [r for r in rows(m.main) if r.kind == "potion"]
+    check(mp and mp[0].id == 13444 and mp[0].n == 20, f"Major Mana Potion, two a pull: {[(r.id, r.n) for r in mp]}")
+    m2 = plan("MAGE", "fire", raid=2981, prot="shadow")
+    check(row(m2, 13459).n == 10 and row(m2, 13444).n == 10, "shadow protection takes one use a pull, mana the other")
+    check(any(r.kind == "rune" for r in rows(m.extras)), "a rune as an extra (its own cooldown)")
+    check(any(r.kind == "flask" and r.id == 13512 for r in rows(m.main)), "Flask of Supreme Power for a fire mage")
+    # a tank: stoneshield in the free use, rum in the main list
+    t = plan("WARRIOR", "protection")
+    check(row(t, 13455) is not None and row(t, 13455).n == 10, "Greater Stoneshield Potion for a tank, one a pull with protection")
+    check(21151 in [x.id for x in rows(t.main)], "a tank's rum is on the main list")
+    check(row(t, 13510) is not None, "Flask of the Titans for a tank")
+    # a rogue: healing potions only one a pull (for a bad moment)
+    r = plan("ROGUE", "combat", raid=78790)
+    hp = [x for x in rows(r.main) if x.kind == "potion"]
+    check(len(hp) == 1 and hp[0].n == 10, f"healing potions one a pull: {[(x.id, x.n) for x in hp]}")
+    check(row(r, 13510) is not None or any(x.kind == "flask" for x in rows(r.main)), "a rogue gets a flask too")
+    check(not [x for x in rows(r.main) if x.kind == "weapon" and x.id == 20749], "no wizard oil for a rogue")
+    hunter = plan("HUNTER", "marksmanship")
+    check(not [x for x in rows(hunter.main) if x.kind == "weapon"], "no melee stone for a ranged hunter")
+
+    # no two buffs that can't be up together
+    for cls, spec in (("WARRIOR", "fury"), ("MAGE", "frost"), ("PRIEST", "holy"), ("DRUID", "bear"), ("PALADIN", "retribution")):
+        p = plan(cls, spec)
+        buffs = [it(x.id) for x in rows(p.main) + rows(p.extras) if x.kind not in ("protection", "potion", "rune")]
+        bad = [(a.id, b.id) for k, a in enumerate(buffs) for b in buffs[k + 1:] if RK.conflicts(a, b)]
+        check(not bad, f"{cls} {spec}: no conflicts ({bad})")
+        check(len([x for x in buffs if x.kind == "flask"]) == 1, f"{cls} {spec}: exactly one flask")
+
+    # thin markets: fewer than 5 auctions is left out and the next best takes its place
+    lua.execute("""
+      LISTED = {}
+      SCAN = function(id) local n = LISTED[id]; if n == nil then n = 20 end; return n > 0 and { 1000, n * 2, n, NOW } or nil end
+    """)
+    thin = RK.thinFrom(G.SCAN, True)
+    check(thin(13452) is False, "20 auctions: not thin")
+    G.LISTED[13452] = 4
+    check(thin(13452) is True, "4 auctions: thin")
+    G.LISTED[13452] = 5
+    check(thin(13452) is False, "5 auctions: enough")
+    G.LISTED[13452] = 0
+    check(thin(13452) is True, "not in the scan at all: thin")
+    check(RK.thinFrom(G.SCAN, False) is None, "no scan at all: nothing is thin")
+    G.LISTED[13452] = 20
+    base = plan("MAGE", "fire", raid=2981, thin=thin)
+    check(row(base, 13512) is not None and row(base, 13454) is not None, "with enough auctions: Supreme Power and Greater Arcane")
+    G.LISTED[13512] = 2
+    G.LISTED[13454] = 3
+    G.LISTED[13444] = 1
+    fb = plan("MAGE", "fire", raid=2981, thin=thin)
+    check(row(fb, 13512) is None and row(fb, 13454) is None and row(fb, 13444) is None, "the thin ones are left out")
+    fl = [x for x in rows(fb.main) if x.kind == "flask"]
+    check(len(fl) == 1, f"the next best flask instead: {[x.id for x in fl]}")
+    sp = [x for x in rows(fb.main) if x.kind == "elixir" and it(x.id)["keys"]["13:126"]]
+    check(len(sp) == 1 and sp[0].id != 13454, f"the next best spell power elixir instead: {[x.id for x in sp]}")
+    mp = [x for x in rows(fb.main) if x.kind == "potion"]
+    check(mp and mp[0].id != 13444 and RK.item(mp[0].id).restore[1][1] == "mana", f"the next best mana potion: {[x.id for x in mp]}")
+    left = rows(fb.left)
+    check(13512 in left and 13454 in left, f"what was left out is said: {left}")
+    G.LISTED[13457] = 3
+    pf = plan("WARRIOR", "fury", thin=thin)
+    check(row(pf, 13457) is None and row(pf, 6049) is not None and row(pf, 6049).n == 10 and pf.protMissing == 13457,
+          "Greater Fire Protection thin: Fire Protection Potion instead, and it says so")
+    G.LISTED[6049] = 0
+    pf2 = plan("WARRIOR", "fury", thin=thin)
+    check(not [x for x in rows(pf2.main) if x.kind == "protection"] and row(pf2, 13442).n == 20,
+          "no protection potion on the auction house: the rage potion gets both uses")
+
+    # the total, ticks and the copied list
+    price = lua.eval("function(id) if id == 13442 then return nil end return 100 end")
+    total, unpriced = RK.total(f.main, price)
+    n = sum(x.n for x in rows(f.main) if x.id != 13442)
+    check(total == 100 * n and unpriced == 1, f"total of the priced rows ({total}), one without a price")
+    ticked = lua.table()
+    ticked[13457] = True
+    total2, _ = RK.total(f.main, price, ticked)
+    check(total2 == total - 100 * 10, "a ticked row is left out of the total")
+    names = lua.eval("function(id) if id == 13457 then return 'Greater Fire Protection Potion' end return 'Item ' .. id end")
+    txt = RK.copyText("Raid kit: Onyxia's Lair", f, names, None)
+    lines = txt.split("\n")
+    check(lines[0] == "# Raid kit: Onyxia's Lair", f"the copy starts with the list's name: {lines[0]}")
+    check("10 Greater Fire Protection Potion #13457" in lines, "a line per item: amount, name, #ID")
+    check("# Raid kit: Onyxia's Lair (extras)" in lines, "the extras as a list of their own")
+    txt2 = RK.copyText("Raid kit", f, names, ticked)
+    check("#13457" not in txt2, "a ticked row isn't copied")
+    check(RK.query('Elixir "X"') == 'name is "Elixir X"', "the search for a row: its exact name")
+    lua.execute("time = function() return NOW end")
+    RK.setTick(13457, True)
+    check(RK.ticked()[13457] is True, "a tick is kept")
+    lua.execute("time = function() return NOW + 17 * 3600 end")
+    check(RK.ticked()[13457] is None, "and forgotten after the night")
+    lua.execute("time = os.time")
+
+    # the copy matches what the Shopping lists' paste reads
+    run(source_of("ListImport.lua"), "ListImport.lua", "EverlookDBAuctions", ns)
+    I = ns.listImport
+    res = I.read(txt, lua.eval("{ nameOf = function(id) return 'Item ' .. id end, idOf = function() return nil end }"))
+    lists = rows(res.lists)
+    check(len(lists) == 2 and lists[0].name == "Raid kit: Onyxia's Lair" and len(res.bad) == 0,
+          f"the Shopping lists' paste reads the copy: {[l.name for l in lists]}, {len(res.bad)} bad")
+    got = {x.id: x.n for x in rows(lists[0]["items"])} if lists else {}
+    check(got.get(13457) == 10 and len(got) == len(rows(f.main)), f"every row with its amount: {got}")
+
+    # the page in the main window: Back, a row's search with a way back, Escape
+    H = ns.hub
+    lua.execute("""
+      HUB_APP = { sections = { home = {}, search = {}, gear = {}, raidkit = {} }, shown = true, current = "gear",
+        T = LibStub("EverlookUI-1").Theme, window = CreateFrame("Frame") }
+      function HUB_APP:Open(id) self.shown = true; self.current = id or self.current or "home" end
+      function HUB_APP:Close() self.shown = false end
+      function HUB_APP:IsShown() return self.shown end
+    """)
+    ns.app = G.HUB_APP
+    H.ready = True
+    check(RK.open() and G.HUB_APP.current == "raidkit" and RK.backTo == "gear", "opens from Gear upgrades, Back remembers it")
+    holder = lua.eval("CreateFrame('Frame')")
+    ns.itemInfo = lua.eval("function(id) return { 'Item ' .. id, 1, 1, 0, '', '', '', 134400 } end")
+    ns.itemFor = G.SCAN
+    ns.pricesAt = lua.eval("function() return NOW, false end")
+    G.LISTED = lua.table()
+    try:
+        RK.build(holder)
+        RK.render()
+        V = RK.view
+        shown = [r for r in V.rows.values() if r.shown]
+        check(len(shown) > 5, f"the page draws its rows ({len(shown)})")
+        check("Total" in (V.total.text or ""), f"the total line: {V.total.text}")
+        check(V.copyBtn is not None and V.backBtn.label.text == "Back", "Copy shopping list and Back on the page")
+        first = [r for r in V.rows.values() if r.shown and r.edbRow is not None][0]
+        first.scripts.OnClick(first)
+        check(G.HUB_APP.current == "search" and H.searchBack == "raidkit" and H.pendingQuery == RK.query("Item " + str(first.edbRow.id)),
+              f"a row searches its item in Search ({G.HUB_APP.current}, {H.pendingQuery})")
+        G.HUB_APP.current = "raidkit"
+        first.tick.scripts.OnClick(first.tick)
+        check(RK.ticked()[first.edbRow.id] is True, "the tick box ticks the row")
+        first.tick.scripts.OnClick(first.tick)
+        check(RK.ticked()[first.edbRow.id] is None, "and unticks it")
+        RK.openCopy()
+        check(V.copy is not None and V.copy.shown and V.copy.text and "#" in V.copy.text, "Copy shopping list shows the list to copy")
+        check(RK.escape() is True and not V.copy.shown, "Escape closes the copy box first")
+        back = RK.backTo
+        esc = RK.escape()
+        check(esc is True and G.HUB_APP.current == "gear", f"then goes back to where you came from ({back}, {esc}, {G.HUB_APP.current})")
+    except Exception as e:   # noqa: BLE001
+        failures.append(f"raid kit: the page failed: {e}")
+    check("COMBAT_LOG_EVENT_UNFILTERED" not in source_of("RaidKit.lua"), "no combat log")
+    check("RaidKit.lua" in source_of("EverlookDBAuctions.toc") and "RaidKitData.lua" in source_of("EverlookDBAuctions.toc"), "in the TOC")
     return failures
 
 

@@ -40,6 +40,8 @@ Buy.lua
 BuyList.lua
 ConsumablesData.lua
 Consumables.lua
+RaidKitData.lua
+RaidKit.lua
 Deals.lua
 Flips.lua
 Watch.lua
