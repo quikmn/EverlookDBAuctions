@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- The Consumables planner's picks are fresh: they count Stamina at 15 health a point, as the game does since the December 1 hotfix, and use the newest stat weights. While levelling it now suggests Stamina food and drinks like Rumsey Rum Dark more often, plus healing potions and newer foods such as Bear Bruscitti, Clam Linguine and Plain Ol' Paletusk.
+
 ## v0.43.5 (2026-12-08)
 - Gear upgrades while levelling now weigh Stamina, armor and dodge for the harder-hitting outdoor mobs and your bigger health from Stamina. It counts the pulls that go wrong too, like an extra mob joining when you're already hurt, so gear that keeps you alive ranks higher.
 
