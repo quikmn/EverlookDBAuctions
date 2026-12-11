@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.44.0 (2026-12-12)
 - New: Raid kit, a shopping list for a raid night. Open it from the main window (`/eah raid`, or Auctions in /edb). Pick Onyxia's Lair, Hyjal Summit or the Barrow Deeps. Your class and spec are already filled in, along with 2 hours, 10 boss pulls and 2 deaths, and you can change any of them.
 - It picks the best flask, elixirs, food, scrolls, weapon stone or oil and potions for your spec. It counts how many you need for the night, with one more elixir, food and scroll for each death, and shows the price of each from your last scan and the total.
 - Protection potions: Fire is already picked for Onyxia. You can choose Nature, Frost, Shadow or Arcane for the other raids. You get one per pull, and the rest of each pull's potion cooldown goes to your mana, rage, Stoneshield or healing potions.
