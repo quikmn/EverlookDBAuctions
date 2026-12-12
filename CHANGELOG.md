@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Tooltips: the line for items a vendor sells for less than the AH now reads "Buying? Get it from a vendor · AH is 4x the price". It used to say "Don't buy it on the AH", which looked like it contradicted "Most profit: Auction" (that one is about selling yours).
+
 ## v0.45.2 (2026-12-12)
 - A price update now says what it's doing. Step 1 of 2: the server is gathering every auction for you, which takes up to a minute, with the time so far and a sliding "gathering" bar. Step 2 of 2: reading them in, with the count and a filling bar.
 
