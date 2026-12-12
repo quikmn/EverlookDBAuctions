@@ -409,11 +409,14 @@ local function refreshPanel()
     local bar = panel.bar
     bar:Show()
     bar.fill:SetWidth(math.max(1, (bar:GetWidth() - 2) * pct))
-    bar.label:SetText(scan.reading and ("%d%%"):format(pct * 100) or "waiting")
+    bar.fill:SetShown(scan.reading and true or false)
+    bar.sweep:SetShown(not scan.reading)
+    bar.label:SetText(scan.reading and ("%d%%"):format(pct * 100) or "")
     bar.label:SetTextColor(unpack(pct >= 0.5 and T.onAccent or T.text))
     return
   end
   panel.bar:Hide()
+  panel.bar.sweep:Hide()
   panel.button:Show()
   local wait0 = scanWait(h)
   if asking and wait0 <= 0 then
@@ -609,6 +612,27 @@ local function makePanel(parent)
   bar.fill:SetPoint("TOPLEFT", 1, -1)
   bar.fill:SetPoint("BOTTOMLEFT", 1, 1)
   bar.fill:SetWidth(1)
+  -- while the server hasn't answered yet: a block that slides to and fro, so it is plain the scan is under way
+  bar.sweep = bar:CreateTexture(nil, "ARTWORK")
+  bar.sweep:SetColorTexture(unpack(T.places.prices))
+  bar.sweep:SetAlpha(0.75)
+  bar.sweep:SetPoint("TOP", 0, -1)
+  bar.sweep:SetPoint("BOTTOM", 0, 1)
+  bar.sweep:Hide()
+  bar.sweepT = 0
+  bar:SetScript("OnUpdate", function(self, elapsed)
+    if not self.sweep:IsShown() then return end
+    self.sweepT = (self.sweepT + (elapsed or 0)) % 2.4
+    local inner = math.max(10, self:GetWidth() - 2)
+    local w = math.max(8, inner * 0.28)
+    local t = self.sweepT / 1.2
+    if t > 1 then t = 2 - t end                       -- to and fro
+    t = t * t * (3 - 2 * t)                           -- eased at the ends
+    self.sweep:SetWidth(w)
+    self.sweep:ClearAllPoints()
+    self.sweep:SetPoint("TOPLEFT", 1 + (inner - w) * t, -1)
+    self.sweep:SetPoint("BOTTOMLEFT", 1 + (inner - w) * t, 1)
+  end)
   bar.label = UI.text(bar, "small", "OVERLAY")
   bar.label:SetPoint("CENTER")
   bar.label:SetShadowOffset(0, 0)
