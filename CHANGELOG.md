@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.45.0 (2026-12-12)
 - Advanced search's Guide button now starts with how a search is built, then about 25 examples in groups: healers and casters, weapons and damage, words on the tooltip, odd ways to sort, and money. Click one to run it; it stays in the box so you can change it. The full word list is below the examples.
 - New search words for weapons: `maxdmg` (the top end of its damage), `mindmg` and `speed`. For example `slot is twohand sort by maxdmg desc`, or `type has dagger and speed le 1.6`.
 - When a search names a stat or weapon value, the list shows it in place of Req lvl, so `sort by healing desc` shows each item's healing.
