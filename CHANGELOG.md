@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.45.3 (2026-12-12)
 - Tooltips: the line for items a vendor sells for less than the AH now reads "Buying? Get it from a vendor · AH is 4x the price". It used to say "Don't buy it on the AH", which looked like it contradicted "Most profit: Auction" (that one is about selling yours).
 
 ## v0.45.2 (2026-12-12)
