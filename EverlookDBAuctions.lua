@@ -391,15 +391,15 @@ local function refreshPanel()
     if not scan.reading then
       -- nothing has come back yet: say so, with the time waited, not a made-up percentage
       -- (short enough for the bar beside the money: the rest is in the tooltip)
-      text = ("Asking the server for every auction… %d:%02d · usually within a minute")
+      text = ("Step 1 of 2: the server is gathering every auction for you… %d:%02d · this part takes up to a minute, it's running")
         :format(math.floor(took / 60), took % 60)
     elseif yielding() then
       text = "Updating prices… paused while you buy, post or cancel"
     elseif (scan.done or 0) >= (scan.total or 0) then
       -- every auction read; the ones whose item wasn't loaded yet are read again for a few seconds
-      text = ("Updating prices… read all %s auctions, loading item details"):format(num(scan.total or 0))
+      text = ("Step 2 of 2: read all %s auctions, loading item details"):format(num(scan.total or 0))
     else
-      text = ("Updating prices… read %s of %s auctions · keep browsing"):format(num(scan.done or 0), num(scan.total or 0))
+      text = ("Step 2 of 2: reading %s of %s auctions · keep browsing"):format(num(scan.done or 0), num(scan.total or 0))
     end
     panel.text:SetText(text)
     fitBarText()
@@ -411,7 +411,7 @@ local function refreshPanel()
     bar.fill:SetWidth(math.max(1, (bar:GetWidth() - 2) * pct))
     bar.fill:SetShown(scan.reading and true or false)
     bar.sweep:SetShown(not scan.reading)
-    bar.label:SetText(scan.reading and ("%d%%"):format(pct * 100) or "")
+    bar.label:SetText(scan.reading and ("%d%%"):format(pct * 100) or "gathering")
     bar.label:SetTextColor(unpack(pct >= 0.5 and T.onAccent or T.text))
     return
   end

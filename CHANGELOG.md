@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- A price update now says what it's doing. Step 1 of 2: the server is gathering every auction for you, which takes up to a minute, with the time so far and a sliding "gathering" bar. Step 2 of 2: reading them in, with the count and a filling bar.
+
 ## v0.45.1 (2026-12-12)
 - While a price update waits for the server's first answer, its bar now shows a block sliding back and forth instead of a still "waiting", so you can see it's working. Once auctions start coming in, it fills up as before.
 
