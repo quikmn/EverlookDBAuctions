@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.45.1 (2026-12-12)
 - While a price update waits for the server's first answer, its bar now shows a block sliding back and forth instead of a still "waiting", so you can see it's working. Once auctions start coming in, it fills up as before.
 
 ## v0.45.0 (2026-12-12)
