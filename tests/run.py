@@ -2648,7 +2648,7 @@ def shared_tooltip():
     ns.VENDORBUY = lua.eval("{ [2589] = 20 }")
     lines = show(2589)
     check(lines[3] == "Buy from vendor = 20c", f"buy from vendor: {lines[3]}")
-    check(lines[4].startswith("Don't buy it on the AH = ") and "x the vendor price" in lines[4], f"vendor item dearer on the AH: {lines[4]}")
+    check(lines[4].startswith("Buying? Get it from a vendor = ") and "x the price" in lines[4], f"vendor item dearer on the AH: {lines[4]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 90 }")
     lines = show(2589)
     check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no better: {lines[3]}")

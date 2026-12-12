@@ -1720,9 +1720,11 @@ local function vendorLine(t, id, tt)
     t:Line("|cffffd100Buy from vendor|r" .. (stack > 1 and (" x" .. stack) or ""), Tip.Money(buy * stack), { big = true, note = note })
     if over then
       local times = ah / buy
-      local how = times >= 2 and ("%dx the vendor price"):format(math.floor(times + 0.5)) or "more than the vendor"
+      -- a buyer's line, said as one: next to "Most profit: Auction" (a seller's line) a bare "Don't buy it on the AH"
+      -- read as the opposite advice
+      local how = times >= 2 and ("AH is %dx the price"):format(math.floor(times + 0.5)) or "AH costs more"
       local warn = { 0.98, 0.75, 0.30 }
-      t:Line("Don't buy it on the AH", how, { labelColor = warn, color = warn })
+      t:Line("Buying? Get it from a vendor", how, { labelColor = warn, color = warn })
     end
   end
 end
