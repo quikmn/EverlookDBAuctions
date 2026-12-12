@@ -4,7 +4,8 @@
 -- Click a result to find it on the auction house and buy as usual.
 -- Columns: name, quality, ilvl, reqlevel, slot, category, type, sell, stack, price (lowest buyout), median, qty,
 -- auctions, stats str, agi, sta, int, spi, armor, ap, sp, healing, mp5, defense, dps, hit, crit, spellhit,
--- spellcrit, block, fire_res (and holy, nature, frost, shadow, arcane), and `stats` (all stats as text).
+-- spellcrit, block, fire_res (and holy, nature, frost, shadow, arcane), and `stats` (all stats as text); a weapon's
+-- mindmg, maxdmg and speed from its tooltip.
 -- effect: every Equip:, Use: and Chance on hit: line, joined with " / " (Data.lua, as on EverlookDB.com). text:
 -- everything on the item's tooltip (read once per item version from the game and kept for the session). `has` without
 -- a column searches text: `has "fire damage" and slot is trinket`, as on the site.
@@ -113,6 +114,14 @@ KIND.deinto, KIND.demain, KIND.dechance, KIND.permat = "text", "text", "number",
 KIND.stats = "text"   -- every stat on the item as text, e.g. "Stamina 5, Agility 3": `stats has agility`
 KIND.effect = "text"  -- "Equip: ... / Use: ...": `effect has "run speed"`
 KIND.text = "text"    -- everything on the tooltip: `text has "fire damage"`, or `has "fire damage"` on its own
+-- a weapon's damage line and speed, read from its tooltip: `slot is twohand sort by maxdmg desc`, `speed le 1.6`
+KIND.mindmg, KIND.maxdmg, KIND.speed = "number", "number", "number"
+local WEAPON = { mindmg = true, maxdmg = true, speed = true }
+-- the results' swap column (Req lvl) shows the stat or weapon column a search names, under this heading
+local EXTRA_LABEL = setmetatable({ mindmg = "Low dmg", maxdmg = "Top dmg", speed = "Speed", healing = "Healing",
+  sp = "Spell dmg", dps = "DPS", mp5 = "MP5", sta = "Stam", str = "Str", agi = "Agi", int = "Int", spi = "Spirit",
+  armor = "Armor", ap = "AP", defense = "Def", hit = "Hit", crit = "Crit", block = "Block" },
+  { __index = function(_, c) return (c:gsub("_res", " res"):gsub("^%l", string.upper)) end })
 KIND.enchant = "text" -- enchants on the gear up for sale: `enchant is "Fiery Weapon"`, `has enchant`
 -- What your characters on this realm have (Inventory.lua): have (all of them), mine, alts, bags, bank, mail, listed
 -- (your auctions), worn, guildbank; char (who has it, "Mara, Thorn") and place (where: "bags, mail") are lists.
@@ -128,6 +137,8 @@ local ALIAS = {
   ac = "armor", armour = "armor", firres = "fire_res", fireres = "fire_res", frostres = "frost_res",
   drop = "droprate", dropchance = "droprate", chance = "droprate", bagslots = "slots", size = "slots", prof = "profession", craftedby = "profession", from = "source",
   vendorprofit = "profit", flip = "profit", totalprofit = "dealprofit", dealsprofit = "dealprofit", stack_profit = "stackprofit", perstack = "stackprofit",
+  topdmg = "maxdmg", maxdamage = "maxdmg", hidmg = "maxdmg", highdmg = "maxdmg", mindamage = "mindmg", lowdmg = "mindmg",
+  weaponspeed = "speed", swing = "speed", swingspeed = "speed",
   effects = "effect", tooltip = "text", enchants = "enchant", enchantment = "enchant", enchanted = "enchant",
   natureres = "nature_res", shadowres = "shadow_res", arcaneres = "arcane_res", blockvalue = "block", attackpower = "ap", spellpower = "sp", heal = "healing", def = "defense",
   owned = "have", own = "have", onalts = "alts", bag = "bags", banked = "bank", mailbox = "mail",
@@ -837,6 +848,28 @@ local function textOf(row)
   return c
 end
 
+-- A weapon's "12 - 25 Damage" line and "Speed 2.60", from its tooltip: { min, max, speed }, {} for anything else.
+local weaponCache = {}
+local function weaponOf(row)
+  local c = weaponCache[row.key]
+  if c then return c end
+  if not readTip(row) then Q.tipsPending = (Q.tipsPending or 0) + 1; return {} end
+  c = {}
+  local speedWord = SPEED or "Speed"
+  for line in ((tipText[row.key] or "") .. " / "):gmatch("(.-) / ") do
+    if not c.min then
+      local lo, hi = line:match("^(%d+) %- (%d+) ")
+      if lo then c.min, c.max = tonumber(lo), tonumber(hi) end
+    end
+    if not c.speed and line:sub(1, #speedWord) == speedWord then
+      local v = line:match("(%d+[%.,]%d+)%s*$")
+      if v then c.speed = tonumber((v:gsub(",", "."))) end
+    end
+  end
+  weaponCache[row.key] = c
+  return c
+end
+
 -- Reads the tooltips of the whole scan a few per frame while Advanced search is open, so a text search finds them
 -- read already; one run at a time.
 local tipWarming
@@ -1039,6 +1072,10 @@ local function get(row, col)
   if col == "stats" then return statsOf(row).stats end
   if col == "effect" then return effectOf(row) end
   if col == "text" then return textOf(row) end
+  if WEAPON[col] then
+    local w = weaponOf(row)
+    return col == "mindmg" and w.min or col == "maxdmg" and w.max or w.speed
+  end
   if col == "scanprice" then return row.price end
   return row[col]
 end
@@ -1221,7 +1258,7 @@ end
 local function slow(e)
   if e.k == "and" or e.k == "or" then return slow(e.a) or slow(e.b) end
   if e.k == "not" then return slow(e.e) end
-  return e.k == "cmp" and (e.col == "text" or (e.col == "effect" and not ENGLISH)) or false
+  return e.k == "cmp" and (e.col == "text" or WEAPON[e.col] or (e.col == "effect" and not ENGLISH)) or false
 end
 
 local function test(row, e)
@@ -1445,6 +1482,13 @@ local function run(text)
       if DE_COLS[column(w) or ""] then Q.extra = "dechance"; break end
     end
   end
+  -- a stat or weapon column in the search (the last one named: usually what it sorts by) shows in place of Req lvl
+  if not Q.extra then
+    for w in lower:gmatch("[%w_]+") do
+      local c = column(w)
+      if c and (STATS[c] or WEAPON[c]) then Q.extra = c end
+    end
+  end
   local okParse, steps = pcall(parse, text)
   if not okParse then
     return nil, type(steps) == "table" and steps.query or tostring(steps)
@@ -1658,6 +1702,11 @@ local COLS = {
       local v = get(r, "dechance")
       return v and (ns.deChanceText and ns.deChanceText(v) or (v .. "%")) or ""
     end
+    if Q.extra and (STATS[Q.extra] or WEAPON[Q.extra]) then
+      local v = get(r, Q.extra)
+      if type(v) ~= "number" or v == 0 then return "" end
+      return v == math.floor(v) and v or ("%.1f"):format(v)
+    end
     local v = r[Q.extra or "reqlevel"] or 0
     return v > 0 and v or ""
   end },
@@ -1733,10 +1782,10 @@ local function render()
   for _, h in ipairs(Q.headers) do
     if h.mode then h:SetShown(h.mode == (Q.vendor and "vendor" or "normal")) end
     if h.mode == "normal" and (h.col == "reqlevel" or h.col == "slots" or h.col == "skill" or h.col == "droprate"
-      or h.col == "dechance") then
+      or h.col == "dechance" or STATS[h.col] or WEAPON[h.col]) then
       h.col = Q.extra or "reqlevel"
       h.label = Q.extra == "slots" and "Slots" or Q.extra == "skill" and "Skill" or Q.extra == "droprate" and "Drop %"
-        or Q.extra == "dechance" and "DE %" or "Req lvl"
+        or Q.extra == "dechance" and "DE %" or Q.extra and EXTRA_LABEL[Q.extra] or "Req lvl"
     end
     local mark = ""
     if Q.sortCol == h.col then mark = Q.sortDesc and " v" or " ^" end
@@ -1831,25 +1880,66 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Query guide
 
-local EXAMPLES = {
-  { "belowvendor", "Cheaper than a vendor pays: buy and vendor" },
-  { "slot is trinket sort by price", "Every trinket, cheapest first" },
-  { "price lt 60% of median sort by median - price desc", "Under 60% of the usual price, biggest bargain first" },
-  { "price lt devalue - 50s", "Cheaper than disenchanting it is worth, by 50s or more" },
-  { 'demain is "Greater Eternal Essence" and dechance ge 60 sort by permat', "Cheapest way to Greater Eternal Essences by disenchanting" },
-  { "slot is back and agi ge 5 sort by price", "Cloaks with 5+ agility" },
-  { "name like \"*of the eagle\" and reqlevel le 40", "Every \"of the Eagle\" item you can wear by 40" },
-  { "type has wand and reqlevel le 29 sort by dps desc", "Best wands up to level 29" },
-  { "stats has spirit and slot in (head, chest, robe) top 20 by spi", "Top 20 spirit helmets and chests" },
-  { "quality ge rare and price lt 10g sort by ilvl desc", "Blue or better under 10 gold" },
-  { "type is cloth and int ge 8 and reqlevel le 35 sort by price", "Cloth with 8+ intellect up to 35" },
-  { "fire_res ge 5 sort by fire_res desc, price", "Fire resistance gear" },
-  { 'has "fire damage" and slot is trinket', "Trinkets that mention fire damage anywhere on the tooltip" },
-  { 'slot is feet and effect has "speed"', "Boots with a speed effect" },
-  { 'effect has "chance on hit" and category is Weapon top 10 by dps', "Weapons with a proc" },
+-- The guide's examples, in groups: { query, what it finds }. Click one to run it (it lands in the box to edit).
+local EXAMPLE_GROUPS = {
+  { "Healers and casters", {
+    { "healing ge 20 and reqlevel le 40 sort by healing desc", "The most +healing you can wear by level 40" },
+    { "healing gt 0 and slot is finger sort by healing desc, price", "Healing rings, strongest first, then cheapest" },
+    { 'type has potion and has "health" and reqlevel le 33 sort by price', "Healing potions up to level 33, cheapest first" },
+    { "mp5 ge 3 and reqlevel le 50 sort by mp5 desc, price", "Mana every 5 seconds, most first" },
+    { "type is cloth and sp ge 10 top 20 by sp", "The 20 cloth pieces with the most spell damage" },
+  } },
+  { "Weapons and damage", {
+    { "slot is twohand and reqlevel le 40 sort by maxdmg desc", "Two-handers with the biggest top-end hit" },
+    { "type has dagger and speed le 1.6 sort by dps desc", "Fast daggers (1.6 or quicker), best damage per second first" },
+    { "slot in (mainhand, onehand) and speed ge 2.6 sort by maxdmg desc", "Slow one-handers for a big main-hand hit" },
+    { "type has wand and reqlevel le 29 sort by dps desc", "Best wands up to level 29" },
+    { 'effect has "chance on hit" and category is Weapon top 10 by dps', "Weapons with a proc, the 10 hardest-hitting" },
+  } },
+  { "Words on the tooltip", {
+    { 'has "fire damage" and slot is trinket', "Trinkets that mention fire damage anywhere" },
+    { 'slot is trinket and has "Use:" sort by price', "Trinkets you can click to use" },
+    { 'slot is feet and effect has "speed"', "Boots that make you run faster" },
+    { 'has "Set:" and reqlevel le 40 sort by price', "Pieces of an item set (the tooltip lists its bonuses)" },
+    { 'has "Binds when equipped" and quality is rare and reqlevel le 30 sort by price', "Blue gear you can trade, up to level 30" },
+    { 'name like "*of the eagle" and reqlevel le 40', "Every \"of the Eagle\" item you can wear by 40" },
+  } },
+  { "Odd ways to sort", {
+    { "slots ge 14 sort by price / slots", "Bags, cheapest per slot" },
+    { "sta ge 8 and price gt 0 sort by price / sta top 20", "The cheapest stamina: gold per point" },
+    { "price lt median sort by median - price desc top 20", "The 20 biggest bargains against the usual price" },
+    { "quality ge rare and price lt 10g sort by ilvl desc", "Blue or better under 10 gold, highest item level first" },
+    { "fire_res ge 5 sort by fire_res desc, price", "Fire resistance, most first, then cheapest" },
+    { "reqlevel between (20 .. 30) and quality is uncommon top 20 by ilvl", "The 20 best green items for levels 20 to 30" },
+  } },
+  { "Money", {
+    { "belowvendor", "Cheaper than a vendor pays: buy and vendor" },
+    { "price lt 60% of median sort by median - price desc", "Under 60% of the usual price, biggest bargain first" },
+    { "price lt devalue - 50s", "Cheaper than disenchanting it is worth, by 50s or more" },
+    { 'demain is "Greater Eternal Essence" and dechance ge 60 sort by permat', "Cheapest Greater Eternal Essences by disenchanting" },
+    { "have gt 0 and price gt 1g sort by price desc", "What your characters own that sells for 1 gold or more" },
+  } },
 }
+local EXAMPLES = {}
+for _, g in ipairs(EXAMPLE_GROUPS) do for _, ex in ipairs(g[2]) do EXAMPLES[#EXAMPLES + 1] = ex end end
+ns.searchExamples = EXAMPLES   -- the tests run every one
+
+-- How one search is put together, at the top of the guide
+local BUILD = table.concat({
+  C_PLACE .. "How a search is built|r   click an example below to run it; it stays in the box for you to change",
+  C_INFO .. "what" .. "|r  " .. C_DIM .. "+|r  " .. C_INFO .. "how" .. "|r  " .. C_DIM .. "+|r  " .. C_INFO .. "value" .. "|r      " ..
+    C_GOOD .. "healing ge 20|r   " .. C_GOOD .. "slot is ring|r   " .. C_GOOD .. "has \"fire damage\"|r",
+  "Join them with " .. C_INFO .. "and|r, " .. C_INFO .. "or|r, " .. C_INFO .. "not|r and ( ). Then, at the end, how to order them: " ..
+    C_INFO .. "sort by|r maxdmg " .. C_INFO .. "desc|r   " .. C_INFO .. "top|r 20 " .. C_INFO .. "by|r sp   " .. C_INFO .. "sort by|r price / sta",
+  C_INFO .. "ge|r at least   " .. C_INFO .. "le|r at most   " .. C_INFO .. "gt lt|r more, less   " .. C_INFO .. "is|r   " ..
+    C_INFO .. "has|r contains   " .. C_INFO .. "like|r \"*of the bear\"   " .. C_INFO .. "in|r (head, chest)   " .. C_INFO .. "between|r (20 .. 30)",
+  C_INFO .. "has|r on its own reads the whole tooltip; " .. C_INFO .. "sort by|r takes sums like " .. C_GOOD .. "price / slots|r or " ..
+    C_GOOD .. "median - price|r. Every word is listed under the examples.",
+}, "\n")
 
 local GUIDE = table.concat({
+  C_PLACE .. "Every word|r",
+  "",
   C_PLACE .. "How it works|r",
   "Searches everything in the last full scan of this auction house (it rescans every 15 minutes while it is open), then asks the auction house about each result. " .. C_INFO .. "Now|r is that live price (from the last 5 minutes); " .. C_INFO .. "Last scan|r is the price at the full scan, grey because it can be out of date. " .. C_INFO .. "none up|r means nobody is selling it now; " .. C_INFO .. "no answer yet|r means the auction house didn't answer, and it is asked again in a minute. Click a result to see its auctions and buy it.",
   "",
@@ -1886,6 +1976,7 @@ local GUIDE = table.concat({
   "",
   C_PLACE .. "Stats|r",
   "str, agi, sta, int, spi, armor, ap, sp, healing, mp5, defense, dps, hit, crit, block",
+  "Weapons: " .. C_INFO .. "mindmg|r and " .. C_INFO .. "maxdmg|r (the low and top end of its damage line), " .. C_INFO .. "speed|r (2.60):  " .. C_GOOD .. "slot is twohand sort by maxdmg desc|r",
   "fire_res, frost_res, nature_res, shadow_res, arcane_res, and " .. C_INFO .. "stats|r (every stat as text: stats has spirit)",
   "",
   C_PLACE .. "What an item does, and anything on its tooltip|r",
@@ -1914,42 +2005,64 @@ local function makeGuide(f)
   scroll:SetPoint("BOTTOMRIGHT", -(UI.BAR_W + 12), 10)
   scroll:HookScript("OnSizeChanged", function(_, w) content:SetWidth(w) end)
 
-  local text = UI.text(content, "small")
-  text:SetPoint("TOPLEFT", 0, 0)
-  text:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-  text:SetWordWrap(true)
-  text:SetSpacing(4)
-  text:SetText(GUIDE)
-
-  -- each example on two lines, the query over what it finds: on one line a long query ran into its description
-  local EX_H = 34
-  local prev
-  for _, ex in ipairs(EXAMPLES) do
-    local b = UI.row(content, EX_H)
-    b:SetPoint("LEFT", content, "LEFT", 0, 0)
-    b:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-    if prev then b:SetPoint("TOP", prev, "BOTTOM", 0, 0) else b:SetPoint("TOP", text, "BOTTOM", 0, -8) end
-    local q = UI.text(b, "small")
-    q:SetPoint("TOPLEFT", 6, -4)
-    q:SetPoint("RIGHT", -6, 0)
-    q:SetText(C_GOOD .. ex[1] .. "|r")
-    local d = UI.text(b, "dim")
-    d:SetPoint("TOPLEFT", q, "BOTTOMLEFT", 0, -3)
-    d:SetPoint("RIGHT", -6, 0)
-    d:SetText(ex[2])
-    b:SetScript("OnClick", function()
-      g:Hide()
-      ns.query(ex[1])
-    end)
-    prev = b
+  -- how a search is built, then the examples in groups (each on two lines: the query over what it finds), then
+  -- every word of the language
+  local function block(str, anchor, gap)
+    local t = UI.text(content, "small")
+    if anchor then t:SetPoint("TOP", anchor, "BOTTOM", 0, -gap) end
+    t:SetPoint("LEFT", content, "LEFT", 0, 0)
+    t:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    t:SetJustifyH("LEFT")
+    t:SetWordWrap(true)
+    t:SetSpacing(4)
+    t:SetText(str)
+    return t
   end
+  local build = block(BUILD)
+  build:SetPoint("TOPLEFT", 0, 0)
+  local EX_H = 34
+  local prev, heads = build, {}
+  for gi, grp in ipairs(EXAMPLE_GROUPS) do
+    local h = UI.text(content, "small")
+    h:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -(gi == 1 and 14 or 12))
+    h:SetText(C_PLACE .. grp[1] .. "|r")
+    heads[#heads + 1] = h
+    prev = h
+    for i, ex in ipairs(grp[2]) do
+      local b = UI.row(content, EX_H)
+      b:SetPoint("LEFT", content, "LEFT", 0, 0)
+      b:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+      b:SetPoint("TOP", prev, "BOTTOM", 0, i == 1 and -4 or 0)
+      local q = UI.text(b, "small")
+      q:SetPoint("TOPLEFT", 6, -4)
+      q:SetPoint("RIGHT", -6, 0)
+      q:SetJustifyH("LEFT")
+      q:SetText(C_GOOD .. ex[1] .. "|r")
+      local d = UI.text(b, "dim")
+      d:SetPoint("TOPLEFT", q, "BOTTOMLEFT", 0, -3)
+      d:SetPoint("RIGHT", -6, 0)
+      d:SetJustifyH("LEFT")
+      d:SetText(ex[2])
+      b:SetScript("OnClick", function()
+        g:Hide()
+        ns.query(ex[1])
+      end)
+      prev = b
+    end
+  end
+  local text = block(GUIDE, prev, 18)
 
   -- size the scroll content once the text has its real height
-  g:SetScript("OnShow", function()
+  local function size()
     content:SetWidth(scroll:GetWidth())
-    content:SetHeight(text:GetStringHeight() + 12 + #EXAMPLES * EX_H)
+    local hh = 0
+    for _, h in ipairs(heads) do hh = hh + h:GetStringHeight() + 16 end
+    content:SetHeight(build:GetStringHeight() + hh + #EXAMPLES * EX_H + 18 + text:GetStringHeight() + 12)
+  end
+  g:SetScript("OnShow", function()
+    size()
     scroll:SetVerticalScroll(0)
-    C_Timer.After(0, scroll.Update)
+    C_Timer.After(0, function() size(); scroll.Update() end)
   end)
   return g
 end

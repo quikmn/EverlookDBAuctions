@@ -563,6 +563,27 @@ def price_formulas():
     for q in fx["errors"]:
         got = ids(q)
         check(isinstance(got, str) and got.startswith("error: "), f"{q} must be refused, got {got}")
+    # every example in the guide is a search that runs
+    exs = ns.searchExamples
+    for i in range(1, len(exs) + 1):
+        q = exs[i][1]
+        got = ids(q)
+        check(not isinstance(got, str), f"guide example {q!r}: {got}")
+    check(len(exs) >= 20, "the guide has its examples")
+    # a weapon's damage and speed come from its tooltip
+    lua.execute("""
+      C_TooltipInfo = { GetItemByID = function(id) return { lines = {
+        { leftText = "Big Axe" }, { leftText = "Two-Hand", rightText = "Axe" },
+        { leftText = "45 - 98 Damage", rightText = "Speed 3.40" }, { leftText = "(21.0 damage per second)" } } } end }
+      C_Item.IsItemDataCachedByID = function() return true end
+    """)
+    wrows = lua.table(lua.table(id=777, name="Big Axe", key="777:0", suffix=0, stack=1, pcRun=True, price=100, median=100),
+                      lua.table(id=778, name="Small Axe", key="778:0", suffix=1, stack=1, pcRun=True, price=50, median=50))
+    out, err = ns.queryRows("maxdmg ge 90 and speed gt 3", wrows)
+    check(out is not None and len(out) == 2 and out[1].id == 777, f"maxdmg and speed from the tooltip: {err}")
+    out, err = ns.queryRows("mindmg is 45 sort by maxdmg desc", wrows)
+    check(out is not None and len(out) == 2, f"mindmg from the tooltip: {err}")
+    lua.execute("C_TooltipInfo = nil")
     # the refusals say what to do, in plain words
     check("60% of what?" in ids("price lt 60% median"), "a % without of says so")
     check("min, max or first" in ids("price lt avg(price)"), "an unknown function names the ones there are")
