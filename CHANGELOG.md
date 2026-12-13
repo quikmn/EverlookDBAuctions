@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.45.4 (2026-12-13)
 - Advanced search: spell damage by school. shadowdmg, firedmg, frostdmg, arcanedmg, naturedmg and holydmg count that school's own bonus plus spell damage for every school, read from the tooltip: `slot is wrist sort by shadowdmg desc`. Shadow damage and healing bracers are new examples in the Guide.
 
 ## v0.45.3 (2026-12-12)
