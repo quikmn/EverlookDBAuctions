@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Tooltips: the Sell line no longer repeats the vendor price when the game already shows its Sell Price; elsewhere it reads "(vendor pays 5s)".
+
 ## v0.46.2 (2026-12-13)
 
 - Tooltips: where you and your alts have an item now shows only while you hold Shift.

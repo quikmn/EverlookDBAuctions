@@ -1727,7 +1727,7 @@ local function buyLine(t, id, tt)
   local it = ns.itemFor and ns.itemFor(id)
   local ah = it and it[1]
   if type(ah) == "number" and ah > 0 and ah < buy then
-    t:Line("|cffffd100Buy on AH|r" .. x, Tip.Money(ah * stack), { big = true, note = "vendor " .. Tip.Money(buy * stack) })
+    t:Line("|cffffd100Buy on AH|r" .. x, Tip.Money(ah * stack), { big = true, note = "(vendor asks " .. Tip.Money(buy * stack) .. ")" })
     return
   end
   local note = yhow == "seen" and "what you pay" or yhow == "about" and "with your discount" or nil
@@ -1866,7 +1866,8 @@ local function verdictLine(t, id, tt)
     opt.note = "pays more than selling"
     t:Line("Disenchant it", Tip.Money(diff * stack, { sign = true }), opt)
   elseif which == "auction" then
-    opt.note = sell > 0 and ("vendor " .. Tip.Money(sell * stack)) or nil
+    -- the vendor's price beside it only where the game doesn't show its own Sell Price just above
+    opt.note = sell > 0 and not gameShowsSellPrice(tt) and ("(vendor pays " .. Tip.Money(sell * stack) .. ")") or nil
     t:Line("Sell on AH" .. x, Tip.Money((sell + diff) * stack), opt)
   else
     opt.note = diff <= 0 and not tipBound(id, tt) and "AH not worth it" or nil

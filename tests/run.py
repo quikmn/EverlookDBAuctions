@@ -2627,7 +2627,7 @@ def shared_tooltip():
     lines = show(2589)
     got = [lines[i] for i in range(1, len(lines) + 1)]
     want = [" ",
-            "Sell on AH  vendor 13c = 90c",   # one Sell line: the best place, the other as a note
+            "Sell on AH  (vendor pays 13c) = 90c",   # one Sell line: the best place, the other as a note
             "AH  3,365 · 76m = 95c",
             "    30d low = 93c",
             "    30d median = 95c",
@@ -2704,7 +2704,7 @@ def shared_tooltip():
     check(abs(mx - 12 * 1.07) < 0.01 and abs(after - 12) < 0.01, f"with clears: 7% while shown, normal after: {mx} {after}")
     G.SHIFT = True
     lines = show(2589)
-    check(lines[2].endswith("= 18s") and "x20" in lines[2] and "vendor 2s 60c" in lines[2], f"Shift: a full stack: {lines[2]}")
+    check(lines[2].endswith("= 18s") and "x20" in lines[2] and "vendor pays 2s 60c" in lines[2], f"Shift: a full stack: {lines[2]}")
     G.SHIFT = False
     # Ctrl: the stack under the mouse (a bag button showing 14), over Shift's full stack
     lua.execute("MOCK_OWNER = { Count = { GetText = function() return '14' end } }; IsControlKeyDown = function() return true end")
@@ -2723,7 +2723,7 @@ def shared_tooltip():
     check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no cheaper: {lines[3]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 120 }")
     lines = show(2589)
-    check(lines[3] == "Buy on AH  vendor 1s 20c = 95c", f"the AH cheaper: buy there, the vendor as a note: {lines[3]}")
+    check(lines[3] == "Buy on AH  (vendor asks 1s 20c) = 95c", f"the AH cheaper: buy there, the vendor as a note: {lines[3]}")
     ns.VENDORBUY = None
     # item level: weapons and armor only, the tooltip's own version first
     lua.execute("""C_Item.GetItemInfo = function(id)
