@@ -2927,6 +2927,10 @@ function ns.statusLines()
       :format(realmUnfixed, realmUnfixed == 1 and "scan was" or "scans were", realmUnfixed == 1 and "it" or "them",
         realmUnfixed == 1 and "It is" or "They are")
   end
+  if ns.ledger and ns.ledger.statusLines then
+    local okL, lines = pcall(ns.ledger.statusLines)
+    if okL and type(lines) == "table" then for _, l in ipairs(lines) do out[#out + 1] = l end end
+  end
   return out
 end
 

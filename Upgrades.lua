@@ -1326,7 +1326,7 @@ function U.newestScan()
   local mine
   for k = #(db.scans or {}), 1, -1 do
     local sc = db.scans[k]
-    if sc.side == side and sc.rows and ((realm and sc.realm == realm) or (realmID and sc.realmID == realmID)) then
+    if sc.side == side and (sc.rows or (ns.scanRows and ns.scanRows(sc))) and ((realm and sc.realm == realm) or (realmID and sc.realmID == realmID)) then
       mine = sc
       break
     end

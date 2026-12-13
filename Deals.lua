@@ -629,7 +629,7 @@ local function computeWith(round, rows, scanned, missing)
   if ns.queryFresh then ns.queryFresh() end
   local o = D.settings()
   o.cut, o.today, o.gone = cutNow(), ns.today and ns.today() or nil, D.gone
-  o.days = ns.historyDays
+  o.days = ns.marketDays or ns.historyDays
   o.devalue = function(id) local v = try(ns.disenchantValue, id); return type(v) == "number" and v or nil end
   o.price = ns.queryValue and function(r) return ns.queryValue(r, "price") end or nil
   o.listed = ns.inventory and ns.inventory.column and function(id) return tonumber(try(ns.inventory.column, id, "listed")) or 0 end or nil
