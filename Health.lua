@@ -53,6 +53,14 @@ function ns.HealthCheck(db, version)
     day = call(date, "%Y-%m-%d"),
   }
   db.health = h
+  -- the income log's own checks (counts only, no names)
+  if ns.ledger and ns.ledger.audit then
+    local okA, au = pcall(ns.ledger.audit)
+    if okA and type(au) == "table" then
+      h.ledger = { visits = au.visits, off = au.off, setAside = au.setAside, errors = au.errors,
+        noInvoice = au.noInvoice, depFromPost = au.depFromPost, blocked = au.blocked }
+    end
+  end
   local missing = {}
   for _, name in ipairs((C_AuctionHouse or not QueryAuctionItems) and MODERN or CLASSIC) do
     if type(lookup(name)) ~= "function" then missing[#missing + 1] = name end

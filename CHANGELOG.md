@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Gold check: /eah status tells you whether your gold at each auction house and mailbox visit matches the income log.
 - Price updates wait up to 10 minutes for a busy server, and a list that arrives late is still used instead of thrown away.
 - A price update that can't read a big part of the auctions keeps your old prices and says so, instead of saving a half-empty update.
 - Closing the auction house before the server answers keeps the 15-minute wait, so the next update isn't sent just to be ignored.
