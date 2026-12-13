@@ -2627,7 +2627,7 @@ def shared_tooltip():
     lines = show(2589)
     got = [lines[i] for i in range(1, len(lines) + 1)]
     want = [" ",
-            "Sell on AH  (vendor pays 13c) = 90c",   # one Sell line: the best place, the other as a note
+            "Sell on AH  (vendor pays 13c each) = 90c",   # one Sell line: the best place, the other as a note
             "AH  3,365 · 76m = 95c",
             "    30d low = 93c",
             "    30d median = 95c",
@@ -2723,7 +2723,7 @@ def shared_tooltip():
     check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no cheaper: {lines[3]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 120 }")
     lines = show(2589)
-    check(lines[3] == "Buy on AH  (vendor asks 1s 20c) = 95c", f"the AH cheaper: buy there, the vendor as a note: {lines[3]}")
+    check(lines[3] == "Buy on AH  (vendor asks 1s 20c each) = 95c", f"the AH cheaper: buy there, the vendor as a note: {lines[3]}")
     ns.VENDORBUY = None
     # item level: weapons and armor only, the tooltip's own version first
     lua.execute("""C_Item.GetItemInfo = function(id)
