@@ -135,6 +135,7 @@ def main() -> int:
     failures += buy_sort()
     failures += item_cache()
     failures += full_scan()
+    failures += core_hardening()
     failures += realm_repair()
     failures += profit()
     failures += shared_prices()
@@ -4171,7 +4172,8 @@ def scan_lua(extra="", ask=False):
         lua.execute("EverlookAuctionsDB.autoAsk = false")
     if extra:
         lua.execute(extra)
-    lua.execute("local h = EverlookAuctionsDB.houses['Test-Alliance']; if h then h.items[99] = { 5, 1, 1, 1 } end")
+    lua.execute("local d = EverlookAuctionsDB; local h = type(d) == 'table' and type(d.houses) == 'table' and d.houses['Test-Alliance'];"
+                " if type(h) == 'table' and type(h.items) == 'table' then h.items[99] = { 5, 1, 1, 1 } end")
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
     ns = lua.table()
     run(source_of("EverlookDBAuctions.lua"), "EverlookDBAuctions.lua", "EverlookDBAuctions", ns)
@@ -4460,21 +4462,24 @@ def full_scan():
     G.ADVANCE(1)
     check(not ns.scanning() and len(G.EverlookAuctionsDB.scans) == 1, "a list still readable after closing is finished")
 
-    # closed before any answer: the wait is given back
+    # closed before any answer: the server counted the request, so the 15-minute wait stays
     lua, ns, fire = scan_lua()
     G = lua.globals()
     G.SlashCmdList.EVERLOOKAUCTIONS("scan")
     h = G.EverlookAuctionsDB.houses["Test-Alliance"]
     check(h.tried is not None, "a request starts the wait")
     fire("AUCTION_HOUSE_CLOSED")
-    check(h.tried is None and not ns.scanning(), "closed before an answer: the wait is given back")
+    check(h.tried is not None and not ns.scanning(), "closed before an answer: the wait stays")
     check(h.log[1].how == "AH closed while waiting", "and logged")
+    check(ns.scanWaitLeft() is None, "no house open")
+    fire("AUCTION_HOUSE_SHOW")
+    check(ns.scanWaitLeft() > 800, f"the next update waits out the 15 minutes: {ns.scanWaitLeft()}")
 
     # automatic, no answer: quiet in chat
     lua, ns, fire = scan_lua()
     G = lua.globals()
     G.ADVANCE(9)
-    G.ADVANCE(100)
+    G.ADVANCE(610)
     check(not ns.scanning() and "didn't send" not in printed(lua), f"an automatic update with no answer is quiet: {printed(lua)}")
 
     # odd rows never fail the update: a count that isn't a number, a buyout that is a table, an item whose below-vendor
@@ -4512,6 +4517,331 @@ def full_scan():
     check(h.log[1].how == "stopped (no progress)" and h["items"][99] is not None, f"logged, prices kept: {h.log[1].how}")
     check("stopped partway" in ns.unfinishedText(h), "the bar says it stopped")
     return failures
+
+
+def core_hardening():
+    """The core's sturdier parts: saved data checked a part at a time at load (a bad part reset alone and noted), each
+    load step and event on its own guard, the layout version and its steps; a price of 0 or less is unknown at every
+    edge; the full scan waits 10 minutes, takes a late list, reads a list that grew, refuses one with too many
+    unreadable auctions; the day's market value beside the day low; the error ledger and counters; other houses'
+    newest scans packed at logout and read back on demand."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("core hardening: " + what)
+
+    def errors_of(db):
+        e = db.errors
+        return [] if e is None else [f"{e[i].where}: {e[i].msg}" for i in range(1, len(e) + 1)]
+
+    # --- guarded load over a broken file: the bad parts go, the good ones stay, nothing stops the load
+    BROKEN = """EverlookAuctionsDB = { version = 2, fixedLiveUnit2 = true, tip = "shift", dropped = { 5, "x" },
+      houses = {
+        ["Test-Alliance"] = { items = { [1] = { 50, 2, 1, 10 }, [2] = { 0, 3, 1, 10 }, [3] = "junk", [4] = { -7, 1, 1, 10 },
+            [5] = { 9, 1, 1, "soon" } },
+          days = { [1] = { [99] = 50, [98] = 0, [97] = "x" }, [2] = "junk", [3] = { [96] = -1 } },
+          log = { { at = 5, how = "done" }, "junk" }, tried = "yesterday", ench = { ["1:0"] = 5 } },
+        ["Bad-Horde"] = "not a house",
+        [7] = { items = {}, days = {} },
+        ["NoItems-Horde"] = { items = "x", days = 5 },
+      },
+      scans = { "junk", { realm = "Test", side = "Alliance", at = 8639000, rows = { ["1:0"] = "50,50,50,1,1,0,0,0,0,0,1,", ["2:0"] = 5 } },
+        { realm = "Test", side = "Alliance", rows = {} } } }"""
+    lua, ns, fire = scan_lua(BROKEN)
+    G = lua.globals()
+    db = G.EverlookAuctionsDB
+    h = db.houses["Test-Alliance"]
+    check(h["items"][1] is not None and h["items"][1][1] == 50, "a good price stays")
+    check(all(h["items"][k] is None for k in (2, 3, 4, 5)), "prices of 0, below 0, junk and a bad time go")
+    check(h.days[1][99] == 50 and h.days[1][98] is None and h.days[1][97] is None and h.days[2] is None and h.days[3] is None,
+          "day lows: 0, text and below 0 go, an empty item goes")
+    check(len(h.log) == 1 and h.tried is None and h.ench is not None and h.ench["1:0"] is None, "log, tried and enchants cleaned")
+    check(db.houses["Bad-Horde"] is None and db.houses[7] is None, "a house that isn't one goes")
+    nh = db.houses["NoItems-Horde"]
+    check(nh is not None and lua.eval("type")(nh["items"]) == "table" and lua.eval("type")(nh.days) == "table", "broken tables reset alone")
+    check(len(db.scans) == 1 and db.scans[1].rows["1:0"] is not None and db.scans[1].rows["2:0"] is None,
+          f"scans: junk and timeless go, a bad row goes: {len(db.scans)}")
+    check(db.tip is None and len(db.dropped) == 1, "settings and the dropped list cleaned")
+    errs = errors_of(db)
+    check(any("Test-Alliance" in e and "unreadable entries dropped" in e for e in errs), f"the ledger says what went: {errs}")
+    check(any("Bad-Horde" in e for e in errs) and any("NoItems-Horde prices" in e for e in errs), f"and which house: {errs}")
+    check(db.version == 3 and db.counters.resets >= 3, f"layout 3, resets counted: {db.version} {db.counters.resets}")
+    check(ns.scanning() is False, "the core is up")
+
+    # the whole saved variable is junk: a fresh start, noted
+    lua, ns, fire = scan_lua('EverlookAuctionsDB = "garbage"')
+    db = lua.globals().EverlookAuctionsDB
+    check(lua.eval("type")(db.houses) == "table" and any("saved data was unreadable" in e for e in errors_of(db)),
+          f"junk saved data: reset and noted {errors_of(db)}")
+
+    # a failing load step never stops the next; an event that throws is noted and the next event still runs
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute(CORE_SETUP)
+    lua.execute("EverlookAuctionsDB.version = 2")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    ns = lua.table()
+    run(source_of("EverlookDBAuctions.lua"), "EverlookDBAuctions.lua", "EverlookDBAuctions", ns)
+    lua.execute("HEALTH_RAN = false")
+    ns.HealthCheck = lua.eval("function() HEALTH_RAN = true end")
+    ns.MIGRATIONS[3] = lua.eval("function() error('step broke') end")
+    fire = lua.eval("function(e, a) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e, a) end end end")
+    fire("ADDON_LOADED", "EverlookDBAuctions")
+    G = lua.globals()
+    db = G.EverlookAuctionsDB
+    check(db.version == 2 and any("step 3" in e and "step broke" in e for e in errors_of(db)),
+          f"a failing step: noted, the version stays for the next load: {db.version} {errors_of(db)}")
+    check(G.HEALTH_RAN is True, "the steps after it still run")
+    lua.execute("function UnitFactionGroup() error('faction broke') end")
+    lua.execute("AuctionHouseFrame = CreateFrame('Frame', 'AuctionHouseFrame')")
+    fire("AUCTION_HOUSE_SHOW")
+    check(any(e.startswith("AUCTION_HOUSE_SHOW") and "faction broke" in e for e in errors_of(db)), f"event error noted: {errors_of(db)}")
+    fire("AUCTION_HOUSE_SHOW")
+    e1 = db.errors[1]
+    check(e1.n == 2 and len([e for e in errors_of(db) if "faction broke" in e]) == 1, f"the same error counts, once: {e1.n}")
+    for k in range(30):
+        ns.noteError("test", f"error {k}")
+    check(len(db.errors) == 20 and db.errors[1].msg == "error 29", "the ledger keeps the newest 20")
+    G.MOCK_TIME = G.MOCK_TIME + 8 * 86400
+    ns.noteError("test", "fresh")
+    check(len(db.errors) == 1, "errors older than 7 days go")
+
+    # a newer version's file: kept, noted
+    lua, ns, fire = scan_lua("EverlookAuctionsDB.version = 9")
+    db = lua.globals().EverlookAuctionsDB
+    check(db.version == 3 and any("newer version" in e for e in errors_of(db)), "a newer layout: noted")
+
+    # --- prices of 0 or less are unknown: a buyout under a copper each, a search, a live check
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    lua.execute("for i = 0, 2999 do if AUCTIONS[i].id == 5 then AUCTIONS[i].buyout = 0.2 end end")  # 0.4 copper for 2
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    h = db.houses["Test-Alliance"]
+    row = db.scans[1].rows["5:0"]
+    check(row is not None and row.split(",")[0] == "" and row.split(",")[3] == "200", f"no price of 0 in the row: {row}")
+    check(h["items"][5] is not None and h["items"][5][1] is None and (h.days[5] is None), "no price of 0 saved, no day low")
+    ns.noteLivePrice(6, lua.eval("{ { unit = 0, qty = 1 }, { unit = -3, qty = 1 } }"))
+    check(h["items"][6][1] != 0, "a live price of 0 is ignored")
+    ns.noteLivePrice(4000, lua.eval("{ { unit = 0, qty = 1 } }"))
+    check(h["items"][4000] is None, "a live check with only 0 saves nothing")
+    lua.execute("C_AuctionHouse.GetBrowseResults = function() return { { itemKey = { itemID = 4001 }, minPrice = 0, totalQuantity = 4 },"
+                " { itemKey = { itemID = 4002 }, minPrice = 33, totalQuantity = 1 } } end")
+    fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(h["items"][4001] is None and h["items"][4002][1] == 33, "a browse price of 0 is ignored")
+    check(ns.price(0) is None and ns.price(-1) is None and ns.price("5") is None and ns.price(1) == 1 and ns.price(1e309) is None,
+          "the one price rule")
+
+    # --- the day's market value: one bait auction sets the low, not the market value or the 30-day median
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    lua.execute("AUCTIONS[0] = { id = 1, count = 1, buyout = 1 }")   # item 1: 1 copper bait among 99 at 100-106 (x2)
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    h = db.houses["Test-Alliance"]
+    day = G.MOCK_TIME // 86400
+    check(h.days[1][day] == 1, f"the day low is the bait: {h.days[1][day]}")
+    check(h.mkt[1][day] >= 100, f"the market value isn't: {h.mkt[1][day]}")
+    lua.execute(f"local h = EverlookAuctionsDB.houses['Test-Alliance']; for d = {day - 5}, {day - 1} do h.days[1][d] = 1; h.mkt[1][d] = 103 end")
+    md = ns.marketDays(1)
+    vals = sorted(md[d] for d in md.keys())
+    check(len(vals) == 6 and vals[0] >= 100, f"marketDays uses the market values: {vals}")
+    # packed at logout, read back on first use
+    ns.beforeSave()
+    check(h.mkt is None and isinstance(h.mktp, str) and f"1={day - 5}:103" in h.mktp, f"packed: {h.mktp!r:.60}")
+    check(ns.mktOf(h)[1][day - 5] == 103 and h.mktp is None, "read back")
+
+    # --- full scan: a list that comes after 10 minutes is still taken; the 15-minute wait counts from the request
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    G.ADVANCE(500)
+    check(ns.scanning(), "still waiting after 8 minutes")
+    G.ADVANCE(110)
+    db = G.EverlookAuctionsDB
+    h = db.houses["Test-Alliance"]
+    check(not ns.scanning() and h.why == "noanswer", f"no answer after 10 minutes: {h.why}")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    check(len(db.scans) == 1 and db.scans[1].late is True and h.why is None and h.scanned is not None,
+          f"the late list is taken: {len(db.scans)} {h.why}")
+    check(db.counters.noanswer == 1 and db.counters.late == 1 and db.counters.done == 1, "counted")
+    # a list after the AH closed and opened again: taken too
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("AUCTION_HOUSE_CLOSED")
+    fire("AUCTION_HOUSE_SHOW")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    check(len(G.EverlookAuctionsDB.scans) == 1, "a list arriving on the next visit is taken")
+
+    # a list that grows after the first event: the new auctions are read too, and the scan says how many
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    lua.execute("N_LIST = 3000; C_AuctionHouse.GetNumReplicateItems = function() local n = N_LIST; N_LIST = 3500; return n end;"
+                "for i = 3000, 3499 do AUCTIONS[i] = { id = 31, count = 1, buyout = 77 } end; LOADED[31] = true")
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    sc = db.scans[1]
+    check(sc.auctions == 3500 and sc.grew == 500 and sc.rows["31:0"] is not None, f"grew: {sc.auctions} {sc.grew}")
+
+    # unreadable auctions: a few are counted with the scan; too many and nothing is saved, the old prices stay
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    lua.execute("for i = 0, 9 do AUCTIONS[i].id = nil end")
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    check(len(db.scans) == 1 and db.scans[1].unreadable == 10 and db.counters.unreadableRows == 10, "10 unreadable: saved, counted")
+    # unreadable at first, readable by the first retry (an item the game hadn't loaded): read, not counted
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    lua.execute("IDS = {}; for i = 0, 9 do IDS[i] = AUCTIONS[i].id; AUCTIONS[i].id = nil end")
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(1)
+    lua.execute("for i = 0, 9 do AUCTIONS[i].id = IDS[i] end")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    sc = db.scans[1]
+    check(sc.unreadable is None and sc.noLink == 0 and db.houses["Test-Alliance"]["items"][1][2] == 200,
+          f"read on the retry: {sc.unreadable} {sc.noLink}")
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    lua.execute("for i = 0, 699 do AUCTIONS[i].count = nil end")
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    h = db.houses["Test-Alliance"]
+    check(len(db.scans) == 0 and h["items"][99] is not None and h.why == "unreadable" and not ns.scanning(),
+          f"700 of 3000 unreadable: not saved ({len(db.scans)}, {h.why})")
+    check("couldn't read" in ns.unfinishedText(h) and db.counters.refused == 1 and "700 of 3,000" in h.log[1].how.replace("3000", "3,000"),
+          f"the bar and the log say why: {h.log[1].how}")
+    check("wasn't saved" in printed(lua), "a manual scan says so in chat")
+
+    # a scan step that throws: noted at once, and the watchdog says what stopped it
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    G.LOADS_AFTER = 0
+    ns.market = lua.eval("{ noteQty = function() error('qty broke') end, prune = function() end, forget = function() end }")
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(5)
+    db = G.EverlookAuctionsDB
+    check(ns.scanning() and any(e.startswith("full scan") and "qty broke" in e for e in errors_of(db)), f"noted: {errors_of(db)}")
+    G.ADVANCE(130)
+    ns.dropStalled()
+    h = db.houses["Test-Alliance"]
+    check(not ns.scanning() and "qty broke" in h.log[1].how and db.counters.stalled == 1, f"the log says why it stopped: {h.log[1].how}")
+
+    # --- other houses' newest scans are packed at logout, this character's kept as tables; read back on demand
+    lua, ns, fire = scan_lua("""EverlookAuctionsDB.scans = {
+        { realm = "Test", side = "Alliance", at = 8639000, rows = { ["1:0"] = "50,50,50,1,1,0,0,0,0,0,1," }, deals = { ["1:0"] = "50:1" } },
+        { realm = "Test", side = "Neutral", at = 8639000, rows = { ["2:0"] = "60,60,60,1,1,0,0,0,0,0,1," } },
+        { realm = "Other", side = "Alliance", at = 8639100, rows = { ["3:0"] = "70,70,70,1,1,0,0,0,0,0,1," }, deals = { ["3:0"] = "70:1" } },
+        { realm = "Test", side = "Horde", at = 8639200, rows = { ["4:0"] = "80,80,80,1,1,0,0,0,0,0,1," } } }""")
+    G = lua.globals()
+    db = G.EverlookAuctionsDB
+    ns.beforeSave()
+    a, n_, o, hd = db.scans[1], db.scans[2], db.scans[3], db.scans[4]
+    check(a.rows is not None and n_.rows is not None, "this character's houses (and the neutral one) stay tables")
+    check(o.rows is None and o.lazy is True and o.packed == "3:0=70,70,70,1,1,0,0,0,0,0,1," and o.dealsPacked == "3:0=70:1"
+          and o.nrows == 1, f"another realm's newest is packed: {o.packed!r}")
+    check(hd.rows is None and hd.lazy is True, "the other side's newest is packed")
+    rows = ns.scanRows(o)
+    check(rows is not None and rows["3:0"].startswith("70,") and o.deals["3:0"] == "70:1", "read back on demand")
+    check(ns.scanRows(lua.eval("{ packed = 'x=1' }")) is None, "an older packed scan is not read back")
+    ns.beforeSave()
+    check(o.rows is None and o.packed is not None, "packed again at the next logout, from the text it has")
+    # the next login is on the other realm: its scan is read back as a table, and saved as one
+    lua.execute('function GetRealmName() return "Other" end')
+    lua2, ns2, fire2 = scan_lua('function GetRealmName() return "Other" end; EverlookAuctionsDB.scans = { { realm = "Other", side = "Alliance",'
+                                ' at = 8639100, lazy = true, packed = "3:0=70,70,70,1,1,0,0,0,0,0,1,", nrows = 1 } }')
+    fire2("PLAYER_LOGIN")
+    sc2 = lua2.globals().EverlookAuctionsDB.scans[1]
+    check(sc2.rows is not None and sc2.rows["3:0"] is not None, "read back at login for this character's house")
+    check(ns2.scanRowFor("3:0").low == 70, "and read by the price lookups")
+    ns2.beforeSave()
+    check(sc2.rows is not None and sc2.packed is None and sc2.lazy is None, "saved as a table again")
+    # a newer scan of a packed house: the packed one becomes an ordinary older scan
+    olds = lua2.eval('{ { realm = "Other", side = "Alliance", at = 1, lazy = true, packed = "x", dealsPacked = "y" },'
+                     ' { realm = "Other", side = "Alliance", at = 2, rows = {} } }')
+    ns2.trimScans(olds, 8640000)
+    check(olds[1].lazy is None and olds[1].dealsPacked is None, "an older scan drops the logout packing marks")
+
+    # --- the error ledger in /eah status and /eah debug, the counters in the health record
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    ns.noteError("price bar", "attempt to index a nil value")
+    lines = [ns.statusLines()[i] for i in range(1, len(ns.statusLines()) + 1)]
+    check(any("1 problem caught" in l and "price bar" in l for l in lines), f"/eah status: {lines}")
+    G.PRINTED = lua.table()
+    lua.eval("pcall")(ns.debugReport)   # (the stand-in frames of this setup have no size: the lines after ours fail)
+    out = printed(lua)
+    check("attempt to index a nil value" in out and "full scan counters" in out, f"/eah debug lists them: {out[-300:]}")
+    run = lua.eval("function(src, ...) local f = assert(loadstring(src, 'Health.lua')); return f(...) end")
+    run((ROOT / "Health.lua").read_text(encoding="utf-8"), "EverlookDBAuctions", ns)
+    G.EverlookAuctionsDB.counters = lua.eval("{ done = 4, noanswer = 1 }")
+    hc = ns.HealthCheck(G.EverlookAuctionsDB, "dev")
+    check(hc.errors == 1 and hc.scan.done == 4 and hc.scan.noanswer == 1, "the health record has the counts")
+
+    # --- the Price Feed: a price of 0 is unknown, a scan dated in the future is not taken
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute(CORE_SETUP)
+    lua.execute("""EverlookDBAuctionsShared = { version = 1, written = MOCK_TIME, houses = {
+      ["EU-4-Alliance"] = { realm = "Test", side = "Alliance", at = MOCK_TIME - 60, firstDay = 98,
+        rows = { ["10:0"] = "0,0,0,5,1,0,0,0,0,0,1,", ["11:0"] = "40,41,42,5,1,0,0,0,0,0,1," }, lows = { [10] = "0,7,", [11] = "40,0,41" },
+        mkt = { [11] = "60,,62" } },
+      ["EU-4-Horde"] = { realm = "Test", side = "Horde", at = MOCK_TIME + 7200, rows = { ["10:0"] = "5,5,5,1,1,0,0,0,0,0,1," } } } }""")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    ns = lua.table()
+    for name in ("EverlookDBAuctions.lua", "SharedPrices.lua"):
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    S = ns.shared
+    it = S.item("Test-Alliance", 10)
+    check(it is not None and it[1] is None and it[2] == 5, "a shared price of 0 is unknown, the count stays")
+    r = S.row("Test-Alliance", "10:0")
+    check(r and r.low is None and r.p10 is None and r.med is None, "a shared row's 0 prices are unknown")
+    d10, d11 = S.days("Test-Alliance", 10), S.days("Test-Alliance", 11)
+    check(d10 is not None and d10[98] is None and d10[99] == 7, "a shared day low of 0 is skipped")
+    check(d11[99] is None and d11[98] == 40 and d11[100] == 41, "only the 0 day goes")
+    check(S.house("Test-Horde") is None, "a shared scan dated hours ahead is not taken")
+    md = ns.marketDays(11, "Alliance")
+    check(md[98] == 60 and md[99] is None and md[100] == 62, f"the feed's market values, when it has them: {dict(md.items()) if md else md}")
+    check(S.mktDays("Test-Alliance", 10) is None, "none for an item without them")
+
+    # --- formulas: a result that isn't a finite number is unknown
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(source_of("Formula.lua"), "Formula.lua", "EverlookDBAuctions", ns)
+    F = ns.formula
+    inf = lua.eval("function() return function() return math.huge end end")
+    f = F.compile(F.parse("price - price"), inf)
+    check(f(lua.table()) is None, "inf - inf is unknown")
+    f = F.compile(F.parse("price * 2"), lua.eval("function() return function() return -5 end end"))
+    check(f(lua.table()) == -10, "a negative result stays")
+    return failures
+
 
 def item_cache():
     """Item details are saved as one compact line per item (old tables are packed at first use) and read back the

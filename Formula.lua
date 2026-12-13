@@ -273,7 +273,16 @@ local function compile(f, resolve, using)
   end
 end
 
-function F.compile(f, resolve) return compile(f, resolve, {}) end
+-- The finishing step: a result that isn't a finite number (0/0, a huge product) is unknown, nil. Negative results
+-- stay: "median - price" can be below 0 and still mean something.
+function F.compile(f, resolve)
+  local c = compile(f, resolve, {})
+  return function(row)
+    local v = c(row)
+    if v ~= nil and (type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge) then return nil end
+    return v
+  end
+end
 
 ---------------------------------------------------------------------------------------------------------------------
 -- My prices: `name = formula`, one per line or separated by ;
