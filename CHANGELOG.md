@@ -1,5 +1,8 @@
 # EverlookDB Auctions
 
+## Unreleased
+- Advanced search: spell damage by school. shadowdmg, firedmg, frostdmg, arcanedmg, naturedmg and holydmg count that school's own bonus plus spell damage for every school, read from the tooltip: `slot is wrist sort by shadowdmg desc`. Shadow damage and healing bracers are new examples in the Guide.
+
 ## v0.45.3 (2026-12-12)
 - Tooltips: the line for items a vendor sells for less than the AH now reads "Buying? Get it from a vendor · AH is 4x the price". It used to say "Don't buy it on the AH", which looked like it contradicted "Most profit: Auction" (that one is about selling yours).
 

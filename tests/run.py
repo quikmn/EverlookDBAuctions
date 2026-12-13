@@ -583,6 +583,23 @@ def price_formulas():
     check(out is not None and len(out) == 2 and out[1].id == 777, f"maxdmg and speed from the tooltip: {err}")
     out, err = ns.queryRows("mindmg is 45 sort by maxdmg desc", wrows)
     check(out is not None and len(out) == 2, f"mindmg from the tooltip: {err}")
+    # spell damage of one school: its own line plus all-school spell damage, from the tooltip
+    lua.execute("""
+      C_TooltipInfo = { GetItemByID = function(id) local l = { { leftText = "Robe" } }
+        if id == 880 then l[2] = { leftText = "Equip: Increases damage done by Shadow spells and effects by up to 20." } end
+        if id == 881 then l[2] = { leftText = "Equip: Increases damage and healing done by magical spells and effects by up to 12." } end
+        if id == 882 then l[2] = { leftText = "+15 Fire Spell Damage" } end
+        return { lines = l } end }
+    """)
+    srows = lua.table(lua.table(id=880, name="Shadow Robe", key="880:0", suffix=0, stack=1, pcRun=True, price=100, median=100),
+                      lua.table(id=881, name="Spell Robe", key="881:0", suffix=0, stack=1, pcRun=True, price=100, median=100),
+                      lua.table(id=882, name="Fire Robe", key="882:0", suffix=0, stack=1, pcRun=True, price=100, median=100))
+    out, err = ns.queryRows("shadowdmg gt 0 sort by shadowdmg desc", srows)
+    check(out is not None and len(out) == 2 and out[1].id == 880 and out[2].id == 881, f"shadowdmg: shadow first, then all-school: {err}")
+    out, err = ns.queryRows("firedmg ge 15", srows)
+    check(out is not None and len(out) == 1 and out[1].id == 882, f"firedmg from '+15 Fire Spell Damage': {err}")
+    out, err = ns.queryRows("shadowdamage gt 0", srows)
+    check(out is not None and len(out) == 2, f"shadowdamage is shadowdmg: {err}")
     lua.execute("C_TooltipInfo = nil")
     # the refusals say what to do, in plain words
     check("60% of what?" in ids("price lt 60% median"), "a % without of says so")

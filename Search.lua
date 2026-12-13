@@ -117,9 +117,15 @@ KIND.text = "text"    -- everything on the tooltip: `text has "fire damage"`, or
 -- a weapon's damage line and speed, read from its tooltip: `slot is twohand sort by maxdmg desc`, `speed le 1.6`
 KIND.mindmg, KIND.maxdmg, KIND.speed = "number", "number", "number"
 local WEAPON = { mindmg = true, maxdmg = true, speed = true }
+-- spell damage of one school, read from the tooltip: that school's own "+N" plus spell damage for every school
+-- ("damage and healing done by magical spells"), so `sort by shadowdmg desc` ranks what a shadow caster gains
+local SCHOOL = { shadowdmg = "Shadow", firedmg = "Fire", frostdmg = "Frost", arcanedmg = "Arcane", naturedmg = "Nature",
+  holydmg = "Holy" }
+for k in pairs(SCHOOL) do KIND[k], WEAPON[k] = "number", true end
 -- the results' swap column (Req lvl) shows the stat or weapon column a search names, under this heading
 local EXTRA_LABEL = setmetatable({ mindmg = "Low dmg", maxdmg = "Top dmg", speed = "Speed", healing = "Healing",
-  sp = "Spell dmg", dps = "DPS", mp5 = "MP5", sta = "Stam", str = "Str", agi = "Agi", int = "Int", spi = "Spirit",
+  sp = "Spell dmg", shadowdmg = "Shadow", firedmg = "Fire", frostdmg = "Frost", arcanedmg = "Arcane",
+  naturedmg = "Nature", holydmg = "Holy", dps = "DPS", mp5 = "MP5", sta = "Stam", str = "Str", agi = "Agi", int = "Int", spi = "Spirit",
   armor = "Armor", ap = "AP", defense = "Def", hit = "Hit", crit = "Crit", block = "Block" },
   { __index = function(_, c) return (c:gsub("_res", " res"):gsub("^%l", string.upper)) end })
 KIND.enchant = "text" -- enchants on the gear up for sale: `enchant is "Fiery Weapon"`, `has enchant`
@@ -139,6 +145,8 @@ local ALIAS = {
   vendorprofit = "profit", flip = "profit", totalprofit = "dealprofit", dealsprofit = "dealprofit", stack_profit = "stackprofit", perstack = "stackprofit",
   topdmg = "maxdmg", maxdamage = "maxdmg", hidmg = "maxdmg", highdmg = "maxdmg", mindamage = "mindmg", lowdmg = "mindmg",
   weaponspeed = "speed", swing = "speed", swingspeed = "speed",
+  shadowdamage = "shadowdmg", shadow = "shadowdmg", firedamage = "firedmg", frostdamage = "frostdmg",
+  arcanedamage = "arcanedmg", naturedamage = "naturedmg", holydamage = "holydmg", spelldamage = "sp", spelldmg = "sp",
   effects = "effect", tooltip = "text", enchants = "enchant", enchantment = "enchant", enchanted = "enchant",
   natureres = "nature_res", shadowres = "shadow_res", arcaneres = "arcane_res", blockvalue = "block", attackpower = "ap", spellpower = "sp", heal = "healing", def = "defense",
   owned = "have", own = "have", onalts = "alts", bag = "bags", banked = "bank", mailbox = "mail",
@@ -870,6 +878,26 @@ local function weaponOf(row)
   return c
 end
 
+-- Spell damage on the tooltip: { all = N (every school), Shadow = N, Fire = N, ... }, {} when there's none.
+local schoolCache = {}
+local function schoolsOf(row)
+  local c = schoolCache[row.key]
+  if c then return c end
+  if not readTip(row) then Q.tipsPending = (Q.tipsPending or 0) + 1; return {} end
+  c = {}
+  for line in ((tipText[row.key] or "") .. " / "):gmatch("(.-) / ") do
+    local n = line:match("damage and healing done by magical spells and effects by up to (%d+)")
+      or line:match("damage done by magical spells and effects by up to (%d+)")
+    if n then c.all = (c.all or 0) + tonumber(n) end
+    local school, m = line:match("damage done by (%a+) spells and effects by up to (%d+)")
+    if school and school ~= "magical" then c[school] = (c[school] or 0) + tonumber(m) end
+    local m2, school2 = line:match("^%+(%d+) (%a+) Spell Damage")
+    if m2 then c[school2] = (c[school2] or 0) + tonumber(m2) end
+  end
+  schoolCache[row.key] = c
+  return c
+end
+
 -- Reads the tooltips of the whole scan a few per frame while Advanced search is open, so a text search finds them
 -- read already; one run at a time.
 local tipWarming
@@ -1072,6 +1100,10 @@ local function get(row, col)
   if col == "stats" then return statsOf(row).stats end
   if col == "effect" then return effectOf(row) end
   if col == "text" then return textOf(row) end
+  if SCHOOL[col] then
+    local c = schoolsOf(row)
+    return (c.all or 0) + (c[SCHOOL[col]] or 0)
+  end
   if WEAPON[col] then
     local w = weaponOf(row)
     return col == "mindmg" and w.min or col == "maxdmg" and w.max or w.speed
@@ -1888,6 +1920,8 @@ local EXAMPLE_GROUPS = {
     { 'type has potion and has "health" and reqlevel le 33 sort by price', "Healing potions up to level 33, cheapest first" },
     { "mp5 ge 3 and reqlevel le 50 sort by mp5 desc, price", "Mana every 5 seconds, most first" },
     { "type is cloth and sp ge 10 top 20 by sp", "The 20 cloth pieces with the most spell damage" },
+    { "shadowdmg gt 0 and reqlevel le 60 sort by shadowdmg desc", "Shadow damage (warlocks, shadow priests): shadow plus all-spell damage, most first" },
+    { "slot is wrist and healing gt 0 sort by healing desc, price", "Healing bracers, strongest first, then cheapest" },
   } },
   { "Weapons and damage", {
     { "slot is twohand and reqlevel le 40 sort by maxdmg desc", "Two-handers with the biggest top-end hit" },
@@ -1975,7 +2009,8 @@ local GUIDE = table.concat({
   "Elsewhere, a green " .. C_GOOD .. "Below vendor|r tag marks such results.",
   "",
   C_PLACE .. "Stats|r",
-  "str, agi, sta, int, spi, armor, ap, sp, healing, mp5, defense, dps, hit, crit, block",
+  "str, agi, sta, int, spi, armor, ap, sp (spell damage), healing, mp5, defense, dps, hit, crit, block",
+  "One school: " .. C_INFO .. "shadowdmg|r, firedmg, frostdmg, arcanedmg, naturedmg, holydmg (that school plus spell damage for all schools):  " .. C_GOOD .. "slot is wrist sort by shadowdmg desc|r",
   "Weapons: " .. C_INFO .. "mindmg|r and " .. C_INFO .. "maxdmg|r (the low and top end of its damage line), " .. C_INFO .. "speed|r (2.60):  " .. C_GOOD .. "slot is twohand sort by maxdmg desc|r",
   "fire_res, frost_res, nature_res, shadow_res, arcane_res, and " .. C_INFO .. "stats|r (every stat as text: stats has spirit)",
   "",
