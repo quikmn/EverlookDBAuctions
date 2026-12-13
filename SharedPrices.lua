@@ -24,6 +24,11 @@ local houses   -- "realm-side" -> house, read once
 local function plain(n)
   return type(n) == "number" and n == n and n >= 0 and n <= MAX_PRICE and math.floor(n) == n
 end
+-- A price: a plain number of 1 copper or more. 0 (or anything else) is unknown, never a price.
+local function priced(n) return plain(n) and n >= 1 end
+-- A scan dated more than this far after the server's clock is a broken file, not a newer scan: it would win every
+-- "which is newer" comparison against your own prices.
+local AHEAD = 3600
 
 -- Reads the global once: the newest house per realm and side, with its facts checked.
 local function load()
@@ -31,27 +36,36 @@ local function load()
   houses = {}
   local d = rawget(_G, "EverlookDBAuctionsShared")
   if type(d) ~= "table" or d.version ~= 1 or type(d.houses) ~= "table" then return houses end
+  local server = GetServerTime and GetServerTime() or time()
   for key, h in pairs(d.houses) do
     if type(key) == "string" and type(h) == "table" and type(h.realm) == "string" and SIDES[h.side]
-        and plain(h.at) and h.at > 0 and type(h.rows) == "table" then
+        and plain(h.at) and h.at > 0 and h.at <= server + AHEAD and type(h.rows) == "table" then
       local hk = h.realm .. "-" .. h.side
       local old = houses[hk]
       if not old or old.at < h.at then
         houses[hk] = { key = key, realm = h.realm, side = h.side, at = h.at, raw = h.rows,
-          lows = type(h.lows) == "table" and h.lows or {}, firstDay = plain(h.firstDay) and h.firstDay or nil }
+          lows = type(h.lows) == "table" and h.lows or {}, firstDay = plain(h.firstDay) and h.firstDay or nil,
+          mkt = type(h.mkt) == "table" and h.mkt or nil }
       end
     end
   end
   return houses
 end
 
--- One row's numbers, or nil when it isn't the plain "low,p10,med,qty,n,..." form (a price may be empty).
+-- One row's numbers, or nil when it isn't the plain "low,p10,med,qty,n,..." form (a price may be empty; a price of 0
+-- is unknown, as an empty one).
 local function readRow(text)
   if type(text) ~= "string" or #text > 300 then return nil end
   local low, p10, med, qty, n = text:match("^(%d*),(%d*),(%d*),(%d+),(%d+)")
   if not qty then return nil end
   low, p10, med, qty, n = tonumber(low), tonumber(p10), tonumber(med), tonumber(qty), tonumber(n)
-  if (low and not plain(low)) or (med and not plain(med)) or not plain(qty) or not plain(n) or n < 1 then return nil end
+  if (low and not plain(low)) or (med and not plain(med)) or (p10 and not plain(p10)) or not plain(qty) or not plain(n)
+      or n < 1 then
+    return nil
+  end
+  if low and not priced(low) then low = nil end
+  if p10 and not priced(p10) then p10 = nil end
+  if med and not priced(med) then med = nil end
   return low, p10, med, qty, n
 end
 
@@ -115,21 +129,34 @@ function S.row(hk, key)
   return { low = low, p10 = p10, med = med, qty = qty, n = n, at = h.at, shared = true }
 end
 
--- The shared daily lows of an item: { [day number] = lowest price }, or nil.
-function S.days(hk, id)
-  local h = S.house(hk)
-  local text = h and h.firstDay and h.lows[id]
+-- A day series of the feed ("28,,30" from firstDay on) as { [day number] = price }, or nil; cached per item.
+local function series(h, list, cacheKey, id)
+  local text = h and h.firstDay and list and list[id]
   if type(text) ~= "string" or #text > 600 then return nil end
-  h.dayCache = h.dayCache or {}
-  if h.dayCache[id] ~= nil then return h.dayCache[id] or nil end
+  h[cacheKey] = h[cacheKey] or {}
+  local cache = h[cacheKey]
+  if cache[id] ~= nil then return cache[id] or nil end
   local out, i, any = {}, 0, false
   for v in (text .. ","):gmatch("([^,]*),") do
     local p = tonumber(v)
-    if p and plain(p) then out[h.firstDay + i] = p; any = true end
+    if p and priced(p) then out[h.firstDay + i] = p; any = true end
     i = i + 1
   end
-  h.dayCache[id] = any and out or false
+  cache[id] = any and out or false
   return any and out or nil
+end
+
+-- The shared daily lows of an item: { [day number] = lowest price }, or nil.
+function S.days(hk, id)
+  local h = S.house(hk)
+  return h and series(h, h.lows, "dayCache", id)
+end
+
+-- The shared days' market values of an item (the feed's `mkt`, same form as `lows`: each day's 10th-percentile price
+-- per unit over the item's full scans), or nil while the feed has none (EverlookDB.com doesn't send them yet).
+function S.mktDays(hk, id)
+  local h = S.house(hk)
+  return h and series(h, h.mkt, "mktCache", id)
 end
 
 -- The shared scan as one of our own scans ({ realm, side, at, rows, shared = true }), for the Prices window.

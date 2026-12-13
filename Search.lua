@@ -970,19 +970,26 @@ end
 -- Rows with pcRun = true carry their own (the offline tests).
 Q.run = 0
 local BUF = {}
-local function history(row)
+-- The prices of the last 30 days into BUF, sorted: how many.
+local function fill(days)
   local n = 0
-  local days = row.id and ns.historyDays and ns.historyDays(row.id)
   if days then
     local first = (ns.today and ns.today() or 0) - 29
     for day, p in pairs(days) do
-      if day >= first and type(p) == "number" and p > 0 then n = n + 1; BUF[n] = p end
+      if type(day) == "number" and day >= first and type(p) == "number" and p >= 1 then n = n + 1; BUF[n] = p end
     end
   end
   for k = #BUF, n + 1, -1 do BUF[k] = nil end
-  if n == 0 then row.low30, row.median30 = false, false; return end
   table.sort(BUF)
+  return n
+end
+-- low30: the lowest day low of 30 days; median30: the middle of the days' market values (a day's full scan's 10th
+-- percentile, so a bait listing doesn't drag it; the day low where a day has none: ns.marketDays).
+local function history(row)
+  local n = fill(row.id and ns.historyDays and ns.historyDays(row.id))
+  if n == 0 then row.low30, row.median30 = false, false; return end
   row.low30 = BUF[1]
+  if ns.marketDays then n = fill(ns.marketDays(row.id)) end
   row.median30 = n >= 3 and BUF[math.floor((n + 1) / 2)] or false
 end
 -- a material at the lowest saved auction price, or the vendor's when that is less (Data.lua's ns.VENDORBUY)
@@ -1391,6 +1398,8 @@ local function newestScan(db, house)
   end
   local shared = ns.shared and ns.shared.scan(house)
   if shared and (not scanned or shared.at > (scanned.at or 0)) then return shared end
+  -- the newest scan of a house packed at logout (another character's house): its rows read back first
+  if scanned and not scanned.rows and ns.scanRows then ns.scanRows(scanned) end
   return scanned
 end
 
