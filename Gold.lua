@@ -27,7 +27,7 @@ G.INCOME = {
 }
 G.COSTS = {
   { "bought", "AH purchases" }, { "cut", "AH cuts" }, { "deposit", "Deposits lost" }, { "repair", "Repairs" },
-  { "vendorbuy", "Vendor buys" }, { "training", "Training" }, { "cod", "C.O.D. paid" },
+  { "vendorbuy", "Vendor buys" }, { "training", "Training" }, { "cod", "C.O.D. paid" }, { "taxi", "Flights" }, { "postage", "Postage" },
 }
 
 local isSecret = issecretvalue or function() return false end
