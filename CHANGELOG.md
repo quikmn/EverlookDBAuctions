@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.47.0 (2026-12-13)
 
 - Gold check: /eah status tells you whether your gold at each auction house and mailbox visit matches the income log.
 - Price updates wait up to 10 minutes for a busy server, and a list that arrives late is still used instead of thrown away.
