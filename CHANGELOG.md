@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.46.2 (2026-12-13)
 
 - Tooltips: where you and your alts have an item now shows only while you hold Shift.
 
