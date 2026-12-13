@@ -111,6 +111,7 @@ def main() -> int:
     failures += query_language()
     failures += price_formulas()
     failures += search_queue()
+    failures += trade_safety()
     failures += undercut()
     failures += quick_sell()
     failures += places()
@@ -842,6 +843,7 @@ SENT = {}
 READY = true
 BROWSE = { results = {}, full = true }
 KEYNAMES = {}
+KEYLOADED = true   -- the client knows every ItemKey (false: GetItemKeyInfo answers nil until it is loaded)
 ITEMFULL = true
 local function key(id, suffix) return { itemID = id, itemLevel = 22, itemSuffix = suffix or 0, battlePetSpeciesID = 0 } end
 KEY = key
@@ -854,7 +856,13 @@ C_AuctionHouse = {
   RequestMoreBrowseResults = function() SENT[#SENT + 1] = { kind = "more" } end,
   HasFullItemSearchResults = function() return ITEMFULL end,
   RequestMoreItemSearchResults = function() SENT[#SENT + 1] = { kind = "moreitems" } end,
-  GetItemKeyInfo = function(k) local n = KEYNAMES[k.itemSuffix or 0]; return n and { itemName = n } or nil end,
+  GetItemKeyInfo = function(k)
+    local n = KEYNAMES[k.itemSuffix or 0]
+    if n then return { itemName = n } end
+    if KEYLOADED then return {} end
+  end,
+  SearchForItemKeys = function(keys) SENT[#SENT + 1] = { kind = "keys", n = #keys } end,
+  QueryOwnedAuctions = function() SENT[#SENT + 1] = { kind = "owned" } end,
 }
 """
 
@@ -987,10 +995,11 @@ def search_queue():
     G.BROWSE.full = False
     Q.browse("Partial", 5, lua.table(owner="buy", front=True, confirmEmpty=True), cb)
     G.advance(0.1)
-    for _ in range(9):
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for _ in range(4):   # each page asked for adds nothing: after two such pages it stops
         Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     check(len(answers) == 1 and answers[0].full is False and len(answers[0].entries) == 0, "incomplete: not full")
-    check(len([x for x in sent() if x[0] == "more"]) == 8, f"asked for more pages: {sent()}")
+    check(len([x for x in sent() if x[0] == "more"]) == 2, f"asked for more pages until they stopped coming: {sent()}")
     live = Q.liveFromBrowse(results(lua.table(name="Partial", suffix=0)), answers[0], Q.nameOf)
     check(live[1] is None, "incomplete and empty: not sold out")
     reset()
@@ -1066,6 +1075,549 @@ def search_queue():
     ans.full = True
     out = Q.liveFromBrowse(rows, ans, Q.nameOf)
     check(out[1].price == 4400 and out[2] is None, "a key without a name yet: no sold out")
+    return failures
+
+
+def trade_safety():
+    """Buying, selling and the search queue made sturdier (2026-12-13): the queue retries dropped searches at once,
+    reports a stuck auction house, answers every waiting search when it closes, notices other addons' searches, waits
+    for an ItemKey, survives a callback that throws, asks for your auctions through the queue, counts a minute's
+    searches, reads long browses page by page and many ItemKeys at once; one action at a time through the gate; the
+    quote checks shared by the buy panel and Buy this list; Quick sell's guard, bait rule and post/cancel fallbacks;
+    Deals' "the market has moved"; Auctionator lists read by field."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("trade: " + what)
+
+    # ------------------------------------------------------------------ the queue (AHQuery.lua)
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute(QUEUE_SETUP)
+    ns = lua.table()
+    ns.money = lua.eval("function(c) return tostring(c) .. 'c' end")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)
+    Q = ns.ahq
+    G = lua.globals()
+    key = G.KEY
+    results = lua.eval("function(...) return { ... } end")
+    entry = lua.eval("function(k, p, q) return { itemKey = k, minPrice = p, totalQuantity = q } end")
+
+    def sent():
+        return [G.SENT[i].kind for i in range(1, len(G.SENT) + 1)]
+
+    def reset():
+        G.advance(1)
+        G.SENT = lua.table()
+        G.READY = True
+
+    answers = []
+    fails = []
+
+    # a dropped search is asked again at once, without using up a try
+    reset()
+    Q.browse("Dropped", 1, lua.table(owner="buy", front=True), lambda a: answers.append(a))
+    G.advance(0.1)
+    job = Q.busy
+    check(sent() == ["browse"] and job.tries == 1, f"sent once: {sent()}")
+    Q.dropped()
+    G.advance(0.1)
+    check(sent() == ["browse", "browse"] and Q.busy is not None and Q.busy.tries == 1, f"dropped: sent again, same try: {sent()}")
+    G.BROWSE.results = results(entry(key(1), 10, 1))
+    G.BROWSE.full = True
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(len(answers) == 1 and answers[0].ok, "then answered")
+
+    # a throttle that stays shut: after 10 s the waiting searches hear "stuck", and the queue says so
+    reset()
+    G.READY = False
+    Q.browse("Stuck", 2, lua.table(owner="buy", front=True), lambda a: fails.append(a))
+    G.advance(5)
+    check(fails == [] and Q.statusText() is None, "5 s: still waiting quietly")
+    G.advance(6)
+    check(len(fails) == 1 and fails[0].ok is False and fails[0].why == "stuck", f"10 s: told stuck: {[f.why for f in fails]}")
+    check("stopped taking searches" in (Q.statusText() or ""), f"status line: {Q.statusText()}")
+    G.READY = True
+    Q.browse("After", 3, lua.table(owner="buy", front=True), lambda a: None)
+    G.advance(0.5)
+    check(Q.statusText() is None and sent()[-1] == "browse", "ready again: the status clears and searches go")
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+
+    # the auction house closes: the search out and every waiting one hear "closed"
+    reset()
+    why = []
+    Q.browse("Out", 4, lua.table(owner="buy", front=True), lambda a: why.append(("out", a.why)))
+    Q.browse("Waiting", 5, lua.table(owner="live", background=True), lambda a: why.append(("wait", a.why)))
+    G.advance(0.1)
+    Q.closed()
+    check(sorted(why) == [("out", "closed"), ("wait", "closed")], f"everyone told: {why}")
+    check(Q.busy is None and len(Q.list) == 0, "nothing left in the queue")
+
+    # another addon's browse while ours is out: ours goes back in the queue, their answer isn't ours
+    reset()
+    answers.clear()
+    G.BROWSE.results = results()
+    Q.browse("Ours", 6, lua.table(owner="buy", front=True), lambda a: answers.append(a))
+    G.advance(0.1)
+    G.C_AuctionHouse.SendBrowseQuery(lua.table(searchString="Theirs"))   # not ours: Q.own isn't set
+    check(Q.foreign == 1, f"noticed: {Q.foreign}")
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(answers == [], "their answer not taken as ours")
+    G.advance(1)
+    check([G.SENT[i].text for i in range(1, len(G.SENT) + 1) if G.SENT[i].kind == "browse"] == ["Ours", "Theirs", "Ours"],
+          "ours asked again after theirs")
+    G.BROWSE.results = results(entry(key(6), 10, 1))
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(len(answers) == 1 and len(answers[0].entries) == 1, "then ours answered")
+
+    # an item search waits for the client to know its ItemKey, at most 3 s, without using a try
+    reset()
+    G.KEYLOADED = False
+    got = []
+    Q["items"](key(40), lua.table(owner="buy", front=True), lambda k, full, final: got.append(final))
+    G.advance(1)
+    check(sent() == [], f"not sent while the key loads: {sent()}")
+    G.KEYLOADED = True
+    G.advance(0.4)
+    check(sent() == ["items"] and Q.busy.tries == 1, f"sent once it is known: {sent()}")
+    Q.onEvent("ITEM_SEARCH_RESULTS_UPDATED", key(40))
+    G.KEYLOADED = False
+    reset()
+    G.KEYLOADED = False
+    Q["items"](key(41), lua.table(owner="buy", front=True), lambda *a: None)
+    G.advance(3.5)
+    check(sent() == ["items"], f"never known: sent anyway after 3 s: {sent()}")
+    Q.onEvent("ITEM_SEARCH_RESULTS_UPDATED", key(41))
+    G.KEYLOADED = True
+
+    # a callback that throws doesn't stop the queue
+    reset()
+    boom = lua.eval("function() error('boom') end")
+    Q.browse("Throws", 7, lua.table(owner="buy", front=True), boom)
+    after = []
+    Q.browse("Next", 8, lua.table(owner="buy", front=True), lambda a: after.append(a))
+    G.advance(0.1)
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    G.advance(0.2)
+    check("boom" in (Q.lastError or "") and sent() == ["browse", "browse"], f"the next one goes: {sent()}")
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(len(after) == 1, "and is answered")
+
+    # your auctions through the queue: one waiting at a time, answered by OWNED_AUCTIONS_UPDATED
+    reset()
+    owned = []
+    G.READY = False
+    j1 = Q.owned(lua.table(front=True), lambda okk, *_: owned.append(okk))
+    j2 = Q.owned(lua.table(front=True), lambda okk, *_: owned.append(okk))
+    check(j1 is not None and j2 is not None and len(Q.list) == 1, "asked twice while waiting: one query")
+    G.READY = True
+    G.advance(0.5)
+    check(sent() == ["owned"], f"sent through the queue: {sent()}")
+    Q.onEvent("OWNED_AUCTIONS_UPDATED")
+    check(owned == [True, True] and Q.busy is None, f"both callers answered: {owned}")
+
+    # the search budget: 100 in a minute, then the queue waits and says so
+    reset()
+    for _ in range(100):
+        Q.noteSend()
+    Q.browse("Budget", 9, lua.table(owner="buy", front=True), lambda a: None)
+    G.advance(0.5)
+    check(sent() == [] and "many searches this minute" in (Q.statusText() or ""), f"waits: {sent()} {Q.statusText()}")
+    G.advance(61)
+    check(sent() == ["browse"] and Q.statusText() is None, f"goes once a minute has passed: {sent()}")
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+
+    # a long browse: page after page past the old 8, each page read once
+    reset()
+    answers.clear()
+    G.BROWSE.full = False
+    G.BROWSE.results = results(entry(key(50), 1, 1))
+    Q.browse("", None, lua.table(owner="flips", front=True, all=True), lambda a: answers.append(a))
+    G.advance(0.1)
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for i in range(12):
+        Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", results(entry(key(60 + i), 1, 1)))
+    G.BROWSE.full = True
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", results(entry(key(99), 1, 1)))
+    check(len(answers) == 1 and answers[0].full is True and len(answers[0].entries) == 14,
+          f"13 more pages, every row once: {len(answers) and len(answers[0].entries)}")
+    check(sent().count("more") == 13, f"asked for more 13 times: {sent().count('more')}")
+
+    # many ItemKeys in one request each (up to 100)
+    reset()
+    keys = lua.table_from([key(1000 + i) for i in range(150)])
+    batch = []
+    Q.searchKeys(keys, lua.table(front=True), lambda a: batch.append(a))
+    G.advance(0.1)
+    check([(G.SENT[i].kind, G.SENT[i].n) for i in range(1, len(G.SENT) + 1)] == [("keys", 100)], f"first 100: {sent()}")
+    G.BROWSE.results = results(entry(key(1000), 5, 2))
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    G.advance(0.2)
+    check(G.SENT[2].kind == "keys" and G.SENT[2].n == 50, "then the other 50")
+    G.BROWSE.results = results(entry(key(1120), 7, 3))
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    check(len(batch) == 1 and batch[0].ok and len(batch[0].entries) == 2, "one answer with both requests' rows")
+
+    # the action gate: one at a time, never while a search is out; searches wait while an action is out
+    reset()
+    Q["items"](key(70), lua.table(owner="buy", front=True), lambda *a: None)
+    G.advance(0.1)
+    a, why_ = Q.actBegin("post")
+    check(a is None and why_ == "search", f"no action while a search is out: {why_}")
+    Q.onEvent("ITEM_SEARCH_RESULTS_UPDATED", key(70))
+    a = Q.actBegin("post")
+    check(a is not None and Q.actBegin("cancel")[0] is None, "one action at a time")
+    Q.browse("Behind", 71, lua.table(owner="buy", front=True), lambda x: None)
+    G.advance(1)
+    check(sent() == ["items"], f"searches wait while the action is out: {sent()}")
+    Q.actEnd(a)
+    G.advance(0.5)
+    check(sent() == ["items", "browse"], f"then they go: {sent()}")
+    Q.onEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    G.advance(0.2)
+    dropped = []
+    a = Q.actBegin("bid", lua.table(onDropped=lambda: dropped.append(1)))
+    Q.dropped()
+    check(dropped == [1], "an action hears a dropped message")
+    G.advance(31)
+    check(Q.action is None and Q.actFree() is True, "a forgotten action lets go of the gate")
+    G.READY = False
+    check(Q.actFree()[1] == "busy", "no action while the server refuses messages")
+    G.READY = True
+
+    # the quote checks shared by the buy panel and Buy this list
+    V = ns.quoteVerdict
+    check(V(200, 20, lua.table(listed=260)).why == "stale", "far under the listed cost: an earlier request")
+    check(V(280, 25, lua.table(listed=260)).why == "up", "over 5%: refused")
+    check(V(270, 25, lua.table(listed=260)) is None, "within 5%: fine")
+    check(V(400, 25, lua.table(listed=390, max=15)).why == "max", "over the max each: refused")
+    check(V(375, 25, lua.table(listed=375, max=15)) is None, "at the max: fine")
+    low, high, far = ns.quoteSpread(results(lua.table(unit=10, others=5), lua.table(unit=12, others=5), lua.table(unit=40, others=9)), 12)
+    check(low == 10 and high == 40 and far is True, f"12 reach the 40c ones: {low} {high} {far}")
+    check(ns.quoteSpread(results(lua.table(unit=10, others=5), lua.table(unit=12, others=5)), 8)[2] is False, "10c to 12c: fine")
+
+    # ------------------------------------------------------------------ the buy panel (Buy.lua)
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(VENDOR_SETUP, "setup", ns)
+    lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)
+    run(AHQ_FAKE, "ahq", ns)
+    for name in ["Skin.lua", "Vendor.lua", "Buy.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    ns.calmSecs = 0
+    G = lua.globals()
+    ev = G.MOCK_FRAMES[len(G.MOCK_FRAMES)]
+    tbl = lua.eval("function(...) return { ... } end")
+    browse_answer = lua.eval("function(id) return { ok = true, full = true, entries = { { itemKey = { itemID = id } } } } end")
+    G.IS_COMMODITY = True
+    G.COMMS = tbl(lua.table(unitPrice=10, quantity=20, numOwnerItems=0), lua.table(unitPrice=40, quantity=5, numOwnerItems=0))
+    ns.openBuy(lua.table(id=2589, key="2589:0", name="Linen Cloth", quality="common"))
+    G.AHQ.browse(browse_answer(2589))
+    G.AHQ["items"](G.AHQ.key, True, True)
+    f = G.EverlookAuctionsQueryResults.children[1]
+    f.qty.text = "22"
+    f.qty.scripts.OnTextChanged(f.qty, True)
+    check("some at 40c each, 300% over the cheapest" in f.summary.text, f"reaching into dearer auctions: {f.summary.text}")
+    f.qty.text = "5"
+    f.qty.scripts.OnTextChanged(f.qty, True)
+    check("over the cheapest" not in f.summary.text, f"not for 5: {f.summary.text}")
+    # the price can't be had: the purchase is let go and the auctions looked at again
+    f.buy.scripts.OnClick(f.buy)
+    G.AHQ.browse = None
+    G.AHQ["items"] = None
+    ev.scripts.OnEvent(ev, "COMMODITY_PRICE_UNAVAILABLE")
+    G.advance(1)
+    cancels = [G.CALLS[i] for i in range(1, len(G.CALLS) + 1) if G.CALLS[i][1] == "Cancel"]
+    check(len(cancels) >= 1, "the purchase is cancelled on the server")
+    check(G.AHQ["items"] is not None, "and the auctions are looked at again")
+    check(f.buy.text == "Buy", f"no quote left: {f.buy.text}")
+    # yours or your account's: never picked
+    G.IS_COMMODITY = False
+    ns.openBuy(lua.table(id=3000, key="3000:0", name="Old Sword", quality="common"))
+    G.ITEMS = tbl(lua.table(auctionID=1, buyoutAmount=100, quantity=1, containsAccountItem=True),
+                  lua.table(auctionID=2, buyoutAmount=200, quantity=1))
+    G.AHQ.browse(browse_answer(3000))
+    G.AHQ["items"](G.AHQ.key, True, True)
+    rows = ns.buyPanel.rows
+    check(rows[1].mine is True and rows[2].mine is False, "an alt's auction (same account) counts as yours")
+
+    # ------------------------------------------------------------------ Buy this list (BuyList.lua)
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(VENDOR_SETUP, "setup", ns)
+    lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)
+    run(AHQ_FAKE, "ahq", ns)
+    run(BUYLIST_SETUP, "buylist", ns)
+    for name in ["Skin.lua", "ListImport.lua", "BuyList.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    G = lua.globals()
+    W = ns.buyList
+    I = ns.listImport
+    ns.db().quoteByClick = False
+    tbl = lua.eval("function(...) return { ... } end")
+    browse_answer = lua.eval("function(id) return { ok = true, full = true, entries = { { itemKey = { itemID = id } } } } end")
+
+    def calls(name):
+        return [G.CALLS[i] for i in range(1, len(G.CALLS) + 1) if G.CALLS[i][1] == name]
+
+    def answer(item_id):
+        G.AHQ.browse(browse_answer(item_id))
+        G.AHQ["items"](G.AHQ.key, True, True)
+
+    res = I.read("25 Linen Cloth max 15c", I.lookup, "Mats")
+    lists = ns.db().lists = lua.table()
+    I.save(lists, res, True)
+    G.IS_COMMODITY = True
+    G.COMMS = tbl(lua.table(unitPrice=10, quantity=20, numOwnerItems=0), lua.table(unitPrice=12, quantity=10, numOwnerItems=0),
+                  lua.table(unitPrice=40, quantity=50, numOwnerItems=0))
+    W.begin(lists[1])
+    fw = W.frame
+    fw.go.scripts.OnClick(fw.go)
+    answer(2589)
+    check(len(calls("Start")) == 1, "the price is asked for")
+    G.AHQ.browse = None
+    W.events.COMMODITY_PRICE_UPDATED(16, 400)
+    check(len(calls("Confirm")) == 0 and len(calls("Cancel")) >= 1, "over your max: let go, never paid")
+    check("over your max of 15c" in (W.state().status or ""), f"says so: {W.state().status}")
+    check(G.AHQ.browse is not None, "and looks at the auctions again")
+    answer(2589)
+    G.AHQ.browse = None
+    W.events.COMMODITY_PRICE_UPDATED(11, 280)
+    check(len(calls("Confirm")) == 0 and "went up to 280c (from 260c)" in (W.state().status or ""),
+          f"over the plan: refused: {W.state().status}")
+    check(G.AHQ.browse is not None, "and looks again")
+    answer(2589)
+    W.events.COMMODITY_PRICE_UPDATED(10, 265)
+    check(fw.go.text == "Buy for 265c", f"within 5% of the plan and under the max: {fw.go.text}")
+    # the price can't be had: let go on the server too
+    n_cancel = len(calls("Cancel"))
+    W.events.COMMODITY_PRICE_UNAVAILABLE()
+    check(len(calls("Cancel")) == n_cancel + 1, "unavailable: the purchase is cancelled on the server")
+    W.stop()
+
+    # ------------------------------------------------------------------ Quick sell (Sell.lua)
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+        time = os.time
+        NOWT = 1000
+        function GetTime() return NOWT end
+        MONEY = 100000
+        function GetMoney() return MONEY end
+        wipe = wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
+        ERR_AUCTION_STARTED, ERR_AUCTION_REMOVED = "Auction created.", "Auction cancelled."
+        TIMERS = {}
+        C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }   -- timers wait (never run here)
+        CANCELS = {}
+        C_AuctionHouse = {
+          SupportsCopperValues = function() return true end,
+          CancelAuction = function(id) CANCELS[#CANCELS + 1] = id end,
+          CanCancelAuction = function() return true end,
+          GetCancelCost = function(id) return id == 9 and 500000 or 100 end,
+        }
+    """)
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    db = run(CRAFT_SETUP, "setup", ns)
+    ns.num = lua.eval("tostring")
+    ns.ago = lua.eval("function() return 'a while ago' end")
+    for name in ["Skin.lua", "Sell.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    G = lua.globals()
+    S = ns.sellState
+    summarize = ns.sellSummarize
+
+    def live(*rows):
+        e = lua.table(rows=lua.table_from([lua.table(unit=u, qty=n, others=n, mine=False) for u, n in rows]), full=True, at=G.time())
+        summarize(e)
+        return e
+
+    # the bait rule: a lone cheap unit (as before), and now two cheap units too, but never a real price level
+    e = live((10, 1), (100, 5), (110, 5))
+    check(e.lone and e.second == 100 and e.baitN == 1, "one cheap unit skipped (as before)")
+    e = live((10, 1), (12, 1), (100, 5), (110, 5))
+    check(e.lone and e.second == 100 and e.baitN == 2, f"two cheap units skipped now: {e.lone} {e.second}")
+    e = live((10, 2), (100, 3))
+    check(not e.lone, "two cheap units against three: not bait (too much of the listing)")
+    e = live((10, 4), (100, 40), (110, 40))
+    check(e.lone and e.baitN == 4 and e.second == 100, "4 of 84 (under 5%): bait in a big listing")
+    e = live((10, 6), (100, 40), (110, 40))
+    check(not e.lone, "6 of 86 (over 5%): not bait")
+    e = live((70, 1), (100, 5))
+    check(not e.lone, "not far under the usual price: a real auction")
+
+    # undercut means undercut past the bait; an auction with a bid is never cancelled
+    lv = ns.sellLive
+    lv.cache["5:0:0"] = live((10, 1), (100, 5), (110, 5))
+    a = lua.table(id=1, ckey="5:0:0", itemID=5, unit=95, qty=1, name="Thing", key=lua.table(itemID=5))
+    st = ns.ownedState(a)
+    check(st[0] == "Lowest" if isinstance(st, tuple) else st == "Lowest", f"only bait under it: not undercut: {st}")
+    a.unit = 120
+    st = ns.ownedState(a)
+    check(st[0] == "Undercut" and st[2] == 100, f"under the next real price: undercut by it: {st}")
+
+    C = ns.sellCore
+    check(C.cancelAuction(lua.table(id=2, name="Bid", hasBid=True)) is None and len(G.CANCELS) == 0, "an auction with a bid: never cancelled")
+    check(C.cancelAuction(lua.table(id=9, name="Dear")) is None and len(G.CANCELS) == 0, "a cancel fee over your money: not cancelled")
+    one = lua.table(id=3, name="One")
+    check(C.cancelAuction(one) is True and list(G.CANCELS.values()) == [3], "a cancel goes")
+    check(C.cancelAuction(lua.table(id=4, name="Two")) is None and len(G.CANCELS) == 1, "one cancel at a time")
+    S.cancelled(77)
+    check(S.cancelPending is not None, "another auction's cancel doesn't answer ours")
+    S.systemLine("Auction cancelled.")
+    check(S.cancelPending is None, "the chat line answers it")
+
+    # the guard: a stale price is looked up first, under the floor or far under the market takes a confirm
+    def gate(**kw):
+        o = dict(unit=100, qty=1, net=95, vendor=10, deposit=5, money=1000, liveAt=1000, now=1030, fresh=60,
+                 searchable=True, market=110, free=True)
+        o.update(kw)
+        r = S.postGate(lua.table(**o))
+        return r if isinstance(r, tuple) else (r, None)
+    check(gate()[0] == "post", "a fresh price over the floor: post")
+    check(gate(liveAt=900)[0] == "check", "a live price older than a minute: look it up first")
+    check(gate(liveAt=None)[0] == "check", "no live price: look it up first")
+    check(gate(liveAt=None, searchable=False)[0] == "post", "an item that can't be looked up: post")
+    check(gate(free=False)[0] == "wait", "the auction house is busy: wait")
+    check(gate(deposit=2000)[0] == "nomoney", "short of the deposit: off")
+    st, why_ = gate(net=9, unit=10)
+    check(st == "confirm" and "vendor pays" in why_, f"under the vendor price: confirm: {why_}")
+    st, why_ = gate(deposit=200, money=1000)
+    check(st == "confirm" and "deposit" in why_, f"a deposit over the sale: confirm: {why_}")
+    st, why_ = gate(unit=40, net=38)
+    check(st == "confirm" and "under half" in why_, f"far under the market: confirm: {why_}")
+
+    # a post heard through the chat line; its event after that is its own, not the next post's; a late word counts
+    job = lua.table(name="Linen Cloth", qty=1, unit=50, key="2589:0", id=2589, commodity=True)
+    S.posting = job
+    S.systemLine("Auction created.")
+    check(S.posting is None and db.sell.memory["2589:0"].p == 50, "posted by the chat line")
+    job2 = lua.table(name="Wool Cloth", qty=1, unit=70, key="2592:0", id=2592, commodity=True)
+    S.posting = job2
+    S.created("event")   # the first post's event, late
+    check(S.posting is not None and S.posting.name == "Wool Cloth", "the first post's own event doesn't answer the second")
+    S.created("event")
+    check(S.posting is None, "the second's own event does")
+    G.NOWT = 2000
+    job3 = lua.table(name="Silk Cloth", qty=1, unit=90, key="4306:0", id=4306, commodity=True)
+    S.late = lua.table(job=job3, untilT=2030)
+    S.created("event")
+    check(S.late is None and db.sell.memory["4306:0"].p == 90, "a word that comes after we stopped waiting still counts")
+
+    # Quick sell's Post button end to end: Check price (one search), then Post (one post), the chat line ends it
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+      time = os.time
+      NOWT = 1000
+      function GetTime() return NOWT end
+      MONEY = 100000
+      function GetMoney() return MONEY end
+      wipe = wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
+      ERR_AUCTION_STARTED = "Auction created."
+      C_Timer = { After = function() end }
+      POSTS, SENT, COMMS = {}, 0, {}
+      LOC = { IsValid = function() return true end }
+      ItemLocation = { CreateFromBagAndSlot = function() return LOC end }
+      C_Item.GetItemID = function() return 2589 end
+      C_Item.GetItemLink = function() return nil end
+      C_Item.DoesItemExist = function() return true end
+      C_Item.GetItemCount = function() return 20 end
+      C_AuctionHouse = {
+        SupportsCopperValues = function() return true end,
+        PostCommodity = function(loc, dur, qty, unit) POSTS[#POSTS + 1] = { qty, unit } end,
+        CalculateCommodityDeposit = function(_, _, q) return 2 * q end,
+        GetAvailablePostCount = function() return 20 end,
+        GetItemCommodityStatus = function() return 2 end,
+        GetItemKeyFromItem = function() return { itemID = 2589, itemLevel = 0, itemSuffix = 0 } end,
+        IsThrottledMessageSystemReady = function() return true end,
+        SendSearchQuery = function() SENT = SENT + 1 end,
+        GetItemKeyInfo = function() return {} end,
+        GetNumCommoditySearchResults = function() return #COMMS end,
+        GetCommoditySearchResultInfo = function(_, i) return COMMS[i] end,
+        HasFullCommoditySearchResults = function() return true end,
+      }
+      AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
+    """)
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(CRAFT_SETUP, "setup", ns)
+    ns.num = lua.eval("tostring")
+    ns.ago = lua.eval("function() return 'a while ago' end")
+    ns.variantOf = lua.eval("function(id) return id .. ':0' end")
+    ns.latestRow = lua.eval("function() return nil end")
+    for name in ["AHQuery.lua", "Skin.lua", "Sell.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    G = lua.globals()
+    C, S = ns.sellCore, ns.sellState
+    f = C.makeFrame()
+    f.Show(f)
+    # the scrolling lists need more of the game than the fake has
+    lua.eval("function(f) for _, k in ipairs({'cur', 'owned', 'bags', 'list'}) do if type(f[k]) == 'table' then f[k].SetItems = function() end end end end")(f)
+    click = lua.eval("function(b) b.scripts.OnClick(b) end")
+    g = lua.table(key="2589:0", id=2589, name="Linen Cloth", count=20, slots=lua.table_from([lua.table_from([0, 1])]))
+    C.prepare(g)
+    S.sel, S.avail, S.qty, S.unit, S.dur = g, 20, 5, 0, 2
+    click(f.post)
+    check(G.SENT == 1 and len(G.POSTS) == 0, "no live price: the first click looks it up, posting nothing")
+    check(f.post.text == "Checking...", f"while it looks: {f.post.text}")
+    click(f.post)
+    check(G.SENT == 1, "a click while it looks sends nothing more")
+    G.COMMS = lua.eval("{ { unitPrice = 100, quantity = 10, numOwnerItems = 0 }, { unitPrice = 110, quantity = 10, numOwnerItems = 0 } }")
+    ns.ahq.onEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+    check(f.post.text == "Post 5" and S.unit == 99, f"then Post, priced under the cheapest: {f.post.text} {S.unit}")
+    click(f.post)
+    check(len(G.POSTS) == 1 and ns.ahq.action is not None, "one post, holding the gate")
+    click(f.post)
+    check(len(G.POSTS) == 1, "a second click while it posts does nothing")
+    S.systemLine("Auction created.")
+    check(S.posting is None and ns.ahq.action is None and "Posted 5" in f.status.text, f"the chat line ends it: {f.status.text}")
+    # far under the market: one confirm before posting
+    G.NOWT = 1010   # past the short rest after a post
+    S.sel, S.avail, S.qty, S.unit, S.holdLive = g, 15, 5, 30, None
+    click(f.post)
+    check(len(G.POSTS) == 1 and S.precheck is not None and "Post anyway?" in (f.confirm.text.text or ""),
+          f"asks once: {f.confirm.text.text!r}")
+
+    # ------------------------------------------------------------------ Deals: the market has moved
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(VENDOR_SETUP, "setup", ns)
+    for name in ["Skin.lua", "Vendor.lua", "Search.lua", "Deals.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    D = ns.deals
+    steady = lua.table_from({100 - i: 100 for i in range(30)})
+    rows = lua.table_from([
+        lua.table(key="1:0", id=1, name="Cheap", price=40, median=90, qty=5, auctions=5, stack=1, sell=0),
+        lua.table(key="2:0", id=2, name="Moved", price=40, median=45, qty=50, auctions=20, stack=1, sell=0),
+    ])
+    out, _hidden = D.build(rows, lua.table(today=100, days=lambda _id: steady, min=1, pct=60, unsure=True))
+    names = [out[i].name for i in range(1, len(out) + 1)]
+    check(names == ["Cheap"], f"over half listed under the limit: no deal: {names}")
+    goods = lua.table_from([lua.table(unit=50, others=30), lua.table(unit=100, others=20)])
+    check(D.marketMoved(goods, 60) is True, "30 of 50 at the deal's price: moved")
+    check(D.marketMoved(lua.table_from([lua.table(unit=50, others=3), lua.table(unit=100, others=20)]), 60) is False, "3 of 23: a deal")
+
+    # ------------------------------------------------------------------ Auctionator lists, by field
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(source_of("ListImport.lua"), "ListImport.lua", "EverlookDBAuctions", ns)
+    I = ns.listImport
+    out = I.unpack('Bags^"Light Leather";;0;0;0;0;0;0;0;5;2;#;;^"Coarse Thread";;0;0;0;0;0;0;0;1.5;;#;;12^"Heavy Leather";;0;0;0;0;0;0;0;0;3;#;;')
+    check(out.split("\n") == ["# Bags", "Light Leather max 5g", "12 Coarse Thread max 1g50s", "Heavy Leather"],
+          f"quality is no amount, field 10 is the max in gold, field 14 the amount: {out!r}")
     return failures
 
 
@@ -1733,6 +2285,7 @@ def buy_panel():
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
     run(VENDOR_SETUP, "setup", ns)
     lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)   # ns.quoteVerdict; the fake queue replaces ns.ahq
     run(AHQ_FAKE, "ahq", ns)
     for name in ["Skin.lua", "Vendor.lua", "Buy.lua"]:
         run(source_of(name), name, "EverlookDBAuctions", ns)
@@ -1888,6 +2441,7 @@ def buy_decisions():
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
     run(VENDOR_SETUP, "setup", ns)
     lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)   # ns.quoteVerdict; the fake queue replaces ns.ahq
     run(AHQ_FAKE, "ahq", ns)
     for name in ["Skin.lua", "Vendor.lua", "Buy.lua"]:
         run(source_of(name), name, "EverlookDBAuctions", ns)
@@ -9239,6 +9793,7 @@ def buy_list():
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
     run(VENDOR_SETUP, "setup", ns)
     lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)   # ns.quoteVerdict; the fake queue replaces ns.ahq
     run(AHQ_FAKE, "ahq", ns)
     run(BUYLIST_SETUP, "buylist", ns)
     for name in ["Skin.lua", "ListImport.lua", "BuyList.lua"]:
@@ -10279,6 +10834,7 @@ def deals_buy():
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
     run(VENDOR_SETUP, "setup", ns)
     lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)   # ns.quoteVerdict; the fake queue replaces ns.ahq
     run(AHQ_FAKE, "ahq", ns)
     for name in ["Skin.lua", "Vendor.lua", "Buy.lua"]:
         run(source_of(name), name, "EverlookDBAuctions", ns)
