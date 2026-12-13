@@ -75,12 +75,12 @@ local function shiftDown() return IsShiftKeyDown and IsShiftKeyDown() and true o
 
 function W.tooltip(t, id)
   if not id or not (ns.tipOn and ns.tipOn("have")) then return end
+  -- where you have it: only while Shift is held (the owner: "should come up when shift and hover"), then in full
+  if not shiftDown() then return end
   local l = W.tipLines(id)
   if not l then return end
   t:Line(l.label, l.value, { note = l.note })
-  if shiftDown() then
-    for _, d in ipairs(l.details) do t:Detail(d.label, d.value, { always = true, note = d.note }) end
-  end
+  for _, d in ipairs(l.details) do t:Detail(d.label, d.value, { always = true, note = d.note }) end
 end
 
 if Tip then
