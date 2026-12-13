@@ -26,9 +26,9 @@ local TIP_LINES = {
   { "tipmarket", "market", "Market hints: rising, falling, or many more up than usual (one quiet line, only when notable)" },
   { "tipdisenchant", "disenchant", "What disenchanting it is worth, from material prices" },
   { "tipcraft", "craft", "What crafting one costs, for items you can craft (materials at the latest AH prices)" },
-  { "tipvendor", "vendor", "Sell to vendor and Buy from vendor, at the top in large print" },
+  { "tipvendor", "vendor", "Buy: the cheapest place, vendor or AH, at your vendor price (and the plain vendor price when there is no AH price)" },
   { "tipilvl", "ilvl", "Item level of weapons and armor, above the gear upgrade line" },
-  { "tipverdict", "verdict", "Sell on AH / Sell to vendor: how much more the better one pays (after the AH cut: 5%, 15% at a neutral one)" },
+  { "tipverdict", "verdict", "Sell: the place that pays best (AH after its cut: 5%, 15% at a neutral one), the other one beside it" },
   { "tipstack", "stack", "Hold Shift for the price of a full stack, Ctrl for the stack under the mouse" },
   { "tiphave", "have", "How many you and your alts have, and where (hold Shift for every place)" },
 }

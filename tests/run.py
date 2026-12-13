@@ -2627,8 +2627,7 @@ def shared_tooltip():
     lines = show(2589)
     got = [lines[i] for i in range(1, len(lines) + 1)]
     want = [" ",
-            "Sell to vendor = 13c",   # first of all, in large print
-            "Most profit: Auction = +77c",
+            "Sell on AH  vendor 13c = 90c",   # one Sell line: the best place, the other as a note
             "AH  3,365 · 76m = 95c",
             "    30d low = 93c",
             "    30d median = 95c",
@@ -2644,7 +2643,7 @@ def shared_tooltip():
       function tip:AddLine() self.n = self.n + 1 end
       function tip:AddDoubleLine(l, r, lr, lg, lb, rr, rg, rb)
         self.n = self.n + 1
-        if l:find("Most profit", 1, true) then self.l, self.rr, self.rg, self.rb = l, rr, rg, rb end
+        if l:find("Sell on AH", 1, true) then self.l, self.rr, self.rg, self.rb = l, rr, rg, rb end
         for _, side in ipairs({ "TextLeft", "TextRight" }) do
           local f = { size = 12 }
           function f:SetFontObject() end
@@ -2652,7 +2651,7 @@ def shared_tooltip():
           function f:GetFont() return "F", self.size, "" end
           function f:SetFont(_, s) self.size = s end
           _G["RawTip" .. side .. self.n] = f
-          if l:find("Most profit", 1, true) then self.size = f end
+          if l:find("Sell on AH", 1, true) then self.size = f end
         end
       end
       HOOKS[0](tip, { id = id })
@@ -2660,7 +2659,7 @@ def shared_tooltip():
     end""")
     t = raw(2589)
     check(t.l is not None and t.l.startswith("|cff5be06f") or (t.l or "").lower().startswith("|cff5ce070"),
-          f"Most profit label in the Auction green: {t.l}")
+          f"Sell label in the Auction green: {t.l}")
     check(abs(t.rr - 0.36) < 0.01 and abs(t.rg - 0.88) < 0.01, f"value in the same green: {t.rr},{t.rg},{t.rb}")
     check(t.size is not None and abs(t.size.size - 12 * 1.07) < 0.01, f"7% bigger: {t.size and t.size.size}")
     # the tooltip reuses its line font strings: shown again (refreshed, or after a clear) the line never grows past 7%,
@@ -2705,13 +2704,12 @@ def shared_tooltip():
     check(abs(mx - 12 * 1.07) < 0.01 and abs(after - 12) < 0.01, f"with clears: 7% while shown, normal after: {mx} {after}")
     G.SHIFT = True
     lines = show(2589)
-    check(lines[2].endswith("= 2s 60c") and "x20" in lines[2], f"Shift: a full stack's vendor price: {lines[2]}")
-    check(lines[3].endswith("= +15s 40c"), f"Shift: a full stack's profit: {lines[3]}")
+    check(lines[2].endswith("= 18s") and "x20" in lines[2] and "vendor 2s 60c" in lines[2], f"Shift: a full stack: {lines[2]}")
     G.SHIFT = False
     # Ctrl: the stack under the mouse (a bag button showing 14), over Shift's full stack
     lua.execute("MOCK_OWNER = { Count = { GetText = function() return '14' end } }; IsControlKeyDown = function() return true end")
     lines = show(2589)
-    check("x14" in lines[2] and lines[2].endswith("= 1s 82c"), f"Ctrl: the hovered stack's price: {lines[2]}")
+    check("x14" in lines[2] and lines[2].endswith("= 12s 60c"), f"Ctrl: the hovered stack's price: {lines[2]}")
     lua.execute("MOCK_OWNER = nil")
     lines = show(2589)
     check("x14" not in lines[2], f"Ctrl with no stack under the mouse: one: {lines[2]}")
@@ -2719,11 +2717,13 @@ def shared_tooltip():
     # what a vendor sells it for, under what a vendor pays; a warning when the AH asks clearly more than the vendor
     ns.VENDORBUY = lua.eval("{ [2589] = 20 }")
     lines = show(2589)
-    check(lines[3] == "Buy from vendor = 20c", f"buy from vendor: {lines[3]}")
-    check(lines[4].startswith("Buying? Get it from a vendor = ") and "x the price" in lines[4], f"vendor item dearer on the AH: {lines[4]}")
+    check(lines[3].startswith("Buy from vendor  AH is ") and lines[3].endswith("= 20c"), f"buy from vendor, dearer on the AH: {lines[3]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 90 }")
     lines = show(2589)
-    check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no better: {lines[3]}")
+    check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no cheaper: {lines[3]}")
+    ns.VENDORBUY = lua.eval("{ [2589] = 120 }")
+    lines = show(2589)
+    check(lines[3] == "Buy on AH  vendor 1s 20c = 95c", f"the AH cheaper: buy there, the vendor as a note: {lines[3]}")
     ns.VENDORBUY = None
     # item level: weapons and armor only, the tooltip's own version first
     lua.execute("""C_Item.GetItemInfo = function(id)
@@ -2741,7 +2741,7 @@ def shared_tooltip():
     lua.execute("""C_Item.GetItemInfo = function(id) if id == 2589 then return "Linen Cloth", nil, 1, 5, 1, "Trade Goods", "", 200, "", 0, 13 end end""")
     ns.tipDetail("shift")
     lines = show(2589)
-    check(len(lines) == 5 and "30d" not in "".join(lines[i] for i in range(1, len(lines) + 1)),
+    check(len(lines) == 4 and "30d" not in "".join(lines[i] for i in range(1, len(lines) + 1)),
           "details hidden without Shift when set so")
     check(G.EverlookAuctionsDB.tip.detail == "shift", "the detail setting is saved")
     ns.tipDetail("always")
@@ -2770,7 +2770,7 @@ def shared_tooltip():
         check(which == want, f"AH {ah}c vs vendor 13c... at {ah}: {which} {diff}")
     ns.itemFor = lua.eval("function() return { 14, 5, 1, time() } end")
     lines = show(2589)
-    check(any("Most profit: Vendor" in lines[i] and "AH not worth it" in lines[i] for i in range(1, len(lines) + 1)),
+    check(any("Sell to vendor" in lines[i] and "AH not worth it" in lines[i] for i in range(1, len(lines) + 1)),
           f"AH a hair above vendor: 'Most profit: Vendor', AH not worth it: {list(lines.values())}")
     # bound: never "Auction"; disenchant (an enchanter's choice) wins whenever it pays more than the best sale, after the cut
     ns.itemFor = lua.eval("function() return { 2000, 5, 1, time() } end")

@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Tooltips: price advice is now one Sell line and one Buy line. Sell shows the best place and what you get there (the other place beside it); Buy shows the cheapest place, at your vendor price. Gone: separate "Most profit", "Sell to vendor", "Buy from vendor" and "Buying? Get it from a vendor" lines.
+
 ## v0.46.0 (2026-12-13)
 
 - Vendor prices are now what you pay: every vendor window you open teaches the addon your prices there, reputation and other discounts included. Item tooltips and shopping lists use them, and items you haven't seen yet get your usual discount.
