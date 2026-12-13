@@ -178,10 +178,14 @@ function W.estimate(l, idOf)
     local need = W.need(l, e.q, W.haveOf(e.id))
     if need > 0 then
       local usual = W.usual(e.id)
+      -- a vendor that sells it for less, at your price (your reputation and other discounts, VendorPrice.lua)
+      local vend, how = nil, nil
+      if ns.vendorPrice then vend, how = ns.vendorPrice.of(e.id) end
+      if vend and vend > 0 and not (usual and usual <= vend) then usual = vend else vend, how = nil, nil end
       if usual and usual > 0 then
         local cost = math.floor(usual * need + 0.5)
         out.total, out.priced = out.total + cost, out.priced + 1
-        out.each[e.q] = { need = need, usual = usual, cost = cost }
+        out.each[e.q] = { need = need, usual = usual, cost = cost, vendor = how }
       else
         out.unpriced[#out.unpriced + 1] = e.name
         out.each[e.q] = { need = need }

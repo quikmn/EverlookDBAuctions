@@ -1711,12 +1711,18 @@ local function vendorLine(t, id, tt)
   -- A buyer's view (the owner's ask: "don't buy this from the AH, it's a vendor item"): when the auction house's lowest
   -- is clearly above the vendor's price, a warning line under it; when the AH is cheaper, a note saying so.
   local buy = ns.VENDORBUY and ns.VENDORBUY[id]
+  -- what you pay there: your reputation and other discounts (VendorPrice.lua), else the list price
+  local yours, yhow = nil, nil
+  if ns.vendorPrice then yours, yhow = ns.vendorPrice.of(id) end
+  if yours and yours > 0 then buy = yours end
   if type(buy) == "number" and buy > 0 then
     local note
     local it = ns.itemFor and ns.itemFor(id)
     local ah = it and it[1]
     local over = type(ah) == "number" and ah > buy * 1.1 and ah - buy >= 10
-    if type(ah) == "number" and ah < buy then note = "AH is cheaper" end
+    if type(ah) == "number" and ah < buy then note = "AH is cheaper"
+    elseif yhow == "seen" then note = "what you pay"
+    elseif yhow == "about" then note = "with your discount" end
     t:Line("|cffffd100Buy from vendor|r" .. (stack > 1 and (" x" .. stack) or ""), Tip.Money(buy * stack), { big = true, note = note })
     if over then
       local times = ah / buy
