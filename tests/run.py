@@ -4389,6 +4389,15 @@ def cheer():
     G.MOCK_DB.cheer = False
     fire("CHAT_MSG_SYSTEM", "A buyer has been found for your auction of Copper Bar.")
     check(not f.shown, "turned off: no banner")
+    # an item that stacks sells in parts: never "23x" from the last post, only the price each
+    G.MOCK_DB.cheer = None
+    lua.execute("""MOCK_ITEMS[8173] = 'Thick Armor Kit'; MOCK_SELL.memory['8173:0'] = { p = 2850, q = 23 }
+      local gi = C_Item.GetItemInfo
+      C_Item.GetItemInfo = function(id) if id == 8173 then return 'Thick Armor Kit', nil, 1, 30, 30, '', '', 10 end return gi and gi(id) end""")
+    G.GetTime = lua.eval("function() return 400 end")
+    fire("CHAT_MSG_SYSTEM", "A buyer has been found for your auction of Thick Armor Kit.")
+    check(f.shown and f.line.text == "Thick Armor Kit" and f.money.text == "at about 2850c each",
+          f"stacked item: no count, the price each: {f.line.text} / {f.money.text}")
     return failures
 
 
