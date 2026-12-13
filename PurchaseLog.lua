@@ -5,7 +5,8 @@
 --   uses what you paid for the marked ones (the average per item, over all marked entries of that item). A material
 --   with no marked entry uses its lowest auction price instead, and says so.
 -- Saved shape: db.bought = { oldest first: { t = time, id = itemID, q = quantity, c = copper paid in all,
---   link = item link (items that aren't commodities, for "of the Bear"), h = "Realm-Side", m = true when marked } }.
+--   link = item link (items that aren't commodities, for "of the Bear"), h = "Realm-Side", m = true when marked,
+--   arrived = when its mail was taken, left = copper whose mail hasn't come yet (bought from several sellers) } }.
 --   db.recipes = { newest first: { id = recipeID, name, mats = { { itemID, need } }, out = itemID, makes } }.
 --   db.income = { oldest first: { t, kind = "sale" (an auction sold: name, id when known, q, gross = what the
 --   buyer paid), "ah" (other auction house money: an outbid refund...) or "mail" (gold from anyone else), c = copper
@@ -21,12 +22,16 @@ P.MAX = 3000          -- entries kept (the oldest go first)
 P.MAX_RECIPES = 30    -- recipes remembered for the window's recipe list
 
 -- Adds a purchase; returns it, or nil for one that can't be right (no item, no price, nothing bought).
-function P.add(list, e, max)
+-- onDrop(entry): told about each old entry trimmed off the end (the ledger keeps it in its month totals).
+function P.add(list, e, max, onDrop)
   if type(e) ~= "table" or not tonumber(e.id) or not tonumber(e.q) or not tonumber(e.c) then return nil end
   if e.q <= 0 or e.c <= 0 then return nil end
   list[#list + 1] = e
   max = max or P.MAX
-  while #list > max do table.remove(list, 1) end
+  while #list > max do
+    local old = table.remove(list, 1)
+    if onDrop and type(old) == "table" then pcall(onDrop, old) end
+  end
   return e
 end
 

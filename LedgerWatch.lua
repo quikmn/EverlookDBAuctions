@@ -9,6 +9,13 @@
 --   Other money: CHAT_MSG_MONEY (looted coins, through LootCards.lua and Purchases.noteLoot), money gained while a
 --     merchant window is open (vendor sales), QUEST_TURNED_IN's money. Money spent while a merchant window is open
 --     (a repair after Repair All or with the repair cursor, else a vendor buy) or a trainer window is open (training).
+--     Money that lands just after a merchant or trainer window closed still counts when its sign fits (a sale brings
+--     gold, training costs it), for W.GRACE seconds (idea from DarhangeR's Accountant_Classic, MIT). Flights (the
+--     TakeTaxiNode call, written when exactly that cost leaves), postage (the SendMail call, written on
+--     MAIL_SEND_SUCCESS) and gold a player gives you in a trade (written on "Trade complete") are hook-then-confirm,
+--     as Journalator does it (MIT; our own code).
+--   The gold check: per visit to the auction house or the mailbox, the change in gold against what was booked in that
+--     time (Ledger.lua, L.auditAdd / L.audit).
 -- Every game read is in pcall. db.logIncome = false (Settings > Logging) stops it all.
 local _, ns = ...
 local L = ns.ledger
@@ -71,7 +78,12 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Posting
 
-local posting   -- { item, name, link, dur, left (auctions still to come), q, unit, bid, buy, dep, money, at }
+-- Posts in flight, oldest first: one per post call, taken off by AUCTION_HOUSE_AUCTION_CREATED (or a post error),
+-- so a second post made before the first one's answer can't take its place (as BeanCounter's pending-post list).
+-- Each: { item, name, link, dur, left (auctions still to come), q, unit, bid, buy, dep, money, at }.
+local posts = {}
+W.posts = posts
+W.POST_WAIT = 60   -- seconds a post waits for its answer
 
 local function itemOf(loc)
   if not loc or not C_Item then return nil end
@@ -81,7 +93,7 @@ local function itemOf(loc)
   return id, name, link
 end
 
-local function startPost(commodity, loc, dur, qty, bid, price)
+local function startPost(commodity, loc, dur, qty, bid, price, confirm)
   if not L.get() then return end
   local id, name, link = itemOf(loc)
   qty = tonumber(okv(qty)) or 1
@@ -90,49 +102,76 @@ local function startPost(commodity, loc, dur, qty, bid, price)
   if commodity then dep = id and try(AH.CalculateCommodityDeposit, id, dur, qty)
   else dep = try(AH.CalculateItemDeposit, loc, dur, qty) end
   price, bid = tonumber(okv(price)), tonumber(okv(bid))
-  posting = { item = id, name = name, dur = dur, at = GetTime and GetTime() or 0, money = try(GetMoney),
+  local p = { item = id, name = name, dur = dur, at = GetTime and GetTime() or 0, money = try(GetMoney),
     dep = tonumber(dep) }
   -- only a link that says more than the id (random stats: "of the Bear")
-  if type(link) == "string" and link:match("|Hitem:%d+:[^|]*[1-9]") then posting.link = link:match("|c%x+|Hitem:.-|h|r") or link end
+  if type(link) == "string" and link:match("|Hitem:%d+:[^|]*[1-9]") then p.link = link:match("|c%x+|Hitem:.-|h|r") or link end
   if commodity then
-    posting.left, posting.q, posting.unit = 1, qty, price
-    posting.buy = price and price * qty or nil
+    p.left, p.q, p.unit = 1, qty, price
+    p.buy = price and price * qty or nil
   else
     -- one auction per item (Blizzard's Sell tab and Quick sell alike); the buyout is per auction
-    posting.left, posting.q, posting.unit, posting.buy, posting.bid = qty, 1, price, price, bid
-    if posting.dep and qty > 1 then posting.dep = math.floor(posting.dep / qty + 0.5) end
+    p.left, p.q, p.unit, p.buy, p.bid = qty, 1, price, price, bid
+    if p.dep and qty > 1 then p.dep = math.floor(p.dep / qty + 0.5) end
   end
+  -- a post that needed confirming is told twice (PostItem, then ConfirmPostItem after the dialog): one post
+  local last = posts[#posts]
+  if confirm and last and last.item == p.item and not last.got then
+    posts[#posts] = p
+    return
+  end
+  posts[#posts + 1] = p
 end
 W.startPost = startPost
 
 for _, fn in ipairs({ "PostItem", "ConfirmPostItem" }) do
   if type(AH[fn]) == "function" then
-    hooksecurefunc(AH, fn, function(loc, dur, qty, bid, buyout) pcall(startPost, false, loc, dur, qty, bid, buyout) end)
+    local confirm = fn:find("^Confirm") and true or false
+    hooksecurefunc(AH, fn, function(loc, dur, qty, bid, buyout) pcall(startPost, false, loc, dur, qty, bid, buyout, confirm) end)
   end
 end
 for _, fn in ipairs({ "PostCommodity", "ConfirmPostCommodity" }) do
   if type(AH[fn]) == "function" then
-    hooksecurefunc(AH, fn, function(loc, dur, qty, unit) pcall(startPost, true, loc, dur, qty, nil, unit) end)
+    local confirm = fn:find("^Confirm") and true or false
+    hooksecurefunc(AH, fn, function(loc, dur, qty, unit) pcall(startPost, true, loc, dur, qty, nil, unit, confirm) end)
   end
 end
 
+-- The oldest post still waiting. Posts older than W.POST_WAIT go, and so does one that never had an answer while a
+-- newer post came more than 5 seconds after it (a confirmation dialog said no: it was never sent).
+local function firstPost()
+  local t = GetTime and GetTime() or 0
+  while posts[1] and (t - (posts[1].at or 0) > W.POST_WAIT
+      or (not posts[1].got and posts[2] and (posts[2].at or 0) - (posts[1].at or 0) > 5)) do
+    table.remove(posts, 1)
+  end
+  return posts[1]
+end
+
 local function created(aid)
-  local p = posting
   local s = L.get()
+  local p = firstPost()
   if not (p and s) then return end
-  if GetTime and GetTime() - (p.at or 0) > 60 then posting = nil; return end
   local dep = p.dep
-  if not dep and p.money then
+  if not dep and p.money and #posts == 1 then
     local now = try(GetMoney)
     if now and p.money - now > 0 then dep = p.money - now end
   end
   L.post(s, { item = p.item, name = p.name, link = p.link, q = p.q, unit = p.unit, bid = p.bid, buy = p.buy,
     dur = p.dur, dep = dep, aid = okv(aid), ch = L.ch(), h = house() })
+  if dep and W.expect then W.expect(-dep) end
+  p.got = true
   p.left = (p.left or 1) - 1
-  if p.left <= 0 then posting = nil end
+  if p.left <= 0 then table.remove(posts, 1) end
   refresh()
 end
 W.created = created
+
+-- The auction house refused a post: the oldest one waiting goes.
+local function postError()
+  if firstPost() then table.remove(posts, 1) end
+end
+W.postError = postError
 
 -- Cancelling: the id asked for, then the auction house's answer.
 local cancelAsk
@@ -191,16 +230,23 @@ function L.buyerOf(r)
   return r and c.buyers and c.buyers[r.id] or nil
 end
 
+-- How many mails the inbox holds in all (the second count: more than the 50 shown), nil when it can't be read.
+local function inboxTotal()
+  if type(GetInboxNumItems) ~= "function" then return nil end
+  local okN, shown, total = pcall(GetInboxNumItems)
+  if not okN then return nil end
+  return tonumber(okv(total)) or tonumber(okv(shown))
+end
+W.inboxTotal = inboxTotal
+
 function W.seen(list)
   local s = L.get()
   if not s or type(list) ~= "table" then return end
-  local ch, h = L.ch(), house()
-  local claimed = {}
-  for _, m in ipairs(list) do
-    if type(m) == "table" and m.cat then
-      local okS, r = pcall(L.mailSeen, s, m, ch, h, nil, claimed)
-      if okS then keepBuyer(r) end
-    end
+  local okS, touched = pcall(L.scanInbox, s, list, L.ch(), house())
+  if okS then
+    for _, r in ipairs(touched) do keepBuyer(r) end
+  else
+    L.fault(s, "mail scan", touched)
   end
   refresh()
 end
@@ -209,7 +255,10 @@ local scanQueued
 function W.scan()
   local C = L.classifier()
   if not (C and L.get()) then return end
-  W.seen(C.scan(L.isAlt))
+  W.scanTotal = inboxTotal()
+  local list = C.scan(L.isAlt)
+  if W.keepTakes then pcall(W.keepTakes, list) end
+  W.seen(list)
 end
 local function queueScan()
   if scanQueued then return end
@@ -218,27 +267,82 @@ local function queueScan()
   if C_Timer and C_Timer.After then C_Timer.After(0.3, go) else go() end
 end
 
+-- The same take told twice: by our hook and EverlookDB Mail's API, or a mail addon trying again before the server
+-- answered. Keyed to the inbox entry: the same index, the same mail (everything that tells mails apart, with what is
+-- still in it), the same part and attachment, while the inbox still holds as many mails. Taking one mail removes it
+-- (or changes what is in it), so the next take of a look-alike mail is never mistaken for a repeat.
+local recent = {}
+W.REPEAT_SECS = 30
+-- the mail as it is now (what tells it apart and what is still in it)
+local function mailNow(m)
+  local C = L.classifier()
+  return table.concat({ C and C.key(m) or tostring(m.subject), tostring(m.money or 0), tostring(m.cod or 0),
+    tostring(m.itemCount or (m.items and #m.items) or 0) }, "|")
+end
+function W.repeated(m, part, slot)
+  local t = GetTime and GetTime() or 0
+  local mk, total = mailNow(m), inboxTotal()
+  local key = mk .. "|" .. tostring(part) .. "|" .. tostring(slot or "")
+  local idx = tonumber(m.index)
+  for i = #recent, 1, -1 do
+    local g = recent[i]
+    if t - g.at > W.REPEAT_SECS then
+      table.remove(recent, i)
+    elseif g.key == key and g.total == total and (not g.idx or not idx or g.idx == idx) then
+      return true
+    end
+  end
+  recent[#recent + 1] = { key = key, mk = mk, total = total, idx = idx, at = t }
+  if #recent > 50 then table.remove(recent, 1) end
+  return false
+end
+-- After a scan: a take whose mail the inbox no longer holds as it was is over (the next look-alike is a new take).
+function W.keepTakes(list)
+  local there = {}
+  for _, m in ipairs(list) do
+    if type(m) == "table" then there[mailNow(m)] = true end
+  end
+  for i = #recent, 1, -1 do
+    if not there[recent[i].mk] then table.remove(recent, i) end
+  end
+end
+function W.forgetTakes() recent = {} end
+
 -- What was taken: read the mail as it is taken (the server hasn't removed anything yet).
 function W.took(m, part, slot)
   local s = L.get()
   if not s or type(m) ~= "table" or not m.cat then return end
+  if W.repeated(m, part, slot) then return end
+  -- the inbox changed since the last scan (a mail went or came): count the look-alikes again first
+  if m.index and W.scanTotal ~= nil and inboxTotal() ~= W.scanTotal then pcall(W.scan) end
   local ch, h = L.ch(), house()
   if part == "money" or part == "all" then
-    if (m.money or 0) > 0 then pcall(L.mailTaken, s, m, "money", nil, ch, h) end
+    if (m.money or 0) > 0 then
+      local okT, out, moved = pcall(L.mailTaken, s, m, "money", nil, ch, h)
+      if not okT then L.fault(s, "mail take", out)
+      elseif out and moved and W.expect then W.expect(moved) end
+    end
   end
   if part == "item" or part == "all" then
     if (m.itemCount or 0) > 0 or (m.items and #m.items > 0) then
-      local okT = pcall(L.mailTaken, s, m, "item", part == "item" and slot or nil, ch, h)
-      -- once per mail: a mail is taken in several calls (each stack, Open All, a mail addon trying again), and
-      -- every call after the first used to add the purchase to the AH log again
-      local entry = L.mailEntry(s, m)
-      local first = not (entry and entry.wonNoted)
-      if entry then entry.wonNoted = true end
-      if okT and first and m.cat == "ah_won" and ns.purchases and ns.purchases.noteWon then pcall(ns.purchases.noteWon, m) end
+      local okT, _, moved, won = pcall(L.mailTaken, s, m, "item", part == "item" and slot or nil, ch, h)
+      if not okT then
+        L.fault(s, "mail take", _)
+      else
+        if moved and W.expect then W.expect(moved) end
+        -- once per mail (a mail is taken in several calls: each stack, Open All, a mail addon trying again); when the
+        -- purchase can't be written yet (the item not readable), the next take of that mail tries again
+        if won and ns.purchases and ns.purchases.noteWon then
+          local okW, noted = pcall(ns.purchases.noteWon, m)
+          if not (okW and noted ~= false) then L.wonNotNoted(s, m) end
+        end
+      end
     end
   end
-  local r = L.mailEntry(s, m) and L.byId(s, L.mailEntry(s, m).rec)
-  keepBuyer(r)
+  local e = L.mailEntry(s, m)
+  if e and type(e.recs) == "table" then
+    for _, id in ipairs(e.recs) do keepBuyer(L.byId(s, id)) end
+  end
   refresh()
 end
 
@@ -282,33 +386,178 @@ function W.merchantCost()
   return "vendorbuy"
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- Flights, postage, trades: the cost (or the gold) from the game when the call is made, written once the game
+-- confirms it (idea from Journalator, MIT, Copyright (c) 2021-2023 plusmouse; our own code).
+
+local taxi   -- { cost, money (before), at }
+function W.taxiTaken(slot)
+  local cost = tonumber(try(rawget(_G, "TaxiNodeCost"), okv(slot)))
+  if cost and cost > 0 then taxi = { cost = cost, money = try(GetMoney), at = GetTime and GetTime() or 0 } end
+end
+if type(rawget(_G, "TakeTaxiNode")) == "function" then
+  hooksecurefunc("TakeTaxiNode", function(slot) pcall(W.taxiTaken, slot) end)
+end
+
+local sending   -- { postage, money }
+function W.mailSending()
+  local money = tonumber(try(rawget(_G, "GetSendMailMoney"))) or 0
+  local price = tonumber(try(rawget(_G, "GetSendMailPrice"))) or 0
+  -- the price the game asks includes the gold sent with it (as Journalator reads it); needs an in-game check
+  local postage = price > money and price - money or price
+  sending = { postage = postage, money = money }
+end
+if type(rawget(_G, "SendMail")) == "function" then
+  hooksecurefunc("SendMail", function() pcall(W.mailSending) end)
+end
+local function mailSent()
+  local m = sending
+  sending = nil
+  if not m then return end
+  if m.postage > 0 then L.note("postage", m.postage) end
+  if W.expect then W.expect(-(m.postage + m.money)) end
+end
+
+local trade   -- { inMoney, outMoney, alt }
+local function tradeRead()
+  if not trade then return end
+  trade.inMoney = tonumber(try(rawget(_G, "GetTargetTradeMoney"))) or trade.inMoney or 0
+  trade.outMoney = tonumber(try(rawget(_G, "GetPlayerTradeMoney"))) or trade.outMoney or 0
+end
+function W.tradeShow()
+  local name = try(UnitName, "NPC")
+  trade = { inMoney = 0, outMoney = 0, alt = L.isAlt(name) }
+  tradeRead()
+end
+function W.tradeDone(msg)
+  if not trade then return end
+  if msg == (rawget(_G, "ERR_TRADE_COMPLETE") or "Trade complete.") then
+    tradeRead()
+    if trade.inMoney > 0 then L.note(trade.alt and "alt" or "player", trade.inMoney, { via = "trade" }) end
+    trade = nil
+  elseif msg == (rawget(_G, "ERR_TRADE_CANCELLED") or "Trade cancelled.") then
+    trade = nil
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The gold check: one visit to the auction house or the mailbox, its gold before and after against what was booked
+-- (W.expect: mail money taken, C.O.D. paid, purchases, bids, deposits of new posts, postage and gold sent). The visit
+-- ends W.AUDIT_GRACE seconds after its window closed, so late money still counts.
+
+W.AUDIT_GRACE = 4
+W.VISIT_MAX = 30 * 60   -- a visit that never saw its window close (the event missing) is not measured after this
+local visit
+local function endVisit(v)
+  if not v or visit ~= v then return end
+  visit = nil
+  local now = try(GetMoney)
+  local s = L.get()
+  local long = time and (time() - (v.t or 0)) > W.VISIT_MAX
+  if s and v.money and now and not long then
+    L.auditAdd(s, { kind = v.kind, t = v.t, change = now - v.money, booked = v.booked })
+  end
+end
+-- Another window opened (a merchant, a trainer, a trade): an open visit ends here, whatever its close event did.
+function W.visitCut()
+  if visit then endVisit(visit) end
+end
+function W.visitStart(kind)
+  if visit then endVisit(visit) end
+  local money = try(GetMoney)
+  if not money then return end
+  visit = { kind = kind, money = money, booked = 0, t = time and time() or 0 }
+end
+function W.visitEnd(kind)
+  local v = visit
+  if not v or v.kind ~= kind or v.closing then return end
+  v.closing = true
+  local function go() pcall(endVisit, v) end
+  if C_Timer and C_Timer.After then C_Timer.After(W.AUDIT_GRACE, go) else go() end
+end
+-- Gold that moved with something booked: + in, - out.
+function W.expect(delta)
+  delta = tonumber(delta)
+  if visit and delta then visit.booked = visit.booked + delta end
+end
+function W.visit() return visit end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Money events
+
+W.GRACE = 2   -- seconds after a merchant or trainer window closed in which its money still counts
 local atMerchant, lastMoney, atTrainer, trainerMoney
+local grace   -- { kind = "merchant"|"trainer", money (before), at }
+
+local function onMoney()
+  local m = try(GetMoney)
+  if not m then return end
+  local t = GetTime and GetTime() or 0
+  if taxi and t - taxi.at > 30 then taxi = nil end
+  if taxi and taxi.money and taxi.money - m == taxi.cost then
+    L.note("taxi", taxi.cost)
+    taxi = nil
+    if atMerchant then lastMoney = m elseif atTrainer then trainerMoney = m end
+    return
+  end
+  if atMerchant then
+    if lastMoney and m > lastMoney then L.note("vendor", m - lastMoney)
+    elseif lastMoney and m < lastMoney then L.note(W.merchantCost(), lastMoney - m) end
+    lastMoney = m
+  elseif atTrainer then
+    if trainerMoney and m < trainerMoney then L.note("training", trainerMoney - m) end
+    trainerMoney = m
+  elseif grace and grace.money and t - grace.at <= W.GRACE then
+    -- just after closing: only when the sign fits (a sale brings gold, training costs it)
+    local diff = m - grace.money
+    if grace.kind == "merchant" and diff > 0 then L.note("vendor", diff)
+    elseif grace.kind == "trainer" and diff < 0 then L.note("training", -diff) end
+    if diff ~= 0 then grace = nil end
+  end
+end
+W.onMoney = onMoney
+
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_CANCELED", "AUCTION_HOUSE_POST_ERROR",
     "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MERCHANT_SHOW", "MERCHANT_CLOSED", "PLAYER_MONEY", "QUEST_TURNED_IN",
-    "TRAINER_SHOW", "TRAINER_CLOSED" }) do
+    "TRAINER_SHOW", "TRAINER_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_CLOSED",
+    "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "MAIL_SEND_SUCCESS", "MAIL_FAILED", "TRADE_SHOW", "TRADE_MONEY_CHANGED",
+    "TRADE_ACCEPT_UPDATE", "UI_INFO_MESSAGE" }) do
   pcall(ev.RegisterEvent, ev, e)
+end
+-- the window types of PLAYER_INTERACTION_MANAGER_FRAME_HIDE (MAIL_CLOSED no longer fires on some clients)
+local function interaction(name, fallback)
+  local E = rawget(_G, "Enum")
+  local t = E and E.PlayerInteractionType
+  return t and t[name] or fallback
 end
 ev:SetScript("OnEvent", function(_, e, a1, a2, a3)
   if e == "AUCTION_HOUSE_AUCTION_CREATED" then pcall(created, a1)
-  elseif e == "AUCTION_HOUSE_POST_ERROR" then posting = nil
+  elseif e == "AUCTION_HOUSE_POST_ERROR" then pcall(postError)
   elseif e == "AUCTION_CANCELED" then pcall(cancelled, a1)
-  elseif e == "MAIL_SHOW" or e == "MAIL_INBOX_UPDATE" then queueScan()
-  elseif e == "MERCHANT_SHOW" then atMerchant, lastMoney = true, try(GetMoney)
-  elseif e == "MERCHANT_CLOSED" then atMerchant, lastMoney = nil, nil
-  elseif e == "TRAINER_SHOW" then atTrainer, trainerMoney = true, try(GetMoney)
-  elseif e == "TRAINER_CLOSED" then atTrainer, trainerMoney = nil, nil
-  elseif e == "PLAYER_MONEY" then
-    if atMerchant then
-      local m = try(GetMoney)
-      if m and lastMoney and m > lastMoney then L.note("vendor", m - lastMoney)
-      elseif m and lastMoney and m < lastMoney then L.note(W.merchantCost(), lastMoney - m) end
-      lastMoney = m
-    elseif atTrainer then
-      local m = try(GetMoney)
-      if m and trainerMoney and m < trainerMoney then L.note("training", trainerMoney - m) end
-      trainerMoney = m
-    end
+  elseif e == "MAIL_SHOW" then pcall(W.visitStart, "mail"); queueScan()
+  elseif e == "MAIL_INBOX_UPDATE" then queueScan()
+  elseif e == "MAIL_CLOSED" then pcall(W.visitEnd, "mail")
+  elseif e == "AUCTION_HOUSE_SHOW" then pcall(W.visitStart, "ah")
+  elseif e == "AUCTION_HOUSE_CLOSED" then pcall(W.visitEnd, "ah")
+  elseif e == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+    local kind = okv(a1)
+    if kind ~= nil and kind == interaction("MailInfo", 17) then pcall(W.visitEnd, "mail")
+    elseif kind ~= nil and kind == interaction("Auctioneer", 21) then pcall(W.visitEnd, "ah") end
+  elseif e == "MERCHANT_SHOW" then pcall(W.visitCut); atMerchant, lastMoney, grace = true, try(GetMoney), nil
+  elseif e == "MERCHANT_CLOSED" then
+    if atMerchant then grace = { kind = "merchant", money = lastMoney, at = GetTime and GetTime() or 0 } end
+    atMerchant, lastMoney = nil, nil
+  elseif e == "TRAINER_SHOW" then pcall(W.visitCut); atTrainer, trainerMoney, grace = true, try(GetMoney), nil
+  elseif e == "TRAINER_CLOSED" then
+    if atTrainer then grace = { kind = "trainer", money = trainerMoney, at = GetTime and GetTime() or 0 } end
+    atTrainer, trainerMoney = nil, nil
+  elseif e == "PLAYER_MONEY" then pcall(onMoney)
+  elseif e == "MAIL_SEND_SUCCESS" then pcall(mailSent)
+  elseif e == "MAIL_FAILED" then sending = nil
+  elseif e == "TRADE_SHOW" then pcall(W.visitCut); pcall(W.tradeShow)
+  elseif e == "TRADE_MONEY_CHANGED" or e == "TRADE_ACCEPT_UPDATE" then pcall(tradeRead)
+  elseif e == "UI_INFO_MESSAGE" then pcall(W.tradeDone, okv(a2))
   elseif e == "QUEST_TURNED_IN" then
     local c = tonumber(okv(a3))
     if c and c > 0 then L.note("quest", c, { quest = tonumber(okv(a1)) }) end
@@ -317,24 +566,31 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3)
   end
 end)
 
--- At login: this character's fingerprints, the one-time move of the old AH log, a tidy up.
+-- At login: this character's fingerprints, a check of the saved ledger, the one-time moves of the old AH log, a tidy
+-- up. Each step on its own: one that fails is counted (/eah status) and the others still run.
 function W.login()
   local s, C = L.get(), L.classifier()
   if not s then return end
-  local name = try(UnitName, "player")
-  if C and type(name) == "string" and name ~= "" then
-    me.name = name
-    s.alts[C.hash(name)] = true
+  local function step(name, fn, ...)
+    local okS, err = pcall(fn, ...)
+    if not okS then L.fault(s, name, err) end
   end
-  local d = db()
-  L.migrate(d, s)
+  step("name", function()
+    local name = try(UnitName, "player")
+    if C and type(name) == "string" and name ~= "" then
+      me.name = name
+      s.alts[C.hash(name)] = true
+    end
+  end)
+  step("verify", L.verify, s)
+  step("migrate", L.migrate, db(), s)
   local ch = L.ch()
   if ch then
-    L.migrateForSale(s, charDB().forSale, ch)
-    L.migrateLoot(s, charDB().looted, ch)
+    step("migrate for sale", L.migrateForSale, s, charDB().forSale, ch)
+    step("migrate loot", L.migrateLoot, s, charDB().looted, ch)
   end
-  L.prune(s)
-  L.tick(s)
+  step("prune", L.prune, s)
+  step("tick", L.tick, s)
 end
 
 -- For EverlookDB Mail (API.lua, EverlookDBAuctionsAPI.mail): its scan of the inbox and what it took. Our own hooks see

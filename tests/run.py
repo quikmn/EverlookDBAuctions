@@ -128,6 +128,8 @@ def main() -> int:
     failures += commodity_note()
     failures += purchases()
     failures += ledger()
+    failures += ledger_fixes()
+    failures += ledger_purchases()
     failures += cheer()
     failures += buy_sort()
     failures += item_cache()
@@ -7642,19 +7644,7 @@ def health():
     return failures
 
 
-def ledger():
-    """The income ledger (MailClassify.lua, Ledger.lua, LedgerWatch.lua): every auction's lifecycle from its post to
-    one outcome, the mail tied to it, money sorted into income / not income / costs, nothing counted twice, the old AH
-    log migrated, and the API door for EverlookDB Mail."""
-    failures = []
-
-    def check(cond, what):
-        if not cond:
-            failures.append("ledger: " + what)
-
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute(source_of("tests/mock.lua"))
-    lua.execute("""
+LEDGER_MOCK = """
       MOCK_TIME = 100000; function time(t) if t then return os.time(t) end return MOCK_TIME end
       date = os.date
       GetTime = function() return MOCK_TIME end
@@ -7690,7 +7680,22 @@ def ledger():
       function GetInboxItemLink() return nil end
       function GetInboxInvoiceInfo(i) local v = MOCK_MAIL[i] and MOCK_MAIL[i].invoice
         if v then return v[1], v[2], v[3], v[4], v[5] or 0, v[6] or 0, v[7] or 0, 0, 0, 0, v[8] end end
-    """)
+"""
+
+
+def ledger():
+    """The income ledger (MailClassify.lua, Ledger.lua, LedgerWatch.lua): every auction's lifecycle from its post to
+    one outcome, the mail tied to it, money sorted into income / not income / costs, nothing counted twice, the old AH
+    log migrated, and the API door for EverlookDB Mail."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("ledger: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute(LEDGER_MOCK)
     ns = lua.table()
     DB = lua.table()
     G = lua.globals()
@@ -7863,6 +7868,7 @@ def ledger():
     lua.execute("MOCK_MONEY = MOCK_MONEY - 100")   # money spent at the merchant: a cost (a vendor buy), not income
     fire("PLAYER_MONEY")
     fire("MERCHANT_CLOSED")
+    lua.execute("MOCK_TIME = MOCK_TIME + 3")        # past the grace after closing
     lua.execute("MOCK_MONEY = MOCK_MONEY + 999")    # no merchant open: not a vendor sale
     fire("PLAYER_MONEY")
     fire("QUEST_TURNED_IN", 123, 450, 1200)
@@ -7925,6 +7931,454 @@ def ledger():
     t, w, waiting, est = L.hubNumbers(s2, None, 100)
     check(t == 140 and waiting == 1 and est == 900, f"hub: today {t}, waiting {waiting} ~{est}")
     return failures
+
+def ledger_env():
+    """A fresh Lua with the ledger loaded over LEDGER_MOCK, a mailbox whose takes really remove the mail and move the
+    gold, and a few helpers. Returns a dict."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute(LEDGER_MOCK)
+    lua.execute("""
+      -- taking money: the gold arrives and a mail with nothing left goes (as the server does it, a moment later)
+      function SERVER_TAKE_MONEY(i) local m = MOCK_MAIL[i]; if not m then return end
+        MOCK_MONEY = MOCK_MONEY + (m.money or 0); m.money = 0
+        if not (m.items and #m.items > 0) then table.remove(MOCK_MAIL, i) end end
+      function SERVER_TAKE_ITEMS(i) local m = MOCK_MAIL[i]; if not m then return end
+        MOCK_MONEY = MOCK_MONEY - (m.cod or 0); m.items = {}
+        if (m.money or 0) == 0 then table.remove(MOCK_MAIL, i) end end
+    """)
+    ns = lua.table()
+    DB = lua.table()
+    G = lua.globals()
+    G.MOCK_DB = DB
+    ns.db = lua.eval("function() return MOCK_DB end")
+    ns.money = lua.eval("function(c) return tostring(c) .. 'c' end")
+    ns.num = lua.eval("function(n) return tostring(n) end")
+    ns.house = lua.eval("function() return 'Realm-Alliance' end")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for name in ["Libs/LibStub/LibStub.lua", "MailClassify.lua", "Ledger.lua", "LedgerWatch.lua", "API.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    fire = lua.eval("function(e, a, b, c) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e, a, b, c) end end end")
+    L = ns.ledger
+    L.watch.login()
+    env = dict(lua=lua, ns=ns, DB=DB, G=G, L=L, W=L.watch, s=L.get(), fire=fire,
+               C=G.LibStub("EverlookMailClassify-1")[0])
+
+    def mail(src):
+        G.MOCK_MAIL = lua.eval(src)
+
+    def take_money(i, server=True, event=True):
+        """The hook sees the take, then the server removes the mail, then the inbox update comes."""
+        env["W"].takeHook("money")(i)
+        if server:
+            lua.eval("SERVER_TAKE_MONEY")(i)
+            if event:
+                fire("MAIL_INBOX_UPDATE")
+
+    def take_all(i, server=True):
+        env["W"].takeHook("all")(i)
+        if server:
+            lua.eval("SERVER_TAKE_MONEY")(i)
+            fire("MAIL_INBOX_UPDATE")
+
+    def cat(c):
+        return [e for e in env["s"].money.values() if e.cat == c]
+
+    env.update(mail=mail, take_money=take_money, take_all=take_all, cat=cat)
+    return env
+
+
+def ledger_fixes():
+    """The ledger's bookkeeping fixes (0.47): look-alike mails each booked once, mails tied to the right auction and
+    never to one already mailed, partial commodity sales, a sale taken before its invoice, a bid refund that isn't a
+    cancel, damaged rows, money just after a window closed, flights, postage and trades, the gold check per visit,
+    posts in flight as a queue, and trimmed entries kept in month totals."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("ledger fixes: " + what)
+
+    SALE20 = """{ sender = 'Auction House', subject = 'Auction successful: Silk Cloth (20)', money = 1010,
+        invoice = { 'seller', 'Silk Cloth', nil, 1000, 1000, 60, 50, 20 } }"""
+
+    # --- 1. two sale mails that look alike: both booked, each once ------------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    AH = E["G"].C_AuctionHouse
+    for aid in (600, 601):
+        AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+        fire("AUCTION_HOUSE_AUCTION_CREATED", aid)
+    check(len(s.auctions) == 2, f"two cloth auctions: {len(s.auctions)}")
+    E["mail"]("{ " + SALE20 + ", " + SALE20 + " }")
+    fire("MAIL_SHOW")
+    r1, r2 = s.auctions[1], s.auctions[2]
+    check(len(s.auctions) == 2 and r1.mailAt and r2.mailAt, f"both auctions tied to a mail, no made-up third: {len(s.auctions)}")
+    E["take_money"](1, server=False)
+    E["G"].EverlookDBAuctionsAPI.mail.taken(E["C"].read(1, L.isAlt), "money")   # the same take told again
+    E["take_money"](1, server=False)                                               # and a mail addon trying again
+    check(len(E["cat"]("sale")) == 1, f"one take told three times is booked once: {len(E['cat']('sale'))}")
+    lua.eval("SERVER_TAKE_MONEY")(1)
+    fire("MAIL_INBOX_UPDATE")
+    E["take_money"](1)
+    sales = E["cat"]("sale")
+    check(len(sales) == 2 and all(e.c == 950 for e in sales), f"the look-alike mail is the second sale: {[e.c for e in sales]}")
+    check(r1.done and r2.done and r1.net == 950 and r2.net == 950, "both auctions sold and taken")
+    check(len(L.openList(s, L.ch())) == 0, "nothing left open")
+
+    # the same, taken fast: the second mail moves up to index 1 before our scan ran (the take reads the inbox again)
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    E["mail"]("{ " + SALE20 + ", " + SALE20 + " }")
+    fire("MAIL_SHOW")
+    E["take_money"](1, event=False)
+    E["take_money"](1, event=False)
+    check(len(E["cat"]("sale")) == 2 and len(s.auctions) == 2, f"two fast takes, two sales: {len(E['cat']('sale'))}, {len(s.auctions)} records")
+
+    # a take tried again after a reload (the guard is gone, the mail is still there): not booked twice
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    E["mail"]("{ { sender = 'Stranger', subject = 'hi', money = 700, canReply = true } }")
+    fire("MAIL_SHOW")
+    E["take_money"](1, server=False)
+    W.forgetTakes()
+    E["take_money"](1, server=False)
+    check(len(E["cat"]("player")) == 1, "a retried take of one mail is booked once")
+    # the money went; a new mail just like it arrives within 3 minutes: it is new money, booked
+    lua.eval("SERVER_TAKE_MONEY")(1)
+    fire("MAIL_INBOX_UPDATE")
+    E["mail"]("{ { sender = 'Stranger', subject = 'hi', money = 700, canReply = true } }")
+    fire("MAIL_INBOX_UPDATE")
+    E["take_money"](1)
+    # and one that differs only in its money is its own mail
+    E["mail"]("{ { sender = 'Stranger', subject = 'hi', money = 500, canReply = true } }")
+    fire("MAIL_INBOX_UPDATE")
+    E["take_money"](1)
+    got = [e.c for e in E["cat"]("player")]
+    check(got == [700, 700, 500], f"a new look-alike and a different amount are both booked: {got}")
+
+    # an entry saved by an older version (key without the money, took.money set): its mail is not booked again
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    C = E["C"]
+    E["mail"]("{ { sender = 'Stranger', subject = 'old', money = 300, canReply = true } }")
+    m = C.read(1, L.isAlt)
+    s.mails[1] = lua.eval("function(k, x) return { key = k, exp = x, cat = 'player', took = { money = 1 } } end")(C.key(m), m.exp)
+    E["take_money"](1, server=False)
+    check(len(E["cat"]("player")) == 0, "an old entry's money already taken stays taken")
+
+    # --- 2. a mail goes to the auction its invoice fits, never to one already mailed ----------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    AH = E["G"].C_AuctionHouse
+    AH.PostItem(lua.eval("{ id = 6218 }"), 2, 1, None, 900)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 701)
+    lua.execute("C_AuctionHouse.CalculateItemDeposit = function() return 80 end")
+    AH.PostItem(lua.eval("{ id = 6218 }"), 2, 1, None, 1200)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 702)
+    cheap, dear = s.auctions[1], s.auctions[2]
+    E["mail"]("""{ { sender = 'Auction House', subject = 'Auction successful: Runed Copper Rod', money = 1220,
+        invoice = { 'seller', 'Runed Copper Rod', nil, 1200, 1200, 80, 60, 1 } } }""")
+    fire("MAIL_SHOW")
+    check(dear.st == "sold" and dear.mailAt and cheap.st == "listed" and not cheap.mailAt,
+          f"the 1200 sale is the dearer auction, not the oldest: cheap {cheap.st}, dear {dear.st}")
+    check(dear.net == 1140 and dear.gross == 1200, f"its money: {dear.net}")
+    # a "sale pending" notice, then the real mail: one record, not two
+    E["mail"]("""{ { sender = 'Auction House', subject = 'Sale Pending: Runed Copper Rod', money = 0,
+        invoice = { 'seller_temp_invoice', 'Runed Copper Rod', nil, 900, 900, 60, 45, 1 } } }""")
+    fire("MAIL_INBOX_UPDATE")
+    check(cheap.st == "sold" and cheap.pending, "the pending notice marks the cheap one sold")
+    E["mail"]("""{ { sender = 'Auction House', subject = 'Auction successful: Runed Copper Rod', money = 915,
+        invoice = { 'seller', 'Runed Copper Rod', nil, 900, 900, 60, 45, 1 } } }""")
+    fire("MAIL_INBOX_UPDATE")
+    E["take_money"](1)
+    check(len(s.auctions) == 2 and cheap.done and not cheap.pending and dear.st == "sold",
+          f"the real mail settles the same record: {len(s.auctions)} records")
+
+    # --- 3, see ledger_purchases ------------------------------------------------------------------------------------
+
+    # --- 4. a sale taken before its invoice loaded ---------------------------------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    AH = E["G"].C_AuctionHouse
+    AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 800)
+    E["mail"]("{ { sender = 'Auction House', subject = 'Auction successful: Silk Cloth (20)', money = 1010 } }")
+    fire("MAIL_SHOW")
+    E["take_money"](1)
+    e = E["cat"]("sale")[0]
+    check(e.c == 950 and e.dep == 60 and "posted" in (e.why or ""), f"the posting's deposit is left out, never income: {e.c} {e.why}")
+    check(s.health.depFromPost == 1, "counted")
+    # the invoice was there at the scan, not at the take: the scan's invoice is used
+    AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 801)
+    E["mail"]("{ " + SALE20 + " }")
+    fire("MAIL_INBOX_UPDATE")
+    lua.execute("MOCK_MAIL[1].invoice = nil")
+    E["take_money"](1)
+    sales = E["cat"]("sale")
+    e = sales[-1]
+    check(len(sales) == 2 and e.c == 950 and e.gross == 1000 and e.cut == 50 and e.why is None, f"the scan's invoice at the take: {e.c} {e.gross}")
+
+    # --- 5. a commodity auction that sells in parts ------------------------------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    AH = E["G"].C_AuctionHouse
+    AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 900)
+    r = s.auctions[1]
+    W.sold("Silk Cloth", None, None, 900)   # the game says sold (it doesn't say how many)
+    E["mail"]("""{ { sender = 'Auction House', subject = 'Auction successful: Silk Cloth (5)', money = 252, days = 29.5,
+        invoice = { 'seller', 'Silk Cloth', nil, 250, 250, 15, 13, 5 } } }""")
+    fire("MAIL_SHOW")
+    check(r.st == "listed" and r.soldQ == 5 and len(s.auctions) == 1, f"5 of 20 sold: still listed ({r.st}, {r.soldQ})")
+    check(L.stateText(r) == "Listed, 5 of 20 sold", f"state: {L.stateText(r)}")
+    E["take_money"](1)
+    check(not r.done and r.net == 237, f"the part's money, the record still open: {r.net}")
+    W.sold("Silk Cloth", None, None, None)   # another "buyer found" by name, then the auction list shows 15 still up
+    W.owned(lua.eval("{ { id = 900, itemID = 4306, name = 'Silk Cloth', qty = 15, unit = 50 } }"))
+    check(r.st == "listed" and r.soldQ == 5, f"the rest is still listed: {r.st}")
+    e = E["cat"]("sale")[0]
+    check(e.c == 237 and e.when == 100000 - 86400 // 2, f"dated by the mail's own time: {e.when}")
+    E["mail"]("""{ { sender = 'Auction House', subject = 'Auction successful: Silk Cloth (15)', money = 758,
+        invoice = { 'seller', 'Silk Cloth', nil, 750, 750, 45, 37, 15 } } }""")
+    fire("MAIL_INBOX_UPDATE")
+    check(r.st == "sold" and r.soldQ == 20 and len(s.auctions) == 1, f"the rest sold: {r.st}")
+    E["take_money"](1)
+    check(r.done and r.net == 237 + 713 and r.gross == 1000, f"all of it: net {r.net}, gross {r.gross}")
+    # sold 5, the other 15 expire: only their deposit is lost
+    AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 901)
+    r = s.auctions[2]
+    E["mail"]("""{ { sender = 'Auction House', subject = 'Auction successful: Silk Cloth (5)', money = 252,
+        invoice = { 'seller', 'Silk Cloth', nil, 250, 250, 15, 13, 5 } },
+      { sender = 'Auction House', subject = 'Auction expired: Silk Cloth (15)', items = { { 'Silk Cloth', 4306, 15 } } } }""")
+    fire("MAIL_INBOX_UPDATE")
+    deps = E["cat"]("deposit")
+    check(r.st == "expired" and r.soldQ == 5 and len(deps) == 1 and deps[0].c == 45, f"deposit lost on the 15 back: {[d.c for d in deps]}")
+    check(L.stateText(r) == "5 of 20 sold, rest in mail", f"state: {L.stateText(r)}")
+    E["take_money"](1)
+    check(not r.done, "the items still wait")
+    E["take_all"](1)
+    check(r.done, "both mails taken: done")
+
+    # --- 6. a refunded bid ("cancelled" with money) leaves your own listing alone --------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    E["G"].C_AuctionHouse.PostCommodity(lua.eval("{ id = 2840 }"), 1, 5, 30)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 1000)
+    r = s.auctions[1]
+    E["mail"]("{ { sender = 'Auction House', subject = 'Auction canceled: Copper Bar', money = 400 } }")
+    fire("MAIL_SHOW")
+    E["take_money"](1)
+    check(r.st == "listed" and not r.mailAt and len(E["cat"]("deposit")) == 0, f"your listing stays listed: {r.st}")
+    check([e.c for e in E["cat"]("refund")] == [400], "the money is a refund")
+
+    # --- 7. damaged rows never break a login -----------------------------------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    lua.execute("""
+      local s = MOCK_DB.ledger
+      s.auctions = { 'junk', { id = 1, item = 2840, name = 'Copper Bar', q = 'x', st = 'listed', ends = 10, at = 5 }, 42,
+        { id = 2, st = 'listed' } }
+      s.money = { 7, { t = 1, cat = 'sale', c = 'nope' }, { t = 2, cat = 'weird', c = 5 }, { t = 3, cat = 'loot', c = 9 } }
+      s.mails = { 'x', { key = 'k', exp = MOCK_TIME + 999 } }
+    """)
+    W.login()
+    s = L.get()
+    check(len(s.auctions) == 1 and s.auctions[1].q == 1 and s.auctions[1].st == "ended",
+          f"bad rows gone, a fixable one fixed, and prune and tick still ran: {len(s.auctions)} {s.auctions[1].st}")
+    check(len(s.money) == 2 and s.money[1].cat == "unsorted" and s.health.setAside == 6, f"set aside: {s.health.setAside}")
+    sm = L.summary(s, None, None)
+    check(sm.loot == 9 and sm.unsorted == 5, "the sums work")
+    # a row that throws when read, and a step that throws (the old AH log, damaged): counted, the other steps run
+    lua.execute("""MOCK_DB.ledger.auctions[2] = setmetatable({}, { __index = function() error('boom') end })
+      MOCK_DB.ledger.auctions[3] = { id = 9, item = 2840, name = 'Copper Bar', q = 1, st = 'listed', ends = 10, at = 5 }
+      MOCK_DB.ledger.migrated = nil; MOCK_DB.income = { 5 }""")
+    okL = lua.eval("function(W) return (pcall(W.login)) end")(W)
+    s = L.get()
+    check(okL and s.health.setAside == 7 and s.health.errors == 1 and "migrate" in s.health.lastError,
+          f"counted, nothing raised: {s.health.setAside} {s.health.errors} {s.health.lastError}")
+    check(len(s.auctions) == 2 and s.auctions[2].st == "ended", "prune and tick ran after the failed step")
+
+    # --- 8. money just after a window closed; flights, postage, trades ----------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    fire("MERCHANT_SHOW")
+    fire("MERCHANT_CLOSED")
+    lua.execute("MOCK_TIME = MOCK_TIME + 1; MOCK_MONEY = MOCK_MONEY + 200")
+    fire("PLAYER_MONEY")
+    fire("TRAINER_SHOW")
+    fire("TRAINER_CLOSED")
+    lua.execute("MOCK_MONEY = MOCK_MONEY + 77")      # gold up just after the trainer: not training
+    fire("PLAYER_MONEY")
+    fire("TRAINER_SHOW")
+    fire("TRAINER_CLOSED")
+    lua.execute("MOCK_TIME = MOCK_TIME + 1; MOCK_MONEY = MOCK_MONEY - 300")
+    fire("PLAYER_MONEY")
+    fire("TRAINER_SHOW")
+    fire("TRAINER_CLOSED")
+    lua.execute("MOCK_TIME = MOCK_TIME + 5; MOCK_MONEY = MOCK_MONEY - 1000")   # too late: not training
+    fire("PLAYER_MONEY")
+    check([e.c for e in E["cat"]("vendor")] == [200] and [e.c for e in E["cat"]("training")] == [300],
+          f"late sale and training booked, the rest not: {[e.c for e in E['cat']('vendor')]} {[e.c for e in E['cat']('training')]}")
+    lua.execute("TaxiNodeCost = function(slot) return slot == 3 and 150 or 0 end")
+    W.taxiTaken(3)
+    lua.execute("MOCK_MONEY = MOCK_MONEY - 150")
+    fire("PLAYER_MONEY")
+    check([e.c for e in E["cat"]("taxi")] == [150], "a flight")
+    lua.execute("GetSendMailMoney = function() return 1000 end; GetSendMailPrice = function() return 1030 end")
+    W.mailSending()
+    fire("MAIL_FAILED")
+    fire("MAIL_SEND_SUCCESS")
+    W.mailSending()
+    fire("MAIL_SEND_SUCCESS")
+    check([e.c for e in E["cat"]("postage")] == [30], "postage once, only for the mail that went")
+    lua.execute("""UnitName = function(u) if u == 'NPC' then return 'Stranger' end return 'Mainchar' end
+      GetTargetTradeMoney = function() return 5000 end; GetPlayerTradeMoney = function() return 0 end
+      ERR_TRADE_COMPLETE = 'Trade complete.'; ERR_TRADE_CANCELLED = 'Trade cancelled.'""")
+    fire("TRADE_SHOW")
+    fire("UI_INFO_MESSAGE", 0, "Trade cancelled.")
+    fire("TRADE_SHOW")
+    fire("TRADE_MONEY_CHANGED")
+    fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+    check([e.c for e in E["cat"]("player")] == [5000], "gold from a trade, once (a cancelled trade is nothing)")
+    check(L.LABEL.taxi == "Flights" and L.GROUP_OF.postage == "cost", "flights and postage are costs")
+
+    # --- 9. the gold check ------------------------------------------------------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    E["mail"]("{ " + SALE20 + ", { sender = 'Stranger', subject = 'hi', money = 500, canReply = true } }")
+    fire("MAIL_SHOW")
+    E["take_money"](1)
+    E["take_money"](1)
+    fire("MAIL_CLOSED")
+    a = L.audit()
+    check(a.visits == 1 and a.off == 0 and a.last.change == 1510 and a.last.gap == 0, f"a visit that adds up: {a.last and a.last.gap}")
+    check(any("add up" in x for x in L.statusLines().values()), f"status: {list(L.statusLines().values())}")
+    # a mail whose take we never saw (say, the ledger was off a moment): the check says so
+    E["mail"]("{ { sender = 'Stranger', subject = 'unseen', money = 2500, canReply = true } }")
+    fire("MAIL_SHOW")
+    lua.eval("SERVER_TAKE_MONEY")(1)
+    fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
+    a = L.audit()
+    check(a.visits == 2 and a.off == 1 and a.lastOff.gap == 2500, f"a gap found: {a.lastOff and a.lastOff.gap}")
+    lines = list(L.statusLines().values())
+    check(any("mailbox" in x and "2500c more" in x for x in lines), f"status says it: {lines}")
+    # the auction house: a post's deposit is booked, so the visit adds up
+    fire("AUCTION_HOUSE_SHOW")
+    E["G"].C_AuctionHouse.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+    lua.execute("MOCK_MONEY = MOCK_MONEY - 60")
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 1100)
+    fire("AUCTION_HOUSE_CLOSED")
+    a = L.audit()
+    check(a.visits == 3 and a.last.kind == "ah" and a.last.gap == 0, f"auction house visit adds up: {a.last.gap}")
+
+    # --- 10. posts in flight are a queue ------------------------------------------------------------------------------
+    E = ledger_env()
+    lua, s, W, L, fire = E["lua"], E["s"], E["W"], E["L"], E["fire"]
+    AH = E["G"].C_AuctionHouse
+    AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 20, 50)
+    AH.PostItem(lua.eval("{ id = 6218 }"), 2, 1, None, 900)     # a second post before the first one's answer
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 2)
+    got = [(s.auctions[i].item, s.auctions[i].aid) for i in range(1, len(s.auctions) + 1)]
+    check(got == [(4306, 1), (6218, 2)], f"each auction with its own post: {got}")
+    AH.PostCommodity(lua.eval("{ id = 4306 }"), 1, 5, 50)
+    AH.PostItem(lua.eval("{ id = 6218 }"), 2, 1, None, 950)
+    fire("AUCTION_HOUSE_POST_ERROR")
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 3)
+    check(len(s.auctions) == 3 and s.auctions[3].item == 6218 and s.auctions[3].buy == 950, "a refused post goes, the next one stays")
+    # a post that needed confirming: one post
+    AH.PostItem(lua.eval("{ id = 6218 }"), 2, 1, None, 990)
+    AH.ConfirmPostItem(lua.eval("{ id = 6218 }"), 2, 1, None, 990)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 4)
+    fire("AUCTION_HOUSE_AUCTION_CREATED", 5)
+    check(len(s.auctions) == 4, f"confirmed post: one record: {len(s.auctions)}")
+
+    # --- trimmed entries live on in month totals ----------------------------------------------------------------------
+    keep = L.MAX_MONEY
+    L.MAX_MONEY = 3
+    base = 1764547200   # 2025-12-01
+    for k in range(6):
+        L.addMoney(s, "loot", 100 + k, lua.eval("{ ch = 'c1' }"), base + k * 86400 * 20)
+    L.MAX_MONEY = keep
+    sm = L.summary(s, None, None)
+    check(len(s.money) == 3 and sm.loot == sum(100 + k for k in range(6)) and sm.n.loot == 6, f"all time still counts all: {sm.loot}")
+    check(L.summary(s, None, None, "c2").loot == 0 and L.summary(s, None, None, "c1").loot == sm.loot, "per character")
+    return failures
+
+
+def ledger_purchases():
+    """A won mail's count from all its stacks; a commodity purchase that arrives as several mails is logged once."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("ledger purchases: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+      MOCK_TIME = 1000000; function time() return MOCK_TIME end
+      function date(fmt, t) return 'd' .. tostring(t) end
+      UISpecialFrames = {}; tinsert = table.insert
+      function IsShiftKeyDown() return false end
+      C_AuctionHouse = { PlaceBid = function() end, StartCommoditiesPurchase = function() end, ConfirmCommoditiesPurchase = function() end }
+    """)
+    ns = lua.table()
+    DB = lua.table()
+    lua.globals().MOCK_DB = DB
+    ns.db = lua.eval("function() return MOCK_DB end")
+    ns.money = lua.eval("function(c) return tostring(c) .. 'c' end")
+    ns.num = lua.eval("function(n) return tostring(n) end")
+    ns.house = lua.eval("function() return 'Realm-Alliance' end")
+    ns.itemFor = lua.eval("function() return nil end")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(source_of("Skin.lua"), "Skin.lua", "EverlookDBAuctions", ns)
+    for name in ["Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua", "MailClassify.lua", "PurchaseLog.lua", "Ledger.lua",
+                 "LedgerWatch.lua", "Results.lua", "Purchases.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    led = ns.ledger.store(DB)
+    led.migrated = lua.table(at=1)
+    ns.ledger.get = lua.eval("function() return MOCK_DB.ledger end")
+    W = ns.ledger.watch
+    DB.boughtCopiesDropped = 1
+    # 16 stacks of 20 in one won mail, the invoice without a count: 320 bought
+    won = lua.eval("""function(bid, n, subj) local items = {}
+        for k = 1, n do items[k] = { id = 10940, name = 'Strange Dust', count = 20 } end
+        return { cat = "ah_won", sender = "Auction House", subject = subj or "Auction won: Strange Dust", item = "Strange Dust",
+          itemCount = n, daysLeft = 29.5, exp = 2000, money = 0, items = items,
+          invoice = { type = "buyer", item = "Strange Dust", bid = bid } } end""")
+    W.took(won(32000, 16), "all")
+    check(len(DB.bought) == 1 and DB.bought[1].q == 320, f"all 16 stacks counted: {DB.bought[1].q if len(DB.bought) else None}")
+    # a commodity purchase of 40 from two sellers (logged when bought), arriving as two mails
+    lua.execute("MOCK_DB.bought[#MOCK_DB.bought + 1] = { t = 999990, id = 3827, q = 40, c = 7912, h = 'Realm-Alliance' }")
+    potion = lua.eval("""function(bid, n, subj) return { cat = "ah_won", sender = "Auction House", subject = subj,
+        item = "Mana Potion", itemCount = 1, exp = 3000, money = 0, items = { { id = 3827, name = "Mana Potion", count = n } },
+        invoice = { type = "buyer", item = "Mana Potion", bid = bid, count = n } } end""")
+    W.took(potion(4000, 20, "Auction won: Mana Potion (20)"), "all")
+    check(len(DB.bought) == 2 and DB.bought[2].left == 3912 and not DB.bought[2].arrived, "the first seller's part arrived")
+    W.took(potion(3912, 20, "Auction won: Mana Potion (20) "), "all")
+    check(len(DB.bought) == 2 and DB.bought[2].arrived and DB.bought[2].left is None, f"both parts: still one purchase ({len(DB.bought)})")
+    # a won mail whose item isn't readable yet: the next take of it logs it
+    unread = lua.eval("""{ cat = "ah_won", sender = "Auction House", subject = "Auction won: Linen", item = "Nope", itemCount = 2,
+        exp = 4000, money = 0, items = { { name = "Nope", count = 1 }, { name = "Nope", count = 1 } },
+        invoice = { type = "buyer", item = "Nope", bid = 50 } }""")
+    W.took(unread, "item", 1)
+    check(len(DB.bought) == 2, "not readable: nothing yet")
+    unread["items"][1].id = 2589
+    unread.itemCount = 1
+    W.took(unread, "item", 2)
+    check(len(DB.bought) == 3 and DB.bought[3].id == 2589, "the next take logs it")
+    # trimmed purchases go into the ledger's month totals
+    P = ns.purchaseLog
+    small = lua.table()
+    for k in range(5):
+        P.add(small, lua.eval(f"{{ id = 1, q = 1, c = {10 + k}, t = 1764547200 }}"), 2, lua.eval("function(e) ROLLED = (ROLLED or 0) + e.c end"))
+    check(len(small) == 2 and lua.globals().ROLLED == 10 + 11 + 12, "trimmed purchases are told about")
+    return failures
+
 
 def list_import():
     """Pasting a list of items (ListImport.lua): every common form of a line, item links and IDs, max prices,
@@ -10110,6 +10564,7 @@ def gold():
     G_.MOCK_MONEY = 97500
     fire("PLAYER_MONEY")
     fire("TRAINER_CLOSED")
+    G_.NOW = now + 3    # past the grace after closing
     G_.MOCK_MONEY = 90000
     fire("PLAYER_MONEY")
     got = [(led.money[i].cat, led.money[i].c) for i in range(before + 1, len(led.money) + 1)]
