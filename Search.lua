@@ -878,13 +878,32 @@ local function weaponOf(row)
   return c
 end
 
--- Spell damage on the tooltip: { all = N (every school), Shadow = N, Fire = N, ... }, {} when there's none.
+-- Spell damage: { all = N (every school), Shadow = N, Fire = N, ... }, {} when there's none. From the item's stats
+-- first ("Shadow Damage 7", "Spell Power 5", "Spell Damage 4": what the game reports, no tooltip needed); only an item
+-- whose stats say nothing about it falls back to its tooltip's "Increases damage done by ..." lines.
 local schoolCache = {}
 local function schoolsOf(row)
   local c = schoolCache[row.key]
   if c then return c end
-  if not readTip(row) then Q.tipsPending = (Q.tipsPending or 0) + 1; return {} end
   c = {}
+  local st = statsOf(row)
+  local found = false
+  for name, n in ((st.stats or "") .. ","):gmatch("%s*([^,]-) (%-?[%d%.]+),") do
+    local v = tonumber(n)
+    if v and v > 0 then
+      if name == "Spell Power" or name == "Spell Damage" then
+        c.all, found = (c.all or 0) + v, true
+      else
+        local school = name:match("^(%a+) Damage$")
+        if school and school ~= "Spell" then c[school], found = (c[school] or 0) + v, true end
+      end
+    end
+  end
+  if found then
+    schoolCache[row.key] = c
+    return c
+  end
+  if not readTip(row) then Q.tipsPending = (Q.tipsPending or 0) + 1; return {} end
   for line in ((tipText[row.key] or "") .. " / "):gmatch("(.-) / ") do
     local n = line:match("damage and healing done by magical spells and effects by up to (%d+)")
       or line:match("damage done by magical spells and effects by up to (%d+)")

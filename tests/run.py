@@ -601,6 +601,22 @@ def price_formulas():
     out, err = ns.queryRows("shadowdamage gt 0", srows)
     check(out is not None and len(out) == 2, f"shadowdamage is shadowdmg: {err}")
     lua.execute("C_TooltipInfo = nil")
+    # ...and from the item's stats, as the game reports them ("Shadow Damage 7", "Spell Power 5"): no tooltip needed
+    lua.execute("""
+      ITEM_MOD_TEST_SHADOW, ITEM_MOD_TEST_SP = "Shadow Damage", "Spell Power"
+      _testGIS, _testGII = C_Item.GetItemStats, C_Item.GetItemInfo
+      C_Item.GetItemInfo = function() return "x" end
+      C_Item.GetItemStats = function(link)
+        if link:find("item:890") then return { ITEM_MOD_TEST_SHADOW = 7 } end
+        if link:find("item:891") then return { ITEM_MOD_TEST_SP = 5, ITEM_MOD_TEST_SHADOW = 4 } end
+        return {}
+      end
+    """)
+    trows = lua.table(lua.table(id=890, name="Wrath Bracers", key="890:0", suffix=0, stack=1, pcRun=True, price=100, median=100),
+                      lua.table(id=891, name="Mixed Bracers", key="891:0", suffix=0, stack=1, pcRun=True, price=100, median=100))
+    out, err = ns.queryRows("shadowdmg gt 1 sort by shadowdmg desc", trows)
+    check(out is not None and len(out) == 2 and out[1].id == 891, f"shadowdmg from stats (4 shadow + 5 spell power first): {err}")
+    lua.execute("C_Item.GetItemStats, C_Item.GetItemInfo = _testGIS, _testGII")
     # the refusals say what to do, in plain words
     check("60% of what?" in ids("price lt 60% median"), "a % without of says so")
     check("min, max or first" in ids("price lt avg(price)"), "an unknown function names the ones there are")
