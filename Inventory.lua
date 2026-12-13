@@ -26,7 +26,8 @@
 -- nothing per frame. Values the game hides (secret values) are skipped and the saved ones kept.
 --
 -- Counting: only the characters that share this auction house (this realm and faction: they can mail each other).
--- I.count(id) is cached until something changes, so a tooltip costs a table lookup.
+-- I.count(id) is cached until something changes, so a tooltip costs a table lookup. With the EverlookDB Inventory
+-- addon loaded, the counts come from it (I.shared below), with your other WoW accounts' characters in them.
 local ADDON, ns = ...
 
 local I = { listeners = {}, gen = 0 }
@@ -181,6 +182,50 @@ local function guildCount(g, id)
   return n
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- EverlookDB Inventory, when it is loaded, is the one store: it knows the characters on your other WoW accounts too
+-- (from the EverlookDB App) and draws the "where you have it" tooltip line. Then the counts below come from it
+-- (EverlookInventoryAPI), in this file's shape, and only for the characters on this auction house (those that can
+-- mail you, on any of your accounts: each marked `other` with its `account`). This file keeps reading the game
+-- either way, so everything still works the moment EverlookDB Inventory is turned off.
+
+function I.shared()
+  local api = rawget(_G, "EverlookInventoryAPI")
+  if type(api) ~= "table" or (tonumber(api.version) or 0) < 1 or type(api.count) ~= "function" then return nil end
+  if not I.sharedHooked and type(api.onChange) == "function" then
+    I.sharedHooked = true
+    pcall(api.onChange, function() I.changed() end)
+  end
+  return api
+end
+
+-- The API's count in this file's shape: listed = its auctions, worn = equipped, bank with the reagent bank, mail
+-- with mail on its way.
+function I.fromShared(r, id)
+  local res = { id = id, total = 0, mine = 0, alts = 0, guild = 0, chars = {}, guilds = {} }
+  if type(r) ~= "table" then return res end
+  for _, e in ipairs(type(r.chars) == "table" and r.chars or {}) do
+    if type(e) == "table" and (e.me or e.here) then
+      local c = { key = e.key, name = e.name, class = e.class, me = e.me and true or false, other = e.other and true or false,
+        account = e.account, age = e.age, bags = tonumber(e.bags) or 0,
+        bank = (tonumber(e.bank) or 0) + (tonumber(e.reagents) or 0),
+        mail = (tonumber(e.mail) or 0) + (tonumber(e.incoming) or 0),
+        listed = tonumber(e.ah) or 0, worn = tonumber(e.equipped) or 0 }
+      c.total = c.bags + c.bank + c.mail + c.listed + c.worn
+      if c.total > 0 or c.me then res.chars[#res.chars + 1] = c end
+      res.total = res.total + c.total
+      if c.me then res.mine = c.total else res.alts = res.alts + c.total end
+    end
+  end
+  for _, g in ipairs(type(r.guilds) == "table" and r.guilds or {}) do
+    if type(g) == "table" and g.here ~= false and (tonumber(g.n) or 0) > 0 then
+      res.guilds[#res.guilds + 1] = { key = g.key, name = g.name, n = g.n }
+      res.guild = res.guild + g.n
+    end
+  end
+  return res
+end
+
 -- Every holder of an item: { id, total (your characters), mine, alts, guild, chars = { { key, name, class, me, total,
 -- bags, bank, mail, listed, worn } } (you first, then the most), guilds = { { key, name, n } } }. Cached until the
 -- next change; callers must not change it (the API hands out copies).
@@ -190,6 +235,15 @@ function I.count(id)
   I.cache = I.cache or {}
   local hit = I.cache[id]
   if hit then return hit end
+  local api = I.shared()
+  if api then
+    local okC, r = pcall(api.count, id)
+    if okC and type(r) == "table" then
+      local res = I.fromShared(r, id)
+      I.cache[id] = res
+      return res
+    end
+  end
   local res = { id = id, total = 0, mine = 0, alts = 0, guild = 0, chars = {}, guilds = {} }
   local list, me = I.chars()
   local t = now()
@@ -227,6 +281,11 @@ end
 -- What counts as having it for buying and crafting: bags, bank and mail (incoming too); your alts' as well unless
 -- withAlts is false.
 function I.usable(id, withAlts)
+  local api = I.shared()
+  if api and type(api.usable) == "function" then
+    local okU, n = pcall(api.usable, id, withAlts)
+    if okU and tonumber(n) then return n end
+  end
   local r = I.count(id)
   if not r then return 0 end
   local n = 0
@@ -238,6 +297,11 @@ end
 
 -- Every item in usable places: { [item] = n } (your alts' too unless withAlts is false).
 function I.owned(withAlts)
+  local api = I.shared()
+  if api and type(api.owned) == "function" then
+    local okO, t = pcall(api.owned, withAlts)
+    if okO and type(t) == "table" then return t end
+  end
   local out = {}
   local list = I.chars()
   for _, c in ipairs(list) do
@@ -256,6 +320,11 @@ end
 -- Every item anyone here holds anywhere (the "Where is it?" search's rows): { [item] = true }.
 function I.items()
   if I.itemsCache then return I.itemsCache end
+  local api = I.shared()
+  if api and type(api.items) == "function" then
+    local okI, t = pcall(api.items, true)
+    if okI and type(t) == "table" then I.itemsCache = t; return t end
+  end
   local out = {}
   local list, me = I.chars()
   local t = now()
@@ -404,6 +473,11 @@ end
 
 -- Gold: total, { { key, name, class, me, money, mail (waiting in the mailbox and on its way), at } } (most first).
 function I.gold()
+  local api = I.shared()
+  if api and type(api.gold) == "function" then
+    local okG, t, list = pcall(api.gold, true)
+    if okG and tonumber(t) and type(list) == "table" then return t, list end
+  end
   local total, out = 0, {}
   for _, c in ipairs((I.chars())) do
     local m = c.rec.money

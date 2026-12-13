@@ -324,6 +324,46 @@ def inventory(source_of, vendor_setup):
     fire("BAG_UPDATE_DELAYED")
     check(me.bags is None, "empty bags during play are saved as empty")
 
+    # EverlookDB Inventory loaded: the counts come from its API (only characters that can mail you, your other WoW
+    # account's too, marked), its tooltip line replaces this one, and its changes reach this file's listeners
+    G.EverlookInventoryAPI = lua.eval("""{ version = 1,
+      count = function(id) return { chars = {
+        { key = "Anna-6946", name = "Anna", me = true, here = true, bags = 2, bank = 1, reagents = 1, mail = 0, incoming = 3, ah = 4, equipped = 0 },
+        { key = "Isa-6946", name = "Isa", other = true, account = "DEKIS", here = true, bags = 0, bank = 40, reagents = 0, mail = 0, incoming = 0, ah = 0, equipped = 0 },
+        { key = "Grim-6946", name = "Grim", here = false, bags = 77, bank = 0, reagents = 0, mail = 0, incoming = 0, ah = 0, equipped = 0 } },
+        guilds = { { key = "Dusk-6946", name = "Dusk", n = 5, here = true }, { key = "Far-1", name = "Far", n = 9, here = false } } } end,
+      usable = function(id, alts) return alts == false and 7 or 47 end,
+      owned = function(alts) return { [2589] = alts == false and 7 or 47 } end,
+      items = function(hereOnly) INV_HERE = hereOnly; return { [2589] = true } end,
+      gold = function(hereOnly) return 99, { { key = "Isa-6946", name = "Isa", money = 99, mail = 0, other = true } } end,
+      onChange = function(fn) INV_FN = fn end }""")
+    I.changed()
+    r = I.count(2589)
+    check(r.mine == 11 and r.alts == 40 and r.total == 51, f"from EverlookDB Inventory: you 11 (bank with reagents, mail on its way, AH), Isa 40, Grim left out: {r.mine}/{r.alts}/{r.total}")
+    check(r.guild == 5 and len(r.guilds) == 1, "the guild bank that can mail you")
+    isa = r.chars[2]
+    check(isa.name == "Isa" and isa.other is True and isa.account == "DEKIS" and isa.bank == 40, "Isa, on the other account")
+    check(r.chars[1].listed == 4 and r.chars[1].mail == 3 and r.chars[1].bank == 2, "places in this file's names")
+    check(I.usable(2589) == 47 and I.usable(2589, False) == 7, "usable from the API")
+    check(I.owned()[2589] == 47 and I.owned(False)[2589] == 7, "owned from the API")
+    check(I["items"]()[2589] and G.INV_HERE is True, "items: the characters that can mail you")
+    gtotal, glist = I.gold()
+    check(gtotal == 99 and glist[1].name == "Isa", "gold from the API")
+    check("Isa" in ns.where.holdersText(2589) and "other account" in ns.where.holdersText(2589), f"holders name the other account: {ns.where.holdersText(2589)}")
+    G.IsShiftKeyDown = lua.eval("function() return true end")
+    sink = lua.eval("{ rows = {}, Line = function(self, ...) table.insert(self.rows, { ... }) end, Detail = function() end }")
+    ns.where.tooltip(sink, 2589)
+    check(len(sink.rows) == 0, "EverlookDB Inventory draws the line: this addon doesn't")
+    G.IsShiftKeyDown = None
+    lua.execute("INV_SEEN2 = 0")
+    I.onChange(lua.eval("function() INV_SEEN2 = INV_SEEN2 + 1 end"))
+    G.INV_FN()
+    check(G.INV_SEEN2 == 1, "its changes reach this file's listeners")
+    G.EverlookInventoryAPI = None
+    I.changed()
+    check(I.count(2589).mine != 11, "without it: this file's own counts again")
+    ns.where.tooltip(sink, 2589)
+
     # records already wiped by an older version: their 0 gold isn't real
     lua2 = lua51.LuaRuntime(unpack_returned_tuples=True)
     lua2.execute(source_of("tests/mock.lua"))

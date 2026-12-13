@@ -15,7 +15,12 @@ local Tip = LibStub and LibStub("EverlookTooltip-1", true)
 local SEP = " \194\183 "
 
 local function count(n) return (Tip and Tip.Count(n)) or tostring(n or 0) end
-local function nameOf(e) return Tip and Tip.ClassName(e.name, e.class) or tostring(e.name) end
+local function nameOf(e)
+  local n = Tip and Tip.ClassName(e.name, e.class) or tostring(e.name)
+  -- a character on your other WoW account (EverlookDB Inventory)
+  if e.other then n = n .. (Tip and (Tip.Hex(Tip.COLOR.note) .. " (other account)|r") or " (other account)") end
+  return n
+end
 local function money(c) return ns.money and ns.money(c) or tostring(c) end
 local function mute(s) return Tip and (Tip.Hex(Tip.COLOR.note) .. s .. "|r") or s end
 
@@ -73,8 +78,12 @@ end
 
 local function shiftDown() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
 
+-- EverlookDB Inventory draws this line itself when it is loaded (with your other WoW accounts in it): never twice.
+function W.inventoryAddon() return rawget(_G, "EverlookInventoryAPI") ~= nil end
+
 function W.tooltip(t, id)
   if not id or not (ns.tipOn and ns.tipOn("have")) then return end
+  if W.inventoryAddon() then return end
   -- where you have it: only while Shift is held (the owner: "should come up when shift and hover"), then in full
   if not shiftDown() then return end
   local l = W.tipLines(id)
