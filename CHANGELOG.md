@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.45.5 (2026-12-13)
 - Advanced search: shadowdmg and the other schools now find items like the "of Shadow Wrath" bracers. They read the game's own item stats (Shadow Damage, Spell Power, Spell Damage), so they no longer come up empty.
 
 ## v0.45.4 (2026-12-13)
