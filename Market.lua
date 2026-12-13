@@ -1,7 +1,8 @@
 -- EverlookDB Auctions: market hints on item tooltips, the light version. At most one quiet line, and only when it is
 -- notable and there are enough days behind it:
---   "Rising   up 40% this week" / "Falling   down 30% this week": the middle of the last 3 days' daily lows against
---             the middle of those 6 to 10 days ago (ns.historyDays: your scans and the Price Feed's). Needs MIN_DAYS
+--   "Rising   up 40% this week" / "Falling   down 30% this week": the middle of the last 3 days' prices against
+--             the middle of those 6 to 10 days ago (ns.marketDays: each day's market value from your full scans, else
+--             the day low from your scans and the Price Feed's). Needs MIN_DAYS
 --             days of lows, 2 in each window, and a change of TREND or more.
 --   "Many listed   400, about 4x the usual": the newest count against a running average of the counts your own price
 --             updates saw (one per day, about two weeks' worth). Needs QTY_DAYS days, QTY_X times the usual and at
@@ -34,7 +35,7 @@ function M.trend(days, today)
   if type(days) ~= "table" or not today then return nil end
   local recent, earlier, n = {}, {}, 0
   for day, p in pairs(days) do
-    if type(p) == "number" and p > 0 then
+    if type(day) == "number" and type(p) == "number" and p >= 1 and p < math.huge then
       local age = today - day
       if age >= 0 and age < 30 then
         n = n + 1
@@ -116,7 +117,9 @@ function M.tooltip(t, id)
   local c = cache[id]
   if not c or clock - c.at >= M.CACHE_SECS then
     local h = ns.houseData and ns.houseData()
-    local okH, label, value, tone = pcall(M.hint, ns.historyDays and ns.historyDays(id), ns.today and ns.today(),
+    -- the days' market values where full scans gave one (a bait listing doesn't make a trend), else the day lows
+    local days = ns.marketDays and ns.marketDays(id) or (ns.historyDays and ns.historyDays(id))
+    local okH, label, value, tone = pcall(M.hint, days, ns.today and ns.today(),
       h and h.qty and h.qty[id], ns.itemFor and ns.itemFor(id), time())
     if not okH then label = nil end
     c = { at = clock, label = label, value = value, tone = tone }

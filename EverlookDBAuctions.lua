@@ -14,7 +14,9 @@
 -- /eah for status, /eah scan to start a full scan while the auction house is open.
 
 local ADDON, ns = ...
-local VERSION = 2
+-- The saved data's layout (db.version). A load runs every step of MIGRATIONS above the saved number, in order, then
+-- writes this one; data saved by a newer version is kept as it is (and noted). 2: up to v0.46.5.
+local VERSION = 3
 local SCAN_COOLDOWN = 15 * 60   -- the server allows one full scan about every 15 minutes
 -- Automatic updates leave every other window free: other addons (Cheap Upgrades, Auctionator...) need the same full
 -- scan, and the server allows one per 15 minutes for everyone, so ours runs every 30 and theirs fit in between.
@@ -25,7 +27,15 @@ local AUTO_DELAY = 8            -- seconds the auction house is open before an a
 -- themselves as before; db.auto == false: never.
 local asking = false
 local declined = {}             -- [house] = time "Not now" was pressed (this session)
-local SCAN_TIMEOUT = 90         -- no answer by then: the server refused (throttled) or the AH closed
+-- No answer by then: the server refused (throttled) or the AH closed. The list can take more than 5 minutes on a busy
+-- server (players of other addons saw that), so the wait is long; a list that still comes after it, for the same
+-- house within LATE_FOR of the request, is taken all the same.
+local SCAN_TIMEOUT = 600
+local LATE_FOR = SCAN_TIMEOUT + SCAN_COOLDOWN
+-- A full scan with more unreadable auctions than this share (and at least UNREADABLE_MIN) is not saved: the prices stay
+-- as they were, since every item it couldn't read would otherwise lose its price.
+local UNREADABLE_SHARE = 0.2
+local UNREADABLE_MIN = 5
 local BATCH = 1000              -- auctions read per frame, so a big scan doesn't freeze the game
 -- A slice of scan work also ends once it has used this much of its frame (milliseconds, by debugprofilestop): 1000
 -- auctions with links to take apart can take far longer than a frame has. The counts above and below are the most
@@ -89,6 +99,15 @@ local function ok(v)
   if v == nil or isSecret(v) then return nil end
   return v
 end
+
+-- A price is a whole number of copper, 1 or more. Anything else (0, below 0, not a number, not a finite number) is
+-- unknown: nil. Every place where a price comes in (scan rows, day lows, searches, the Price Feed) goes through this.
+local function price(v)
+  v = ok(v)
+  if type(v) ~= "number" or v ~= v or v < 1 or v >= math.huge then return nil end
+  return v
+end
+ns.price = price
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The realm. Since the WoW Forever client update of 2026-11-21 (1.60.1, build 71037) GetRealmName() and
@@ -158,6 +177,77 @@ local function realmKey() return realmName() or "?" end
 
 local function say(msg) print("|cffffd100EverlookDB Auctions|r: " .. msg) end -- the prefix every EverlookDB addon uses
 
+---------------------------------------------------------------------------------------------------------------------
+-- Caught errors (the error ledger) and the scan's counters.
+-- db.errors = { { where, msg, n, first, last, addon }, ... } newest first: at most ERR_KEEP different ones (where and
+-- message), none older than ERR_DAYS days. Every pcall that matters goes through guard(), so a fault that the addon
+-- survives still leaves a trace: /eah status says how many, /eah debug lists them, and the health record (Health.lua)
+-- carries the count to EverlookDB.com. Before the saved data is loaded they wait in `early`.
+-- db.counters = { [name] = count }: how full scans ended (done, noanswer, late, closed, stalled, empty, refused), rows
+-- that couldn't be read, lists that grew, saved data that had to be reset. Only counts, never names or prices.
+local ERR_KEEP, ERR_DAYS, ERR_LEN = 20, 7, 240
+local early = {}
+
+local function errText(err)
+  if type(err) == "table" then err = err.query or err.msg or err[1] end
+  local okS, s = pcall(tostring, err)
+  s = okS and type(s) == "string" and s or "?"
+  s = s:gsub("^[^\n]-AddOns[\\/]", ""):gsub("\n.*", "")
+  return s:sub(1, ERR_LEN)
+end
+
+local function noteError(where, err)
+  local msg, now = errText(err), time()
+  where = tostring(where or "?"):sub(1, 60)
+  if not db then
+    if #early < ERR_KEEP then early[#early + 1] = { where, msg, now } end
+    return
+  end
+  if type(db.errors) ~= "table" then db.errors = {} end
+  local list = db.errors
+  for i, e in ipairs(list) do
+    if type(e) == "table" and e.where == where and e.msg == msg then
+      e.n, e.last = (tonumber(e.n) or 1) + 1, now
+      if i > 1 then table.remove(list, i); table.insert(list, 1, e) end
+      return
+    end
+  end
+  table.insert(list, 1, { where = where, msg = msg, n = 1, first = now, last = now, addon = ns.addonVersion and ns.addonVersion() or nil })
+  local cutoff = now - ERR_DAYS * 86400
+  for i = #list, 1, -1 do
+    local e = list[i]
+    if i > ERR_KEEP or type(e) ~= "table" or (tonumber(e.last) or 0) < cutoff then table.remove(list, i) end
+  end
+end
+ns.noteError = noteError
+
+-- Runs fn(...) protected: its results, or nothing when it threw (the error is noted under `where`).
+local function pass(where, okCall, ...)
+  if okCall then return ... end
+  noteError(where, (...))
+  return nil
+end
+local function guard(where, fn, ...) return pass(where, pcall(fn, ...)) end
+ns.guard = guard
+
+-- The errors of the last ERR_DAYS days, newest first.
+local function recentErrors()
+  local out = {}
+  local cutoff = time() - ERR_DAYS * 86400
+  for _, e in ipairs(db and type(db.errors) == "table" and db.errors or {}) do
+    if type(e) == "table" and (tonumber(e.last) or 0) >= cutoff then out[#out + 1] = e end
+  end
+  return out
+end
+ns.recentErrors = recentErrors
+
+local function bump(name, n)
+  if not db then return end
+  if type(db.counters) ~= "table" then db.counters = {} end
+  db.counters[name] = (tonumber(db.counters[name]) or 0) + (n or 1)
+end
+ns.bumpCounter = bump
+
 -- Text the player typed or named (a command, a list name), safe to print: a lone | starts a WoW escape code and
 -- garbles what follows, so it is doubled.
 local function plain(text) return (tostring(text or ""):gsub("|", "||")) end
@@ -193,9 +283,14 @@ end
 --     tried   = time of the last full-scan request (for the cooldown),
 --     items   = { [itemID] = { unit buyout (copper, lowest), quantity up, auctions (nil from searches), time } },
 --     days    = { [itemID] = { [day number] = lowest unit buyout that day } },
+--     mkt     = { [itemID] = { [day number] = the day's market value (10th percentile of its last full scan) } },
+--               saved packed as mktp = "id=day:copper,..." lines, read back on first use
 --   }
 --   db.scans = { oldest first: { region, realm, side, at (server time), ..., and either rows = { ["id:suffix"] = row }
---     (the newest per house, with deals) or, packed, z = base64 zlib text (zm = "zlib-b64") or packed = text, and nrows } }
+--     (the newest per house, with deals) or, packed, z = base64 zlib text (zm = "zlib-b64") or packed = text, and nrows;
+--     the newest of a house this character isn't at is packed at logout too: lazy = true, deals in dealsPacked } }
+--   db.version (the layout, see MIGRATIONS), db.errors (the error ledger), db.counters (the full scan's counters)
+-- A price is 1 copper or more everywhere (price()): 0, below 0 or not a number is unknown and never saved.
 
 local function zoneMapID()
   local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
@@ -229,20 +324,87 @@ end
 local function today() return math.floor(time() / 86400) end
 
 local function noteDay(h, id, unit, day)
+  unit = price(unit)
+  if not unit then return end   -- 0, below 0 or not a number: unknown, never a day low
   local d = h.days[id]
-  if not d then d = {}; h.days[id] = d end
+  if type(d) ~= "table" then d = {}; h.days[id] = d end
   if not d[day] or unit < d[day] then d[day] = unit end
 end
 
-local function pruneDays(h)
+-- Day series ({ [itemID] = { [day] = copper } }) older than HISTORY_DAYS go; a broken entry goes too.
+local function pruneSeries(t)
+  if type(t) ~= "table" then return end
   local oldest = today() - HISTORY_DAYS
-  for id, d in pairs(h.days) do
+  for id, d in pairs(t) do
     local any = false
-    for day in pairs(d) do
-      if day < oldest then d[day] = nil else any = true end
+    if type(d) == "table" then
+      for day in pairs(d) do
+        if type(day) ~= "number" or day < oldest then d[day] = nil else any = true end
+      end
     end
-    if not any then h.days[id] = nil end
+    if not any then t[id] = nil end
   end
+end
+
+local function pruneDays(h) pruneSeries(h.days) end
+
+-- The day's market value per item (h.mkt, beside the day lows in h.days): the 10th-percentile price per unit of the
+-- day's last full scan, over every listed unit of the item. A bait listing or a single mistake sets the day low but
+-- not this, so the 30-day median doesn't follow it. Only full scans write it (a search sees the cheapest only).
+-- Saved packed into one text per house (h.mktp: "id=day:copper,day:copper" lines), read back on first use.
+local function unpackSeries(text)
+  local out = {}
+  if type(text) ~= "string" then return out end
+  for id, list in text:gmatch("(%d+)=([^\n]*)") do
+    local d
+    for day, p in list:gmatch("(%d+):(%d+)") do
+      day, p = tonumber(day), price(tonumber(p))
+      if day and p then
+        d = d or {}
+        d[day] = p
+      end
+    end
+    if d then out[tonumber(id)] = d end
+  end
+  return out
+end
+
+local function packSeries(t)
+  local ids = {}
+  for id, d in pairs(t) do if type(id) == "number" and type(d) == "table" then ids[#ids + 1] = id end end
+  table.sort(ids)
+  local lines = {}
+  for _, id in ipairs(ids) do
+    local days = {}
+    for day in pairs(t[id]) do if type(day) == "number" and price(t[id][day]) then days[#days + 1] = day end end
+    table.sort(days)
+    if #days > 0 then
+      local parts = {}
+      for k, day in ipairs(days) do parts[k] = day .. ":" .. math.floor(t[id][day]) end
+      lines[#lines + 1] = id .. "=" .. table.concat(parts, ",")
+    end
+  end
+  return table.concat(lines, "\n")
+end
+ns.packSeries, ns.unpackSeries = packSeries, unpackSeries
+
+local function mktOf(h)
+  if type(h) ~= "table" then return nil end
+  if type(h.mkt) ~= "table" then
+    h.mkt = type(h.mktp) == "string" and guard("market values", unpackSeries, h.mktp) or {}
+    h.mktp = nil
+  end
+  return h.mkt
+end
+ns.mktOf = mktOf
+
+local function noteMkt(h, id, unit, day)
+  unit = price(unit)
+  if not unit then return end
+  local t = mktOf(h)
+  local d = t[id]
+  if type(d) ~= "table" then d = {}; t[id] = d end
+  d[day] = unit   -- the day's last full scan
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -313,6 +475,7 @@ function ns.unfinishedText(h)
     or h.why == "empty" and "got an empty list from the server"
     or h.why == "closed" and "stopped when the AH closed"
     or h.why == "stalled" and "stopped partway"
+    or h.why == "unreadable" and "couldn't read too many auctions"
     or "was cut off by a reload"
   return ("The last price update %s. Prices are unchanged."):format(why)
 end
@@ -391,7 +554,7 @@ local function refreshPanel()
     if not scan.reading then
       -- nothing has come back yet: say so, with the time waited, not a made-up percentage
       -- (short enough for the bar beside the money: the rest is in the tooltip)
-      text = ("Step 1 of 2: the server is gathering every auction for you… %d:%02d · this part takes up to a minute, it's running")
+      text = ("Step 1 of 2: the server is gathering every auction for you… %d:%02d · this can take a few minutes, it's running")
         :format(math.floor(took / 60), took % 60)
     elseif yielding() then
       text = "Updating prices… paused while you buy, post or cancel"
@@ -657,10 +820,7 @@ local function makePanel(parent)
   -- the countdown on the button and the progress bar, and a fresh update every 30 minutes while the auction house
   -- is open (this only runs while the bar, and so the auction house, is shown)
   local acc = 0
-  f:SetScript("OnUpdate", function(_, dt)
-    acc = acc + dt
-    if acc < (scan and 0.2 or 1) then return end
-    acc = 0
+  local function tick()
     if ns.dropStalled then ns.dropStalled() end
     refreshPanel()
     if db.auto ~= false and not scan and house and not asking then
@@ -673,6 +833,13 @@ local function makePanel(parent)
         end
       end
     end
+  end
+  f:SetScript("OnUpdate", function(_, dt)
+    acc = acc + dt
+    if acc < (scan and 0.2 or 1) then return end
+    acc = 0
+    -- an error here would repeat every second: it is noted once (with a count) instead
+    guard("price bar", tick)
   end)
   return f
 end
@@ -764,6 +931,7 @@ local function addonVersion()
   local v = get and get(ADDON, "Version")
   return (v and not v:find("@")) and v or "dev"
 end
+ns.addonVersion = addonVersion
 
 -- Turns the variants into saved rows (a slice per frame), then stores the scan and the tooltip prices.
 local function topUnlinked(unlinked)
@@ -804,25 +972,86 @@ local function zip(packed)
 end
 
 local function compactScan(sc)
+  sc.lazy, sc.dealsPacked = nil, nil   -- an older scan is never read again by the addon, only uploaded
   if not sc.rows then return end
   local packed, n = packRows(sc.rows)
   local z = zip(packed)
-  if z then sc.z, sc.zm = z, "zlib-b64" else sc.packed = packed end
+  if z then sc.z, sc.zm, sc.packed = z, "zlib-b64", nil else sc.packed, sc.z, sc.zm = packed, nil, nil end
   sc.nrows = n
   sc.rows, sc.deals, sc.linkSamples = nil, nil, nil
 end
 ns.compactScan = compactScan
 
+-- The newest scan of a house this character isn't at is packed at logout too (sc.lazy = true, its rows as above, its
+-- below-vendor deals in sc.dealsPacked): every row kept as a table adds to the saved file's count of distinct values,
+-- which the game can only read up to a limit (about 262,000; one busy house's rows are about 55,000), and past it the
+-- whole file is lost. Read back the first time something asks for its rows (ns.scanRows), and at login for the
+-- houses of this character's realm and side.
+local function unzipText(sc)
+  if type(sc.z) == "string" and sc.zm == "zlib-b64" then
+    local E = C_EncodingUtil
+    local method = Enum and Enum.CompressionMethod and Enum.CompressionMethod.Zlib
+    if not (E and method and E.DecompressString and E.DecodeBase64) then return nil end
+    local fine, text = pcall(function() return E.DecompressString(E.DecodeBase64(sc.z), method) end)
+    return fine and type(text) == "string" and text or nil
+  end
+  return type(sc.packed) == "string" and sc.packed or nil
+end
+
+local function unpackRows(text)
+  local rows = {}
+  for line in text:gmatch("[^\n]+") do
+    local k, v = line:match("^([^=]+)=(.*)$")
+    if k then rows[k] = v end
+  end
+  return rows
+end
+
+-- A scan's rows table ({ ["id:suffix"] = row text }), read back first when it was packed at logout; nil for an older
+-- (packed) scan or one whose text can't be read.
+function ns.scanRows(sc)
+  if type(sc) ~= "table" then return nil end
+  if sc.rows then return sc.rows end
+  if not sc.lazy then return nil end
+  local text = unzipText(sc)
+  if not text then
+    if not sc.unreadable then sc.unreadable = true; noteError("saved scan", "a packed scan couldn't be read back") end
+    return nil
+  end
+  sc.rows = unpackRows(text)
+  sc.deals = type(sc.dealsPacked) == "string" and unpackRows(sc.dealsPacked) or {}
+  return sc.rows
+end
+
+local function packAway(sc)
+  if not sc.rows then return end
+  if not (sc.lazy and (sc.z or sc.packed)) then
+    local packed, n = packRows(sc.rows)
+    local z = zip(packed)
+    if z then sc.z, sc.zm, sc.packed = z, "zlib-b64", nil else sc.packed, sc.z, sc.zm = packed, nil, nil end
+    sc.nrows = n
+    sc.dealsPacked = sc.deals and next(sc.deals) and (packRows(sc.deals)) or nil
+  end
+  sc.rows, sc.deals, sc.lazy = nil, nil, true
+end
+ns.packAway = packAway
+
+-- A scan packed at logout and read back: saved as a table again (the house is this character's).
+local function keepAsTable(sc)
+  if sc.lazy and ns.scanRows(sc) then sc.z, sc.zm, sc.packed, sc.dealsPacked, sc.lazy = nil, nil, nil, nil, nil end
+end
+
 -- The same over two frames (sorting and joining 20,000 rows, then compressing them: each takes a good part of a
 -- frame, together they are a visible hitch), then done().
 local function compactScanSoon(sc, done)
-  if not sc.rows then done(); return end
+  if not sc.rows then sc.lazy, sc.dealsPacked = nil, nil; done(); return end
   local rows = sc.rows
   local packed, n = packRows(rows)
   C_Timer.After(0, function()
     if sc.rows == rows then   -- not packed by anything else meanwhile
       local z = zip(packed)
-      if z then sc.z, sc.zm = z, "zlib-b64" else sc.packed = packed end
+      if z then sc.z, sc.zm, sc.packed = z, "zlib-b64", nil else sc.packed, sc.z, sc.zm = packed, nil, nil end
+      sc.lazy, sc.dealsPacked = nil, nil
       sc.nrows = n
       sc.rows, sc.deals, sc.linkSamples = nil, nil, nil
     end
@@ -940,7 +1169,51 @@ function ns.droppedText()
 end
 function ns.noteUnsaved(sc, finished) unsavedScans[#unsavedScans + 1] = { scan = sc, finished = finished } end
 
-local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
+-- A step of the scan on a later frame, protected: an error is noted (the error ledger) and kept on the scan, so the
+-- stall watchdog can say what stopped it.
+local function later(secs, fn)
+  C_Timer.After(secs, function()
+    local okRun, err = pcall(fn)
+    if not okRun then
+      noteError("full scan", err)
+      if scan then scan.err = errText(err) end
+    end
+  end)
+end
+
+-- Too many auctions that couldn't be read (no item, no count, or a read that threw): the scan is not saved, the
+-- prices stay as they were, and the bar and /eah status say why. Returns true when it refused.
+local function refuseUnreadable(h, total, unreadable)
+  local bad = (unreadable or 0) + ((scan and scan.badRows) or 0)
+  if bad <= math.max(UNREADABLE_MIN, total * UNREADABLE_SHARE) then return false end
+  local auto = scan and scan.auto
+  scan = nil
+  h.why = "unreadable"
+  logScan(h, ("not saved: %s of %s auctions unreadable"):format(num(bad), num(total)))
+  bump("refused")
+  noteError("full scan", ("%d of %d auctions unreadable; not saved"):format(bad, total))
+  setStatus("Couldn't read too many auctions. Prices were left as they were.", ns.T.bad)
+  if not auto then say(("the full scan couldn't read %s of %s auctions, so it wasn't saved; prices were left as they were."):format(num(bad), num(total))) end
+  refreshPanel()
+  return true
+end
+ns.refuseUnreadable = refuseUnreadable
+
+-- The 10th-percentile price per unit over every version of an item (the day's market value): one version's own, else
+-- worked out over all their units.
+local function itemP10(it)
+  if not it.vs[2] then return it.p10 end
+  local units, counts = {}, {}
+  for _, v in ipairs(it.vs) do
+    for k = 1, #v.units do units[#units + 1] = v.units[k]; counts[#counts + 1] = v.counts[k] end
+  end
+  local _, p10 = summarize({ units = units, counts = counts })
+  return p10
+end
+
+local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
+  extra = extra or {}
+  if refuseUnreadable(h, total, extra.unreadable) then return end
   local list = {}
   for key in pairs(vars) do list[#list + 1] = key end
   local rows, items = {}, {}
@@ -965,10 +1238,11 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
       if okDeal and d then deals[key] = d end
     end
     local it = items[v.id]
-    if not it then it = { nil, 0, 0 }; items[v.id] = it end
+    if not it then it = { nil, 0, 0, vs = {} }; items[v.id] = it end
     if low and (not it[1] or low < it[1]) then it[1] = low end
     it[2] = it[2] + v.qty
     it[3] = it[3] + v.n
+    if p10 then it.vs[#it.vs + 1] = v; it.p10 = p10 end
   end
   local mine = scan
 
@@ -1001,14 +1275,14 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
     local keep = newestPerHouse(db.scans)
     for _, old in ipairs(db.scans) do
       if not keep[old] and old.rows then
-        compactScanSoon(old, function() C_Timer.After(0, function() trim(sc) end) end)
+        compactScanSoon(old, function() later(0, function() trim(sc) end) end)
         return
       end
     end
     local _, forRoom = trimScans(db.scans, GetServerTime())
     ns.noteDropped(forRoom, GetServerTime())
     ns.noteUnsaved(sc, GetServerTime())
-    C_Timer.After(0, tell)
+    later(0, tell)
   end
   -- 1. the tooltip prices, the day lows and the scan itself
   local function store()
@@ -1020,6 +1294,10 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
     for id, it in pairs(items) do
       h.items[id] = { it[1], it[2], it[3], now }
       if it[1] then noteDay(h, id, it[1], day) end
+      if it.p10 then
+        local okP, p10 = pcall(itemP10, it)
+        if okP then noteMkt(h, id, p10, day) end
+      end
       if noteQty and it[2] then noteQty(h, id, it[2], day) end
     end
     if ns.market then pcall(ns.market.prune, h, day); pcall(ns.market.forget) end
@@ -1027,6 +1305,11 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
     h.ench, h.enchanted = ench, enchanted
     logScan(h, scan.aborted and "done (AH closed; item details skipped)" or "done")
     pruneDays(h)
+    pruneSeries(h.mkt)
+    bump("done")
+    if scan.late then bump("late") end
+    if (extra.unreadable or 0) > 0 then bump("unreadableRows", extra.unreadable) end
+    if (extra.grew or 0) > 0 then bump("grew") end
     local build = select(2, GetBuildInfo())
     -- never an empty realm when any source names it; when none does, the scan is marked and put right at a login
     local realm, realmID, realmNorm = readRealm()
@@ -1050,10 +1333,13 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
       rows = rows,
       deals = deals,                      -- auctions under vendor price, or the cheapest ones of items not loaded
       badRows = badRows > 0 and badRows or nil, -- auctions or items skipped because they couldn't be read
+      unreadable = (extra.unreadable or 0) > 0 and extra.unreadable or nil, -- auctions without an item or count
+      grew = (extra.grew or 0) > 0 and extra.grew or nil, -- auctions the list gained after it first arrived
+      late = scan.late or nil,            -- the list came after the wait for it was over
     }
     table.insert(db.scans, sc)
     if not realm and not realmID then realmUnfixed = realmUnfixed + 1 end
-    C_Timer.After(0, function() trim(sc) end)
+    later(0, function() trim(sc) end)
   end
 
   local function step()
@@ -1070,8 +1356,8 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked)
       if t0 and k % 8 == 0 and clock() - t0 >= SLICE_MS then break end
     end
     i = k
-    if i <= #list then C_Timer.After(0, step); return end
-    C_Timer.After(0, store)
+    if i <= #list then later(0, step); return end
+    later(0, store)
   end
   step()
 end
@@ -1115,10 +1401,12 @@ local function addOne(vars, id, count, buyout, minBid, bid, link, left)
   if suffix ~= 0 and name and not v.name then v.name = name end
   v.qty = v.qty + count
   v.n = v.n + 1
-  if buyout and buyout > 0 then
-    v.units[#v.units + 1] = math.floor(buyout / count)
+  -- a price per unit under 1 copper (a buyout smaller than the stack) is unknown, never a price of 0
+  local each = buyout and buyout > 0 and price(math.floor(buyout / count))
+  if each then
+    v.units[#v.units + 1] = each
     v.counts[#v.counts + 1] = count
-  else
+  elseif not (buyout and buyout > 0) then
     v.bidOnly = v.bidOnly + 1
   end
   if bid and bid > 0 then v.withBids = v.withBids + 1 end
@@ -1128,13 +1416,10 @@ local function addOne(vars, id, count, buyout, minBid, bid, link, left)
     local e = v.ench[ench] or { nil, 0 }
     v.ench[ench] = e
     e[2] = e[2] + count
-    local each = buyout and buyout > 0 and math.floor(buyout / count)
     if each and (not e[1] or each < e[1]) then e[1] = each end
   end
-  if minBid and minBid > 0 then
-    local mb = math.floor(minBid / count)
-    if not v.minBid or mb < v.minBid then v.minBid = mb end
-  end
+  local mb = minBid and minBid > 0 and price(math.floor(minBid / count))
+  if mb and (not v.minBid or mb < v.minBid) then v.minBid = mb end
   local band = left and v.tl[left + 1]
   if band then v.tl[left + 1] = band + 1 end
 end
@@ -1151,12 +1436,13 @@ local RETRY_WAITS = { 2, 3, 5 }   -- seconds before each re-read of auctions who
 -- three times for the link before counting as suffix 0 (their plain version).
 -- Once the list has arrived the update always finishes: when the auction house closes, the retries are skipped and
 -- the auctions still without a link count from the numbers kept, so nothing more is needed from the auction house.
-local function processList(total, first, read)
+local function processList(total, first, read, count)
   local mine = scan
   if total <= 0 then
     -- an empty answer (refused or not loaded): never let it wipe the saved prices
     scan = nil
     if house then getHouse(house).why = "empty"; logScan(getHouse(house), "empty list") end
+    bump("empty")
     setStatus("The server sent an empty list. Prices were left as they were.", ns.T.bad)
     if not mine.auto then say("the server sent an empty auction list; prices were left as they were.") end
     refreshPanel()
@@ -1182,11 +1468,14 @@ local function processList(total, first, read)
   local function gone() return scan ~= mine end        -- finished, or thrown away
   local function closed() return mine.aborted end      -- the auction house closed after the list arrived
 
+  -- read position, auctions lost to the AH closing, unreadable ones, and how much the list grew after it arrived
+  local nextIdx, lost, unreadable, grew = 1, 0, 0, 0
+
   -- every auction without a link counts under its plain version (suffix 0), from the numbers kept at the first read
   local rounds = {}
   -- A slice per frame: there can be 80,000 of them, and closing the auction house lands here at once.
   local function finish(missing)
-    local i = 1
+    local i, noLinkN = 1, 0
     local function step()
       if gone() then return end
       mine.beat = GetTime()
@@ -1195,35 +1484,55 @@ local function processList(total, first, read)
       local j = i
       while j <= stop do
         local r = missing[j]
-        addAuction(vars, r[2], r[3], r[4], r[5], r[6], nil, r[7])
-        unlinked[r[2]] = (unlinked[r[2]] or 0) + 1
+        if r[2] then
+          addAuction(vars, r[2], r[3], r[4], r[5], r[6], nil, r[7])
+          unlinked[r[2]] = (unlinked[r[2]] or 0) + 1
+          noLinkN = noLinkN + 1
+        else
+          unreadable = unreadable + 1
+        end
         j = j + 1
         if t0 and j % 32 == 0 and clock() - t0 >= SLICE_MS then break end
       end
       i = j
-      if i <= #missing then C_Timer.After(0, step); return end
-      finishScan(h, vars, total, #missing, rounds, unlinked)
+      if i <= #missing then later(0, step); return end
+      finishScan(h, vars, total, noLinkN, rounds, unlinked, { unreadable = unreadable, grew = grew })
     end
     step()
   end
 
   -- The first read, first..first+total-1. An auction without a link is kept as { index, id, count, buyout, minBid,
   -- bid, time left }. Should the auction house close before every auction is read and the list go with it, the
-  -- update is thrown away (half a scan would drop the prices of everything not read).
-  local function firstPass(done)
-    local i, missing, lost = 1, {}, 0
+  -- update is thrown away (half a scan would drop the prices of everything not read). An auction without an item or
+  -- a count while the list is still there is unreadable: counted, and too many of them stop the scan being saved
+  -- (finishScan). When the end is reached, the list's length is asked again: should it have grown meanwhile (it may
+  -- come in batches), the new auctions are read too, and how many is kept with the scan.
+  local function grown()
+    if closed() or not count then return false end
+    local okN, n = pcall(count)
+    n = okN and numOnly(n) or nil
+    if n and n > total then
+      grew = grew + (n - total)
+      total = n
+      scan.total = n
+      return true
+    end
+    return false
+  end
+  local function readNew(done)
+    local missing = {}
     local function step()
       if gone() then return end
       mine.beat = GetTime()
       if not closed() and yielding() then
-        C_Timer.After(0.25, step)
+        later(0.25, step)
         return
       end
       if load and not closed() then pump() end
-      local stop = math.min(i + BATCH - 1, total)
+      local stop = math.min(nextIdx + BATCH - 1, total)
       -- with the auction house closed the list may go any moment: then as many as ever, whatever the frame takes
       local t0 = clock and not closed() and clock()
-      local j = i
+      local j = nextIdx
       while j <= stop do
         local k = first + j - 1
         local count, buyout, id, minBid, bid, link, left = read(k)
@@ -1236,6 +1545,10 @@ local function processList(total, first, read)
           end
         elseif closed() then
           lost = lost + 1
+        else
+          -- no item or count yet: read again with the auctions waiting for their link (an item not loaded yet may
+          -- answer later); still nothing by the end, and it counts as unreadable
+          missing[#missing + 1] = { k }
         end
         j = j + 1
         if t0 and j % 32 == 0 and clock() - t0 >= READ_MS then break end
@@ -1245,15 +1558,17 @@ local function processList(total, first, read)
         scan = nil
         h.why = "closed"
         logScan(h, "AH closed while reading")
+        bump("closed")
         if not mine.auto then say("the full scan stopped because the auction house closed; prices were left as they were.") end
         return
       end
-      i = stop + 1
+      nextIdx = stop + 1
       scan.done = math.min(stop, total)
-      if i > total then done(missing) else C_Timer.After(0, step) end
+      if nextIdx <= total or grown() then later(0, step) else done(missing) end
     end
     step()
   end
+  local function firstPass(done) readNew(done) end
 
   -- A re-read of the auctions still without a link; the auction house closing ends it at once with the rest unread.
   local function retry(missing, done)
@@ -1267,7 +1582,7 @@ local function processList(total, first, read)
         return
       end
       if yielding() then
-        C_Timer.After(0.25, step)
+        later(0.25, step)
         return
       end
       if load then pump() end
@@ -1277,17 +1592,22 @@ local function processList(total, first, read)
       while j <= stop do
         local r = missing[j]
         local count, buyout, id, minBid, bid, link, left = read(r[1])
-        if link and id == r[2] and count and count > 0 then
+        local readable = id and count and count > 0
+        if readable and link and (r[2] == nil or id == r[2]) then
           addAuction(vars, id, count, buyout, minBid, bid, link, left)
         else
+          if readable and r[2] == nil then
+            -- unreadable at first, readable now: kept like any auction waiting for its link
+            r[2], r[3], r[4], r[5], r[6], r[7] = id, count, buyout, minBid, bid, left
+          end
           still[#still + 1] = r
-          ask(r[2])
+          if r[2] then ask(r[2]) end
         end
         j = j + 1
         if t0 and j % 32 == 0 and clock() - t0 >= READ_MS then break end
       end
       i = j
-      if i > #missing then done(still) else C_Timer.After(0, step) end
+      if i > #missing then done(still) else later(0, step) end
     end
     step()
   end
@@ -1295,7 +1615,18 @@ local function processList(total, first, read)
   local round = 0
   local function after(missing)
     rounds[#rounds + 1] = #missing
-    if #missing == 0 or round >= #RETRY_WAITS or closed() then finish(missing); return end
+    if #missing == 0 or round >= #RETRY_WAITS or closed() then
+      -- one last look at the list's length: auctions it gained during the retries are read before it ends
+      if grown() then
+        readNew(function(more)
+          for _, r in ipairs(more) do missing[#missing + 1] = r end
+          finish(missing)
+        end)
+        return
+      end
+      finish(missing)
+      return
+    end
     round = round + 1
     local function drain()
       if gone() then return end
@@ -1303,7 +1634,7 @@ local function processList(total, first, read)
       if closed() then finish(missing); return end
       if load and qi <= #queue then
         if not yielding() then pump() end
-        C_Timer.After(0, drain)
+        later(0, drain)
         return
       end
       requested, queue, qi = {}, {}, 1   -- ask again next round: some loads fail or get dropped
@@ -1315,7 +1646,7 @@ local function processList(total, first, read)
         if closed() then finish(missing) else retry(missing, after) end
       end
       mine.wake = wake
-      C_Timer.After(RETRY_WAITS[round], wake)
+      later(RETRY_WAITS[round], wake)
     end
     drain()
   end
@@ -1325,13 +1656,20 @@ end
 -- A running update that has made no progress for STALL_AFTER seconds (an error stopped it): let it go, so the next
 -- update can start instead of waiting for a /reload. The prices stay as they were.
 local STALL_AFTER = 120
+-- A request whose wait ran out, or that the auction house closing cut off: its list is still taken if it comes
+-- (same house, within LATE_FOR of the request).
+local lateScan
+
 local function dropStalled()
   if not scan or not scan.reading or GetTime() - (scan.beat or GetTime()) < STALL_AFTER then return false end
+  local err = scan.err
   scan = nil
+  bump("stalled")
+  noteError("full scan", "stopped (no progress)" .. (err and (": " .. err) or ""))
   if house then
     local h = getHouse(house)
     h.why = "stalled"
-    logScan(h, "stopped (no progress)")
+    logScan(h, "stopped (no progress)" .. (err and (": " .. err) or ""))
   end
   return true
 end
@@ -1349,8 +1687,9 @@ function startScan(auto)
     return
   end
   local kind = apiKind()
+  lateScan = nil
   if kind == "modern" then
-    scan = { started = time(), mode = "replicate", side = houseSide, at = GetServerTime(), auto = auto }
+    scan = { started = time(), mode = "replicate", side = houseSide, at = GetServerTime(), auto = auto, house = house }
     C_AuctionHouse.ReplicateItems()
   elseif kind == "classic" then
     local _, canAll = CanSendAuctionQuery()
@@ -1359,7 +1698,7 @@ function startScan(auto)
       if not auto then say("the server doesn't allow a price update right now; try again in a minute.") end
       return
     end
-    scan = { started = time(), mode = "getall", side = houseSide, at = GetServerTime(), auto = auto }
+    scan = { started = time(), mode = "getall", side = houseSide, at = GetServerTime(), auto = auto, house = house }
     QueryAuctionItems("", nil, nil, 0, nil, nil, true, false, nil)
   else
     if not auto then say("this client has no auction house API I know. Type /eah status and send that to EverlookDB.") end
@@ -1374,6 +1713,9 @@ function startScan(auto)
       scan = nil
       h.why = "noanswer"
       logScan(h, "no answer")
+      bump("noanswer")
+      -- the list may still come: taken for this house until LATE_FOR after the request (REPLICATE_ITEM_LIST_UPDATE)
+      lateScan = mine
       setStatus("No answer from the server. Prices were left as they were.", ns.T.bad)
       if not mine.auto then say("the server didn't send the auction list (it may limit full scans). Try again later.") end
       refreshPanel()
@@ -1394,15 +1736,15 @@ local function captureBrowse()
   for _, r in ipairs(results) do
     local key = r.itemKey
     local id = key and ok(key.itemID)
-    local price, qty = ok(r.minPrice), ok(r.totalQuantity)
-    if id and price and price > 0 then
+    local each, qty = price(r.minPrice), numOnly(r.totalQuantity)
+    if id and each then
       local s = seen[id]
       -- one item can show as several rows (random suffixes): keep its lowest price and add up the quantities
       if not s then
-        s = { price, qty or 0 }
+        s = { each, qty or 0 }
         seen[id] = s
       else
-        if price < s[1] then s[1] = price end
+        if each < s[1] then s[1] = each end
         s[2] = s[2] + (qty or 0)
       end
     end
@@ -1420,8 +1762,9 @@ function ns.noteLivePrice(id, rows)
   if scan or not house or not id or type(rows) ~= "table" then return end
   local low, qty = nil, 0
   for _, r in ipairs(rows) do
-    if r.unit and r.unit > 0 and (not low or r.unit < low) then low = r.unit end
-    qty = qty + (r.qty or 0)
+    local each = type(r) == "table" and price(r.unit)
+    if each and (not low or each < low) then low = each end
+    if type(r) == "table" and type(r.qty) == "number" then qty = qty + r.qty end
   end
   if not low then return end   -- nothing up with a buyout: keep the last known price
   local h = getHouse(house)
@@ -1581,10 +1924,14 @@ local function auctionLines(t, id, tooltip)
       for _, p in pairs(d) do list[#list + 1] = p end
       table.sort(list)
       if #list > 0 then
-        -- one price per line, so every price sits in the right-hand column
-        local low, med = list[1], list[math.floor((#list + 1) / 2)]
+        -- one price per line, so every price sits in the right-hand column. The low is the real lowest; the median is
+        -- of the days' market values (ns.marketDays), so one cheap listing every day doesn't drag it down.
+        local m = {}
+        for _, p in pairs(ns.marketDays(id, side) or d) do m[#m + 1] = p end
+        table.sort(m)
+        local low, med = list[1], m[math.floor((#m + 1) / 2)]
         t:Detail(HISTORY_DAYS .. "d low" .. suffix, Tip.Money(each(low)))
-        if #list > 2 then t:Detail(HISTORY_DAYS .. "d median" .. suffix, Tip.Money(each(med))) end
+        if #m > 2 and med then t:Detail(HISTORY_DAYS .. "d median" .. suffix, Tip.Money(each(med))) end
       end
     end
   end
@@ -2062,26 +2409,208 @@ ns.repairRealms = repairRealms
 
 local events = {}
 
--- the realm is surely known by the time the character is in the world: put old scans right then
-function events.PLAYER_LOGIN() repairRealms() end
-function events.PLAYER_ENTERING_WORLD() repairRealms() end
+-- Whether a scan is of an auction house this character uses: its realm and side, or the neutral one. nil while the
+-- realm isn't known at all (then nothing is packed or read back on a guess).
+local function isHere(sc)
+  local realm, realmID = readRealm()
+  if not realm and not realmID then return nil end
+  if not ((realm and sc.realm == realm) or (realmID and sc.realmID == realmID)) then return false end
+  local faction = ok(UnitFactionGroup and UnitFactionGroup("player"))
+  return sc.side == "Neutral" or sc.side == faction or faction == nil
+end
 
-function events.ADDON_LOADED(name)
-  if name ~= ADDON then return end
-  EverlookAuctionsDB = EverlookAuctionsDB or {}
-  db = EverlookAuctionsDB
-  db.version = VERSION
-  db.houses = db.houses or {}
-  db.scans = db.scans or {}
-  -- day lows older than 30 days go at every load too: with automatic updates off they would otherwise pile up from
-  -- searches alone (they used to be cut only when a full scan finished)
-  for _, h in pairs(db.houses) do
-    h.items, h.days = h.items or {}, h.days or {}
-    pruneDays(h)
-    -- v0.10.0-v0.12.0 divided an item's live price by how many were up (39s with 19 up became 2s 5c) and saved that as
-    -- the item's price and day low. Once: drop search-saved prices and day lows since then for items that don't stack
-    -- (those are never commodities, so they're the ones affected); the next update puts the real ones back.
-    if not db.fixedLiveUnit2 then
+-- At login: the newest scans of this character's houses as tables again, for everything that reads them.
+local unpackedHere = false
+local function unpackHere()
+  local realm, realmID = readRealm()
+  if unpackedHere or not db or (not realm and not realmID) then return end
+  unpackedHere = true
+  local keep = newestPerHouse(db.scans)
+  for _, sc in ipairs(db.scans) do
+    if keep[sc] and sc.lazy and isHere(sc) then ns.scanRows(sc) end
+  end
+  -- the market values of the houses tooltips read, now rather than at the first tooltip
+  for _, key in ipairs({ factionKey(), realmKey() .. "-Neutral" }) do
+    if type(db.houses[key]) == "table" then mktOf(db.houses[key]) end
+  end
+end
+
+-- At logout (and /reload), just before the game writes the file: the newest scans of other houses are packed, this
+-- character's are tables, and every house's market values are packed into their text.
+local function beforeSave()
+  if not db then return end
+  local keep = newestPerHouse(db.scans)
+  for _, sc in ipairs(db.scans) do
+    local here = keep[sc] and isHere(sc)
+    if here == true then guard("logout: scans", keepAsTable, sc)
+    elseif here == false then guard("logout: scans", packAway, sc) end
+  end
+  for key, h in pairs(db.houses) do
+    if type(h) == "table" and type(h.mkt) == "table" then
+      guard("logout: " .. key, function()
+        pruneSeries(h.mkt)
+        local text = packSeries(h.mkt)
+        h.mktp, h.mkt = text ~= "" and text or nil, nil
+      end)
+    end
+  end
+end
+ns.beforeSave = beforeSave
+
+-- the realm is surely known by the time the character is in the world: put old scans right then
+function events.PLAYER_LOGIN() repairRealms(); guard("login: scans", unpackHere) end
+function events.PLAYER_ENTERING_WORLD() repairRealms(); guard("login: scans", unpackHere) end
+function events.PLAYER_LOGOUT() beforeSave() end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Loading the saved data. The file is checked before use, a part at a time: a part that isn't what it must be (a hand
+-- edit, a half-written file, a bug in an older version) is reset or dropped on its own, noted in the error ledger with
+-- what it was, and everything else loads as usual. Each step runs on its own guard, so one that fails never stops the
+-- next (tooltips, the realm repair, the health record).
+
+local function isTable(v) return type(v) == "table" end
+
+-- Reset when it isn't a table: "what" is noted. Returns the (new) table.
+local function tableAt(t, key, what)
+  local v = t[key]
+  if isTable(v) then return v end
+  if v ~= nil then noteError("saved data", what .. " was unreadable and was reset"); bump("resets") end
+  t[key] = {}
+  return t[key]
+end
+
+-- One day series ({ [itemID] = { [day] = price } }): drops what isn't one. Returns how many entries went.
+local function checkSeries(t)
+  local bad = 0
+  for id, d in pairs(t) do
+    if type(id) ~= "number" or not isTable(d) then
+      t[id] = nil
+      bad = bad + 1
+    else
+      for day, p in pairs(d) do
+        if type(day) ~= "number" or not price(p) then d[day] = nil; bad = bad + 1 end
+      end
+      if next(d) == nil then t[id] = nil end
+    end
+  end
+  return bad
+end
+
+local function checkHouse(key, h)
+  local items = tableAt(h, "items", key .. " prices")
+  local days = tableAt(h, "days", key .. " day lows")
+  local bad = 0
+  for id, v in pairs(items) do
+    -- { lowest price or nil (bids only), quantity, auctions, time }: a price of 0 or less, or a time that isn't a
+    -- number, makes the entry unusable
+    if type(id) ~= "number" or not isTable(v) or (v[1] ~= nil and not price(v[1]))
+        or (v[4] ~= nil and type(v[4]) ~= "number") or (v[2] ~= nil and type(v[2]) ~= "number") then
+      items[id] = nil
+      bad = bad + 1
+    end
+  end
+  bad = bad + checkSeries(days)
+  if h.mkt ~= nil then
+    if isTable(h.mkt) then bad = bad + checkSeries(h.mkt) else h.mkt = nil; bad = bad + 1 end
+  end
+  if h.mktp ~= nil and type(h.mktp) ~= "string" then h.mktp = nil; bad = bad + 1 end
+  for _, k in ipairs({ "tried", "scanned", "took", "enchanted" }) do
+    if h[k] ~= nil and type(h[k]) ~= "number" then h[k] = nil; bad = bad + 1 end
+  end
+  if h.why ~= nil and type(h.why) ~= "string" then h.why = nil end
+  if h.log ~= nil then
+    if isTable(h.log) then
+      for i = #h.log, 1, -1 do
+        local e = h.log[i]
+        if not isTable(e) or type(e.how) ~= "string" or type(e.at) ~= "number" then table.remove(h.log, i); bad = bad + 1 end
+      end
+    else
+      h.log = nil
+      bad = bad + 1
+    end
+  end
+  if h.ench ~= nil then
+    if isTable(h.ench) then
+      for k, v in pairs(h.ench) do if type(v) ~= "string" then h.ench[k] = nil; bad = bad + 1 end end
+    else
+      h.ench = nil
+      bad = bad + 1
+    end
+  end
+  if h.qty ~= nil and not isTable(h.qty) then h.qty = nil; bad = bad + 1 end
+  if bad > 0 then
+    noteError("saved data", ("%s: %d unreadable entries dropped"):format(key, bad))
+    bump("resets")
+  end
+end
+
+local function checkScans()
+  local scans = tableAt(db, "scans", "the saved scans")
+  local kept, dropped, badRows = {}, 0, 0
+  for i = 1, #scans do
+    local sc = scans[i]
+    if isTable(sc) and type(sc.at) == "number" then
+      if sc.rows ~= nil and not isTable(sc.rows) then sc.rows = nil; badRows = badRows + 1 end
+      for k, v in pairs(sc.rows or {}) do
+        if type(k) ~= "string" or type(v) ~= "string" then sc.rows[k] = nil; badRows = badRows + 1 end
+      end
+      if sc.deals ~= nil and not isTable(sc.deals) then sc.deals = nil end
+      for _, f in ipairs({ "z", "packed", "dealsPacked" }) do
+        if sc[f] ~= nil and type(sc[f]) ~= "string" then sc[f] = nil; badRows = badRows + 1 end
+      end
+      kept[#kept + 1] = sc
+    else
+      dropped = dropped + 1
+    end
+  end
+  -- anything that isn't a plain list (holes, other keys) goes too
+  for k in pairs(scans) do
+    if type(k) ~= "number" or k < 1 or k > #scans or math.floor(k) ~= k then dropped = dropped + 1 end
+  end
+  if dropped > 0 or badRows > 0 then
+    db.scans = kept
+    noteError("saved data", ("scans: %d unreadable dropped, %d unreadable rows dropped"):format(dropped, badRows))
+    bump("resets")
+  end
+end
+
+-- The whole check: top-level tables, every house, every scan, the small lists the core reads.
+local function checkSaved()
+  local houses = tableAt(db, "houses", "the saved prices")
+  for key, h in pairs(houses) do
+    if type(key) ~= "string" or not isTable(h) then
+      houses[key] = nil
+      noteError("saved data", ("auction house %s was unreadable and was dropped"):format(tostring(key)))
+      bump("resets")
+    else
+      guard("load: " .. key, checkHouse, key, h)
+    end
+  end
+  guard("load: scans", checkScans)
+  if db.realms ~= nil and not isTable(db.realms) then db.realms = nil end
+  if db.tip ~= nil and not isTable(db.tip) then db.tip = nil; noteError("saved data", "tooltip settings were unreadable and were reset") end
+  if db.dropped ~= nil then
+    if isTable(db.dropped) then
+      for i = #db.dropped, 1, -1 do if type(db.dropped[i]) ~= "number" then table.remove(db.dropped, i) end end
+    else
+      db.dropped = nil
+    end
+  end
+  if db.counters ~= nil and not isTable(db.counters) then db.counters = nil end
+end
+ns.checkSaved = function() return checkSaved() end
+
+-- Steps from one layout of the saved data to the next, by the number they lead to. Each runs once (db.version says
+-- how far a file got); a step that fails is noted and tried again at the next load, and the steps after it wait.
+local MIGRATIONS = {
+  -- 3 (v0.47): the error ledger and the counters start; and the one-off repair of v0.10.0-v0.12.0's prices (once
+  -- db.fixedLiveUnit2, which every file of v0.13.0 and later already has).
+  [3] = function()
+    if db.fixedLiveUnit2 then return end
+    for _, h in pairs(db.houses) do
+      -- v0.10.0-v0.12.0 divided an item's live price by how many were up (39s with 19 up became 2s 5c) and saved that
+      -- as the item's price and day low. Dropped: search-saved prices and day lows since then for items that don't
+      -- stack (those are never commodities, so they're the ones affected); the next update puts the real ones back.
       for id, v in pairs(h.items) do
         if type(v) == "table" and v[3] == nil and (v[4] or 0) >= FIX_FROM * 86400 and (maxStackOf(id) or 1) == 1 then h.items[id] = nil end
       end
@@ -2092,6 +2621,42 @@ function events.ADDON_LOADED(name)
         end
       end
     end
+    -- the prices you posted at in those versions were the wrong suggestion too: forget them for items that don't stack
+    if type(db.sell) == "table" and type(db.sell.memory) == "table" then
+      for key, m in pairs(db.sell.memory) do
+        local id = tonumber(tostring(key):match("^(%d+)"))
+        if type(m) == "table" and (tonumber(m.at) or 0) >= FIX_MEMORY_FROM * 86400 and id and (maxStackOf(id) or 1) == 1 then db.sell.memory[key] = nil end
+      end
+    end
+    db.fixedLiveUnit2 = true
+  end,
+}
+ns.MIGRATIONS = MIGRATIONS
+
+local function migrate()
+  local from = tonumber(db.version) or 0
+  if from > VERSION then
+    -- saved by a newer version of the addon: kept as it is (the checks above made it safe to read)
+    noteError("saved data", ("saved by a newer version (layout %d, this one reads %d)"):format(from, VERSION))
+    db.version = VERSION
+    return
+  end
+  for v = math.max(from, 2) + 1, VERSION do
+    local step = MIGRATIONS[v]
+    if step then
+      local okStep, err = pcall(step)
+      if not okStep then noteError("saved data: step " .. v, err); return end
+    end
+    db.version = v
+  end
+  db.version = VERSION
+end
+
+local function loadHouses()
+  -- day lows older than 30 days go at every load too: with automatic updates off they would otherwise pile up from
+  -- searches alone (they used to be cut only when a full scan finished)
+  for key, h in pairs(db.houses) do
+    guard("load: " .. key, pruneDays, h)
     -- an update that was running when the UI reloaded or the game closed ended without a word: log it once
     if h.tried and (not h.scanned or h.scanned < h.tried) and not h.why then
       h.why = "reload"
@@ -2100,18 +2665,26 @@ function events.ADDON_LOADED(name)
       while #h.log > 20 do table.remove(h.log) end
     end
   end
-  -- the prices you posted at in those versions were the wrong suggestion too: forget them for items that don't stack
-  if not db.fixedLiveUnit2 and type(db.sell) == "table" and type(db.sell.memory) == "table" then
-    for key, m in pairs(db.sell.memory) do
-      local id = tonumber(tostring(key):match("^(%d+)"))
-      if type(m) == "table" and (m.at or 0) >= FIX_MEMORY_FROM * 86400 and id and (maxStackOf(id) or 1) == 1 then db.sell.memory[key] = nil end
-    end
+end
+
+function events.ADDON_LOADED(name)
+  if name ~= ADDON then return end
+  if type(EverlookAuctionsDB) ~= "table" then
+    if EverlookAuctionsDB ~= nil then noteError("saved data", "the saved data was unreadable and was reset") end
+    EverlookAuctionsDB = {}
   end
-  db.fixedLiveUnit2 = true
+  db = EverlookAuctionsDB
+  if type(db.errors) ~= "table" then db.errors = nil end
+  -- errors from before the saved data was there
+  for _, e in ipairs(early) do noteError(e[1], e[2]) end
+  early = {}
+  guard("load: check", checkSaved)
+  guard("load: migrate", migrate)
+  guard("load: houses", loadHouses)
   -- what the game gives us on this build, for EverlookDB.com's canary (Health.lua); a failing test never stops loading
-  if ns.HealthCheck then pcall(ns.HealthCheck, db, addonVersion()) end
-  repairRealms()
-  hookTooltips()
+  if ns.HealthCheck then guard("load: health", ns.HealthCheck, db, addonVersion()) end
+  guard("load: realm", repairRealms)
+  guard("load: tooltips", hookTooltips)
 end
 
 function events.AUCTION_HOUSE_SHOW() onShow() end
@@ -2123,13 +2696,15 @@ function events.AUCTION_HOUSE_CLOSED()
       scan.aborted = true
       if scan.wake then scan.wake() end
     else
-      -- nothing answered yet: the request goes unused, so the wait for the next one is given back
+      -- nothing answered yet. The server counts the request against its 15 minutes all the same (asking again
+      -- sooner is ignored), so the wait stays; should the list still come on a later visit, it is taken.
+      lateScan = scan
       scan = nil
+      bump("closed")
       if house then
         local h = getHouse(house)
         h.why = "closed"
         logScan(h, "AH closed while waiting")
-        h.tried = nil
       end
     end
   end
@@ -2137,18 +2712,36 @@ function events.AUCTION_HOUSE_CLOSED()
   awaiting = 0
 end
 
+-- The list of a request that is no longer waited for (lateScan), arriving at the same house in time: taken up again.
+local function resumeLate(mode)
+  local l = lateScan
+  -- (the full scan only: the old API's list event also answers every normal search)
+  if scan or not l or mode ~= "replicate" or l.mode ~= mode or not house or l.house ~= house or time() - l.started > LATE_FOR then return false end
+  lateScan = nil
+  scan = l
+  l.late, l.aborted, l.reading = true, nil, nil
+  getHouse(house).why = nil
+  return true
+end
+
+local function readModernCount()
+  return C_AuctionHouse.GetNumReplicateItems()
+end
+
 function events.REPLICATE_ITEM_LIST_UPDATE()
+  if not scan then resumeLate("replicate") end
   if not scan or scan.mode ~= "replicate" or scan.reading then return end
   scan.reading, scan.beat = true, GetTime()
-  local total = C_AuctionHouse.GetNumReplicateItems() or 0
-  processList(total, 0, readModern)   -- the replicate list counts from 0
+  local total = numOnly(C_AuctionHouse.GetNumReplicateItems()) or 0
+  processList(total, 0, readModern, readModernCount)   -- the replicate list counts from 0
 end
 
 function events.AUCTION_ITEM_LIST_UPDATE()
+  if not scan then resumeLate("getall") end
   if not scan or scan.mode ~= "getall" or scan.reading then return end
   scan.reading, scan.beat = true, GetTime()
   local _, total = GetNumAuctionItems("list")
-  processList(total or 0, 1, readClassic)
+  processList(numOnly(total) or 0, 1, readClassic, function() return select(2, GetNumAuctionItems("list")) end)
 end
 
 function events.AUCTION_HOUSE_THROTTLED_MESSAGE_SENT() awaiting = awaiting + 1; sentAt = GetTime() end
@@ -2162,7 +2755,11 @@ function events.AUCTION_HOUSE_BROWSE_RESULTS_ADDED() captureBrowse() end
 
 local frame = CreateFrame("Frame")
 for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end  -- some events exist only on one API
-frame:SetScript("OnEvent", function(_, e, ...) events[e](...) end)
+-- each event on its own guard: an error in one is noted (the error ledger) and never stops the next
+frame:SetScript("OnEvent", function(_, e, ...)
+  local fn = events[e]
+  if fn then guard(e, fn, ...) end
+end)
 
 local showStatus   -- /eah status (below)
 
@@ -2190,6 +2787,19 @@ function ns.debugReport()
       math.floor((GetServerTime() - oldest) / 60)))
   end
   print(("  test mode (/eah test, reload after every full scan): %s"):format(db.reloadAfterScan and "on" or "off"))
+  local c = type(db.counters) == "table" and db.counters or {}
+  local names = {}
+  for k in pairs(c) do names[#names + 1] = k end
+  table.sort(names)
+  local parts = {}
+  for _, k in ipairs(names) do parts[#parts + 1] = k .. " " .. tostring(c[k]) end
+  print("  full scan counters: " .. (#parts > 0 and table.concat(parts, ", ") or "none yet"))
+  local errs = recentErrors()
+  print(("  caught problems, last %d days: %d"):format(ERR_DAYS, #errs))
+  for i = 1, math.min(10, #errs) do
+    local e = errs[i]
+    print(("    %s: %s (%dx, %s)"):format(plain(e.where), plain(e.msg), tonumber(e.n) or 1, ago(e.last)))
+  end
   print(("  AuctionHouseFrame %s, mode %s, tab %s"):format(ah and (ah:IsShown() and "shown" or "hidden") or "missing",
     tostring(ah and ah.GetDisplayMode and select(2, pcall(ah.GetDisplayMode, ah))), tostring(ah and ah.selectedTab)))
   for _, name in ipairs({ "EverlookAuctionsBar", "EverlookAuctionsSelling", "EverlookAuctionsShopping", "EverlookAuctionsQueryResults",
@@ -2304,6 +2914,13 @@ function ns.statusLines()
     local dropped = ns.droppedText()
     if dropped then out[#out + 1] = dropped end
   end
+  -- problems the addon caught and got past (the error ledger): how many, and the newest; /eah debug lists them all
+  local errs = recentErrors()
+  if #errs > 0 then
+    local e = errs[1]
+    out[#out + 1] = ("%d %s caught in the last %d days, the addon kept going (newest: %s, %s). /eah debug lists them."):format(
+      #errs, #errs == 1 and "problem" or "problems", ERR_DAYS, plain(e.where), ago(e.last))
+  end
   if realmUnfixed > 0 then
     out[#out + 1] = ("%d %s saved without the realm it is from, so EverlookDB.com can't take %s yet. %s put right when"
       .. " you log in on that realm, unless this account has played on other realms too: then it can't be told which.")
@@ -2372,10 +2989,12 @@ function ns.scanRowFor(key, side)
     local sc = db.scans[k]
     if sc.realm == realm and sc.side == want then
       mineAt = sc.at or 0
-      local row = sc.rows and sc.rows[key]
+      local rows = ns.scanRows(sc)
+      local row = rows and rows[key]
       if row then
         local f = { strsplit(",", row) }
-        mine = { low = tonumber(f[1]), p10 = tonumber(f[2]), med = tonumber(f[3]), qty = tonumber(f[4]), n = tonumber(f[5]), at = sc.at }
+        mine = { low = price(tonumber(f[1])), p10 = price(tonumber(f[2])), med = price(tonumber(f[3])), qty = tonumber(f[4]),
+          n = tonumber(f[5]), at = sc.at }
       end
       break
     end
@@ -2398,9 +3017,29 @@ function ns.historyDays(id, side)
   if not theirs then return mine end
   local oldest = today() - HISTORY_DAYS
   local out = {}
-  for day, p in pairs(theirs) do if day >= oldest then out[day] = p end end
-  for day, p in pairs(mine or {}) do if not out[day] or p < out[day] then out[day] = p end end
+  for day, p in pairs(theirs) do if day >= oldest and price(p) then out[day] = p end end
+  for day, p in pairs(mine or {}) do if price(p) and (not out[day] or p < out[day]) then out[day] = p end end
   return next(out) and out or mine
+end
+
+-- The usual price per day for an item over the last 30 days: the day's market value (h.mkt, from full scans: a bait
+-- listing doesn't set it) where there is one, else the day low (ns.historyDays). { [day number] = copper } or nil.
+-- The 30-day median comes from this; the 30-day low stays the real low.
+function ns.marketDays(id, side)
+  local hk = keyFor(side)
+  local lows = ns.historyDays(id, side)
+  local h = db and db.houses[hk]
+  local mkt = h and mktOf(h)
+  local m = mkt and mkt[id]
+  -- the Price Feed's, once EverlookDB.com sends them: for the days we have none of our own
+  local theirs = ns.shared and ns.shared.mktDays and ns.shared.mktDays(hk, id)
+  if type(m) ~= "table" and not theirs then return lows end
+  local oldest = today() - HISTORY_DAYS
+  local out = {}
+  for day, p in pairs(lows or {}) do if day >= oldest then out[day] = p end end
+  for day, p in pairs(theirs or {}) do if day >= oldest and price(p) then out[day] = p end end
+  for day, p in pairs(type(m) == "table" and m or {}) do if day >= oldest and price(p) then out[day] = p end end
+  return next(out) and out or lows
 end
 
 -- Lowest price per day for an item (last 30 days), oldest first: { { day, price }, ... }.
@@ -2454,14 +3093,15 @@ end
 -- greater one (three combine into one), and a third of it when only the greater has a price (setting "deessencecap").
 function ns.deMatPrice(id, side)
   local it = ns.itemFor(id, side)
-  local price, at = it and it[1], it and it[4]
+  local each, at = it and price(it[1]), it and it[4]
   local greater = ns.DE_LESSER and ns.DE_LESSER[id]
   local de = db and db.de
   if greater and not (de and de.essenceCap == false) then
     local g = ns.itemFor(greater, side)
-    if g and g[1] and (not price or price * 3 > g[1]) then return math.floor(g[1] / 3), g[4] end
+    local gp = g and price(g[1])
+    if gp and gp >= 3 and (not each or each * 3 > gp) then return math.floor(gp / 3), g[4] end
   end
-  return price, at
+  return each, each and at or nil
 end
 
 -- What an item disenchants into, priced: every material { itemID, chance %, min, max, average count, price or nil,

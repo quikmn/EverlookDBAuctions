@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Price updates wait up to 10 minutes for a busy server, and a list that arrives late is still used instead of thrown away.
+- A price update that can't read a big part of the auctions keeps your old prices and says so, instead of saving a half-empty update.
+- Closing the auction house before the server answers keeps the 15-minute wait, so the next update isn't sent just to be ignored.
+- A price of 0 copper is never saved or shown as a price anymore.
+- The 30-day median and the Rising/Falling hint now follow each day's typical price, so one very cheap listing doesn't drag them down. The 30-day low is still the lowest.
+- If part of your saved data is damaged, only that part is reset and everything else loads as usual. /eah status says when the addon caught and got past a problem.
+- Your saved data stays smaller when you have prices for several auction houses.
 - With the new EverlookDB Inventory addon installed, the "where you have it" tooltip line comes from it (still only while you hold Shift), and shopping lists, Sell all and the Characters page count your characters on your other WoW account too, marked "other account". Without it, everything works as before.
 
 ## v0.46.5 (2026-12-13)
