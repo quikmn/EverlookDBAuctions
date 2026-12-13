@@ -170,7 +170,12 @@ local function fillQueryRow(b, q)
   if n and g and g.n > 0 then
     b.want:SetText((g.n >= n and C_GOOD or "") .. ("%s of %s bought"):format(num(g.n), num(n)) .. (g.n >= n and "|r" or ""))
   else
-    b.want:SetText(n and ((l.countHave and "need " or "buy ") .. num(n)) or "")
+    local txt = n and ((l.countHave and "need " or "buy ") .. num(n)) or ""
+    -- cheaper at a vendor (at your price there): say so on the row, not only in the tooltip
+    local est = n and ns.buyList and ns.buyList.estimate and ns.buyList.estimate(l, ns.listImport and ns.listImport.idOf)
+    local one = est and est.each[q]
+    if one and one.vendor then txt = "|cff6fd16fvendor " .. money(one.usual) .. "|r  " .. txt end
+    b.want:SetText(txt)
   end
   -- Buy when this row is an item with something still to buy, else Run
   local buys = false
@@ -187,7 +192,12 @@ local function fillQueryRow(b, q)
       GameTooltip:SetText("Buy " .. num(n) .. " " .. plain(q:match('^name is "(.*)"$') or q))
       local est = ns.buyList.estimate and ns.buyList.estimate(l, ns.listImport and ns.listImport.idOf)
       local one = est and est.each[q]
-      if one and one.cost then
+      if one and one.cost and one.vendor then
+        GameTooltip:AddLine(("Cheaper at a vendor: %s (%s each%s)."):format(money(one.cost), money(one.usual),
+          one.vendor == "seen" and ", what you paid there" or one.vendor == "about" and ", with your usual vendor discount"
+          or ", list price"), 0.4, 0.85, 0.4)
+        GameTooltip:AddLine("Buy here buys from the auction house; get these at the vendor instead.", 1, 1, 1, true)
+      elseif one and one.cost then
         GameTooltip:AddLine(("About %s at usual prices (%s each)."):format(money(one.cost), money(one.usual)), 1, 0.82, 0)
       end
       GameTooltip:AddLine("Shows the cheapest way to get what you still need and its price. Nothing is bought until you press Buy.", 1, 1, 1, true)

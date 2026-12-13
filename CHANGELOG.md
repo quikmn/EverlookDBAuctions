@@ -1,5 +1,10 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Vendor prices are now what you pay: every vendor window you open teaches the addon your prices there, reputation and other discounts included. Item tooltips and shopping lists use them, and items you haven't seen yet get your usual discount.
+- Shopping lists: a row says "vendor" and the price when a vendor sells it cheaper than the auction house.
+
 ## v0.45.5 (2026-12-13)
 - Advanced search: shadowdmg and the other schools now find items like the "of Shadow Wrath" bracers. They read the game's own item stats (Shadow Damage, Spell Power, Spell Damage), so they no longer come up empty.
 

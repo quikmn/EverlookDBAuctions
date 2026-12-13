@@ -107,6 +107,7 @@ def main() -> int:
     failures += crafting_box()
     failures += scroll_bars()
     failures += below_vendor()
+    failures += vendor_price()
     failures += query_language()
     failures += price_formulas()
     failures += search_queue()
@@ -382,6 +383,44 @@ MOCK_LOADS = 0
 C_Item.RequestLoadItemDataByID = function() MOCK_LOADS = MOCK_LOADS + 1 end
 return db
 """
+
+
+def vendor_price():
+    """What you pay at vendors: read from the vendor window (discounts included), your usual discount, the list price."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    lua.execute("""
+      EverlookAuctionsCharDB = nil
+      GetServerTime = function() return 1800000000 end
+      _merchant = { { id = 101, price = 450, stack = 1 }, { id = 102, price = 900, stack = 5 }, { id = 103, price = 0, stack = 1 } }
+      GetMerchantNumItems = function() return #_merchant end
+      GetMerchantItemID = function(i) return _merchant[i].id end
+      C_MerchantFrame = { GetItemInfo = function(i) local m = _merchant[i]
+        return { price = m.price, stackCount = m.stack, hasExtendedCost = false } end }
+    """)
+    run(source_of("VendorPrice.lua"), "VendorPrice.lua", "EverlookDBAuctions", ns)
+    ns.VENDORBUY = lua.table_from({101: 500, 102: 200, 104: 1000})
+    V = ns.vendorPrice
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("vendor price: " + what)
+
+    each, how, lst = V.of(104)
+    check(each == 1000 and how == "list", f"before any vendor: the list price ({each}, {how})")
+    V.read(True)
+    each, how, lst = V.of(101)
+    check(each == 450 and how == "seen" and lst == 500, f"seen at a vendor: what you paid ({each}, {how})")
+    each, how, lst = V.of(102)
+    check(each == 180, f"a pack of 5 for 900: 180 each ({each})")
+    check(abs(V.ratio() - 0.9) < 0.001, f"your usual discount from the visit: {V.ratio()}")
+    each, how, lst = V.of(104)
+    check(each == 900 and how == "about", f"not seen yet: the list price with your discount ({each}, {how})")
+    check(V.of(999) is None, "an item no vendor sells: nothing")
+    return failures
 
 
 def below_vendor():

@@ -27,6 +27,7 @@ DisenchantOdds.lua
 DisenchantLog.lua
 DisenchantPreview.lua
 Vendor.lua
+VendorPrice.lua
 CommodityNote.lua
 AHQuery.lua
 Sell.lua
