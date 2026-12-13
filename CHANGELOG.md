@@ -1,8 +1,12 @@
 # EverlookDB Auctions
 
-## v0.46.3 (2026-12-13)
+## Unreleased
 
 - Tooltips: the Sell and Buy lines show the vendor's price per item, "(vendor pays 10s each)", so it's clear next to the game's Sell Price, which is for the whole stack.
+
+## v0.46.3 (2026-12-13)
+
+- Tooltips: the Sell line no longer repeats the vendor price when the game already shows its Sell Price; elsewhere it reads "(vendor pays 5s)".
 
 ## v0.46.2 (2026-12-13)
 
