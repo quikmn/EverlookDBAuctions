@@ -167,7 +167,22 @@ function I.parseLine(raw)
   return e
 end
 
--- Auctionator-style exports: "List^"Light Leather";;0;0;0;0;0;0;0;0;;#;;60^..." become one item per line.
+-- Auctionator-style exports: "List^"Light Leather";;0;0;0;0;0;0;0;0;;#;;60^..." become one item per line. A term
+-- is 14 fields joined by ";", read by position: 1 the search text (in quotes: the exact name), 10 the most to pay
+-- for one in gold, 14 how many. A term with fewer fields says no amount and no max.
+local AUC_MAX, AUC_QTY = 10, 14
+function I.auctionatorTerm(chunk)
+  local fields = {}
+  for f in (chunk .. ";"):gmatch("(.-);") do fields[#fields + 1] = f end
+  local name = trim((fields[1] or ""):gsub('"', ""))
+  if name == "" then return nil end
+  local qty = #fields >= AUC_QTY and tonumber(fields[AUC_QTY]) or nil
+  local maxGold = #fields >= AUC_QTY and tonumber(fields[AUC_MAX]) or nil
+  local line = (qty and qty >= 1) and (math.floor(qty) .. " " .. name) or name
+  if maxGold and maxGold > 0 then line = line .. " max " .. I.moneyText(math.floor(maxGold * 10000 + 0.5)) end
+  return line
+end
+
 function I.unpack(text)
   text = tostring(text or ""):gsub("\r", "")
   if not text:find("%^") or text:find("\n.*%^") and not text:find(";") then return text end
@@ -177,15 +192,8 @@ function I.unpack(text)
       local first = true
       for chunk in line:gmatch("[^%^]+") do
         if chunk:find(";") then
-          local fields = {}
-          for f in (chunk .. ";"):gmatch("(.-);") do fields[#fields + 1] = f end
-          local name = trim((fields[1] or ""):gsub('"', ""))
-          local qty
-          for k = #fields, 2, -1 do
-            local v = tonumber(fields[k])
-            if v then qty = v; break end
-          end
-          if name ~= "" then out[#out + 1] = (qty and qty > 0) and (math.floor(qty) .. " " .. name) or name end
+          local line = I.auctionatorTerm(chunk)
+          if line then out[#out + 1] = line end
         elseif first then
           out[#out + 1] = "# " .. trim(chunk)
         end
