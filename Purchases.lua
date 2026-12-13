@@ -147,11 +147,25 @@ local function readResults(itemKey)
   end
 end
 
-local function write(e)
+-- Money spent at the auction house just now, for the ledger's gold check (LedgerWatch.lua).
+local function spent(c)
+  local Wt = ns.ledger and ns.ledger.watch
+  if Wt and Wt.expect and tonumber(c) then pcall(Wt.expect, -c) end
+end
+-- An entry trimmed off the full log goes into the ledger's month totals first, so "All" stays true.
+local function rollup(e)
+  local LG = ns.ledger
+  local s = LG and LG.get and LG.get()
+  if s and LG.rollup then pcall(LG.rollup, s, "bought", e) end
+end
+
+-- paid: the money left just now (a buyout); a won bid's mail writes with it unset (its money left at the bid).
+local function write(e, paid)
+  if paid then spent(e.c) end
   local d = db()
   if not d or d.logBuys == false then return end
   e.t, e.h = time(), houseKey()
-  if P.add(list(), e) then
+  if P.add(list(), e, nil, rollup) then
     if B.frame and B.frame:IsShown() then B.render() end
     if ns.onBought then pcall(ns.onBought, e) end
   end
@@ -168,9 +182,11 @@ if AH.PlaceBid then
         a = { id = ok(key.itemID), link = ok(info.itemLink), buyout = ok(info.buyoutAmount) }
       end
     end
-    -- a buyout only: a bid below the buyout may never win
+    -- a buyout only: a bid below the buyout may never win (its money leaves now, and comes back by mail if outbid)
     if a and amount and a.buyout and amount >= a.buyout then
       pending[auctionID] = { id = a.id, q = 1, c = amount, link = a.link }
+    elseif amount then
+      spent(amount)
     end
   end)
 end
@@ -202,7 +218,7 @@ ev:SetScript("OnEvent", function(_, e, a1, a2)
     local total = ok(a2)
     if quote and type(total) == "number" and total > 0 then quote.total = total end
   elseif e == "COMMODITY_PURCHASE_SUCCEEDED" then
-    if buying then write(buying) end
+    if buying then write(buying, true) end
     buying, quote = nil, nil
   elseif e == "COMMODITY_PURCHASE_FAILED" then
     buying, quote = nil, nil
@@ -211,7 +227,7 @@ ev:SetScript("OnEvent", function(_, e, a1, a2)
     local p = aid and pending[aid]
     if p then
       pending[aid] = nil
-      write(p)
+      write(p, true)
     end
   elseif e == "AUCTION_HOUSE_CLOSED" then
     seen, pending, quote, buying = {}, {}, nil, nil
@@ -233,24 +249,53 @@ function B.takeMail(i)
 end
 
 -- A bid you won arrives by mail: spending, logged with the purchases once (a buyout already logged is only marked
--- as arrived). m is the mail as EverlookMailClassify read it.
+-- as arrived). m is the mail as EverlookMailClassify read it. A purchase of a commodity from several sellers comes as
+-- several mails (one per seller): each takes its amount off the purchase it belongs to (e.left, copper not arrived
+-- yet), and only a mail no logged purchase is waiting for is a new entry. One mail can hold up to 16 stacks: its
+-- count is the invoice's, else all its stacks of the item. Returns false when it can't be written yet (the item not
+-- readable), so the next take of that mail tries again.
 function B.noteWon(m)
   local d = db()
-  if not d or d.logBuys == false or type(m) ~= "table" then return end
+  if not d or d.logBuys == false or type(m) ~= "table" then return true end
   local inv = m.invoice
   local first = m.items and m.items[1]
   local id = first and first.id
-  local paid = inv and inv.bid or 0
-  if not id or paid <= 0 then return end
-  local now = time()
-  for i = #list(), 1, -1 do
-    local e = list()[i]
-    if (e.t or 0) < now - 31 * 86400 then break end
-    if e.id == id and not e.arrived and math.abs((e.c or 0) - paid) <= 1 then e.arrived = now; return end
+  if not id and inv and type(inv.item) == "string" then
+    local okId, x = pcall(C_Item.GetItemInfoInstant, inv.item)
+    id = okId and type(x) == "number" and x or nil
   end
-  local e = { id = id, q = (inv and inv.count) or first.count or 1, c = paid, won = true }
-  if first.link and first.link:match("|Hitem:%d+:[^|]*[1-9]") then e.link = first.link end
+  local paid = inv and tonumber(inv.bid) or 0
+  if paid <= 0 then return true end
+  if not id then return false end
+  local now = time()
+  local log = list()
+  local open
+  for i = #log, 1, -1 do
+    local e = log[i]
+    if type(e) == "table" then
+      if (e.t or 0) < now - 31 * 86400 then break end
+      if e.id == id and not e.arrived then
+        local left = tonumber(e.left) or tonumber(e.c) or 0
+        if math.abs(left - paid) <= 1 then
+          e.arrived, e.left = now, nil
+          return true
+        end
+        if not open and left > paid then open = e end
+      end
+    end
+  end
+  if open then
+    -- one seller's part of a bigger purchase
+    open.left = (tonumber(open.left) or tonumber(open.c) or 0) - paid
+    if open.left <= 1 then open.arrived, open.left = now, nil end
+    return true
+  end
+  local LG = ns.ledger
+  local q = (inv and tonumber(inv.count)) or (LG and LG.attachedCount and LG.attachedCount(m)) or (first and first.count) or 1
+  local e = { id = id, q = q, c = paid, won = true }
+  if first and first.link and first.link:match("|Hitem:%d+:[^|]*[1-9]") then e.link = first.link end
   write(e)
+  return true
 end
 
 -- Your auctions as the auction house last showed them (per character: EverlookAuctionsCharDB.forSale =
@@ -1374,7 +1419,7 @@ function B.makeLedgerCard(f)
     col.title = text(col, T.fontSmall, T.gold)
     col.title:SetPoint("TOPLEFT", 0, 0)
     col.lines = {}
-    for k = 1, 8 do
+    for k = 1, 10 do
       local ln = CreateFrame("Frame", nil, col)
       ln:SetHeight(SUM_LINE)
       ln:SetPoint("TOPLEFT", 0, -14 - (k - 1) * SUM_LINE)
@@ -1417,7 +1462,7 @@ function B.renderLedgerCard(f, L)
     col:ClearAllPoints()
     col:SetPoint("TOPLEFT", PAD + (one and 0 or (i - 1) * (colW + 24)), -12)
     col:SetWidth(colW)
-    col:SetHeight(14 + 8 * SUM_LINE)
+    col:SetHeight(14 + 10 * SUM_LINE)
     col:SetShown(not one or i == 1)
     for _, ln in ipairs(col.lines) do ln:Hide() end
   end

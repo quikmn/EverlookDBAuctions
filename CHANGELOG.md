@@ -1,5 +1,19 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Income log: two sale mails that look exactly alike are now both counted, and taking a mail twice still counts it once.
+- Sales are tied to the right auction, also when you list the same item at different prices. No more made-up extra auctions.
+- Cloth, herbs and other stacks that sell in parts stay listed until the last part sells, and only the deposit of what comes back counts as lost.
+- Sales count on the day they sold, not the day you took the money.
+- A sale taken from the mail before its details loaded no longer counts its deposit as income.
+- A refunded bid no longer marks your own auction of that item as cancelled.
+- AH purchases: a mail with many stacks counts all of them, and a purchase from several sellers is logged once.
+- Vendor and training money that arrives just after you close the window is counted. Flights, postage and gold you get in a trade are logged too.
+- Posting several auctions quickly records each one with the right item and price.
+- Old entries that make room for new ones stay in the totals, so "All" stays right.
+- A damaged entry in the saved income log no longer breaks the log.
+
 ## v0.46.5 (2026-12-13)
 
 - The "Hurray! Sold" card no longer claims you sold your whole post (like 23x) when a buyer takes part of a stack. For items that stack it shows the price each.
