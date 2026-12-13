@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- The "Hurray! Sold" card no longer claims you sold your whole post (like 23x) when a buyer takes part of a stack. For items that stack it shows the price each.
+
 ## v0.46.4 (2026-12-13)
 
 - Tooltips: the Sell and Buy lines show the vendor's price per item, "(vendor pays 10s each)", so it's clear next to the game's Sell Price, which is for the whole stack.

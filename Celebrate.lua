@@ -36,7 +36,13 @@ function C.guess(name)
       if key:match("^(%d+):") == tostring(id) then m = v; break end
     end
   end
-  if m and m.p then return m.p * math.max(1, m.q or 1), m.q end
+  if not (m and m.p) then return nil end
+  -- an item that stacks sells in parts (one "buyer found" can be 3 of the 23 you posted) and the message doesn't say
+  -- how many: only the price each, never "23x" (0.46.5)
+  local okS, stack = pcall(function() return select(8, C_Item.GetItemInfo(id)) end)
+  stack = okS and tonumber(stack) or nil
+  if stack and stack > 1 then return nil, nil, m.p end
+  return m.p * math.max(1, m.q or 1), m.q
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -171,7 +177,7 @@ local function iconAndColor(name)
     c and c.r or 1, c and c.g or 1, c and c.b or 1
 end
 
-function C.show(name, total, count)
+function C.show(name, total, count, each)
   if not enabled() then return end
   local f = makeFrame()
   local now = GetTime()
@@ -191,7 +197,7 @@ function C.show(name, total, count)
     f.icon:SetTexture(icon)
     f.line:SetText((count and count > 1) and (count .. "x " .. name) or name)
     f.line:SetTextColor(r, g, b)
-    f.money:SetText(total and ("for about " .. ns.money(total)) or "")
+    f.money:SetText(total and ("for about " .. ns.money(total)) or each and ("at about " .. ns.money(each) .. " each") or "")
     f.age = 0
   end
   C.since = now
@@ -215,10 +221,10 @@ local function sold(name, aid)
     return
   end
   lastName, lastAt = name, now
-  local total, count = C.guess(name)
+  local total, count, each = C.guess(name)
   -- the auction's record in the income ledger: sold, money waiting in the mail (/eah income)
   if ns.purchases and ns.purchases.noteSold then pcall(ns.purchases.noteSold, name ~= "An auction" and name or nil, total, count, aid) end
-  C.show(name, total, count)
+  C.show(name, total, count, each)
 end
 C.sold = sold
 
