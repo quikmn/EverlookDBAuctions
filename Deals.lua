@@ -192,8 +192,10 @@ function D.builder(rows, o)
     end
     if not usual and type(row.median) == "number" and row.median > 0 then usual, days, steady = row.median, 0, 0 end
     local resale = usual and (usual * (1 - cut) - price) or nil
-    -- under pct of the usual price, making at least the minimum after the cut
-    if o.cheap ~= false and usual and price < usual * pct then
+    -- under pct of the usual price, making at least the minimum after the cut; not when the scan's own middle price
+    -- is under the limit too (over half of what is listed is that cheap: the market has moved, it's no deal)
+    local moved = type(row.median) == "number" and row.median > 0 and usual and row.median <= math.floor(usual * pct)
+    if o.cheap ~= false and usual and price < usual * pct and not moved then
       local limit = math.floor(usual * pct)
       local units = unitsOf(row, limit)
       local profit = math.floor(resale * units)
@@ -375,6 +377,31 @@ function D.livePick(rows, limit, commodity)
   return best
 end
 
+-- Whether over half of what others list in a live answer is at most `limit`: then the market has moved down and a
+-- "cheap" deal is no deal any more (the usual price is out of date).
+function D.marketMoved(rows, limit)
+  local cheap, all = 0, 0
+  for _, r in ipairs(rows or {}) do
+    local n = r.others
+    if n == nil then n = r.mine and 0 or (r.qty or 1) end
+    if r.unit and n > 0 then
+      all = all + n
+      if r.unit <= limit then cheap = cheap + n end
+    end
+  end
+  return all > 0 and cheap * 2 > all
+end
+
+-- Only "cheap" (or watched) reasons: a deal that rests on the usual price alone.
+local function onlyCheap(deal)
+  local any = false
+  for _, r in ipairs(deal.reasons or {}) do
+    if r.kind ~= "cheap" and r.kind ~= "watch" then return false end
+    any = true
+  end
+  return any
+end
+
 -- The cheapest price from others in a live answer, for "gone: the cheapest is 12s now".
 local function cheapestOf(rows)
   local low
@@ -463,6 +490,12 @@ function D.onLive(key, rows, complete, commodity)
     return "noanswer"
   end
   local pick = D.livePick(rows, deal.limit, commodity)
+  if pick and onlyCheap(deal) and D.marketMoved(rows, deal.limit) then
+    D.look = { state = "gone", name = deal.name,
+      text = ("Most of the %s listed is at that price now: the usual price has moved, so it's no deal. Dropped from the list."):format(deal.name) }
+    D.drop(key)
+    return "gone"
+  end
   if pick then
     deal.live = pick.unit
     local each = pick.unit or deal.price

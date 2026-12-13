@@ -282,7 +282,7 @@ end
 local function onlyMine(r)
   local own, qty = okv(r.numOwnerItems), okv(r.quantity)
   if type(own) == "number" and type(qty) == "number" then return own > 0 and own >= qty end
-  return okv(r.containsOwnerItem) == true
+  return okv(r.containsOwnerItem) == true or okv(r.containsAccountItem) == true
 end
 
 -- The cheapest auction listed for what's on Blizzard's Sell tab: its price, and whether it is only yours.
@@ -575,6 +575,7 @@ end
 local Live = { cache = {}, byId = {}, jobs = {}, failed = {} }
 local onLive          -- runs when an item's results came in (set further down)
 
+local BAIT_UNITS, BAIT_SHARE, BAIT_PRICE = 2, 0.05, 0.6
 local function summarize(e)
   table.sort(e.rows, function(a, b)
     if a.unit and b.unit then return a.unit < b.unit end
@@ -588,22 +589,34 @@ local function summarize(e)
       others = others + r.others
     end
   end
-  -- the median price per unit of everyone else's; the cheapest is "lone" when it is a single unit under 60% of that
-  local acc, first = 0, nil
+  -- the median price per unit of everyone else's
+  local acc = 0
   for _, r in ipairs(e.rows) do
     if r.unit and r.others > 0 then
-      first = first or r
       acc = acc + r.others
       if acc >= others / 2 then e.usual = r.unit; break end
     end
   end
-  e.lone = first ~= nil and others >= 3 and first.others == 1 and e.usual ~= nil and first.unit < e.usual * 0.6
-  -- the next price after a lone one: what Quick sell undercuts instead (a troll listing at 1c never sets your price)
-  e.second = nil
-  if e.lone then
+  -- bait: the cheapest auctions are skipped (a troll listing at 1c never sets your price) while they are few units
+  -- (2, or 5% of everyone else's), under 60% of that median, with at least twice as many units above them. e.lone
+  -- says some were skipped (e.baitN units), e.second is the price after them: what Quick sell, Sell all and Cancel
+  -- undercut go by instead.
+  e.lone, e.second, e.baitN = false, nil, 0
+  if e.usual then
+    local limit = math.max(BAIT_UNITS, math.floor(others * BAIT_SHARE))
+    local bait = 0
     for _, r in ipairs(e.rows) do
-      if r.unit and r.others > 0 and r ~= first then e.second = r.unit; break end
+      if r.unit and r.others > 0 then
+        local n = bait + r.others
+        if r.unit < e.usual * BAIT_PRICE and n <= limit and others - n >= math.max(2, 2 * n) then
+          bait = n
+        else
+          if bait > 0 then e.second = r.unit end
+          break
+        end
+      end
     end
+    if bait > 0 and e.second then e.lone, e.baitN = true, bait end
   end
 end
 ns.sellSummarize = summarize
@@ -641,7 +654,8 @@ local function readItems(k)
     if r then
       local q = okv(r.quantity) or 1
       local buy = okv(r.buyoutAmount)
-      local mine = okv(r.containsOwnerItem) == true
+      -- yours, or your account's other characters' where the game says so: never undercut
+      local mine = okv(r.containsOwnerItem) == true or okv(r.containsAccountItem) == true
       rows[#rows + 1] = {
         -- buyoutAmount is per item here: quantity is how many are up at that price (WoW Forever posts one per auction)
         unit = (buy and buy > 0) and buy or nil, qty = q, others = mine and 0 or q,
@@ -706,7 +720,10 @@ ns.sellLive, ns.sellRequest = Live, request   -- for the offline tests
 ---------------------------------------------------------------------------------------------------------------------
 -- Your auctions
 
+-- Asked through the search queue (AHQuery.lua): the server throttles it like a search.
 local function queryOwned()
+  local Q = ns.ahq
+  if Q and Q.owned then Q.owned({ front = true, sorts = SORTS }); return end
   if AH.QueryOwnedAuctions then pcall(AH.QueryOwnedAuctions, SORTS) end
 end
 ns.sellQueryOwned = queryOwned
@@ -769,10 +786,13 @@ local function ownedState(a)
   if e then
     -- a commodity's own price is only sure once we know how this server reports it (whole auction or each)
     local sure = not a.commodity or (sdb() and sdb().ownedTotal ~= nil)
-    if e.lowestOther and a.unit and e.lowestOther < a.unit then
-      if not sure then return "Maybe", T.accent, e.lowestOther, "live" end
-      return "Undercut", T.bad, e.lowestOther, "live"
+    -- a bait listing under yours (Sell all's rule, summarize above) doesn't make it undercut
+    local target = (e.lone and e.second) or e.lowestOther
+    if target and a.unit and target < a.unit then
+      if not sure then return "Maybe", T.accent, target, "live" end
+      return "Undercut", T.bad, target, "live"
     end
+    if e.lowestOther and a.unit and e.lowestOther < a.unit then return "Lowest", T.good, nil, "bait" end
     return "Lowest", T.good
   end
   local it = ns.houseItem and ns.houseItem(a.itemID)
@@ -819,6 +839,65 @@ local function setStatus(text, color)
   if not f then return end
   f.status:SetText(text or "")
   f.status:SetTextColor(unpack(color or T.dim))
+end
+
+-- The action gate (AHQuery.lua): a post, a confirm or a cancel is one auction house action at a time, never while a
+-- search of ours is out, and our searches wait while it is.
+local function gateFree()
+  local Q = ns.ahq
+  if Q and Q.actFree then return (Q.actFree()) and true or false end
+  return true
+end
+local function gateEnd(a)
+  if a and ns.ahq and ns.ahq.actEnd then ns.ahq.actEnd(a) end
+end
+-- The gate for an action of `kind`, or nil (and the status line says why). onDropped: the server dropped a message.
+local function gateBegin(kind, onDropped)
+  local Q = ns.ahq
+  if not (Q and Q.actBegin) then return {} end
+  local a, why = Q.actBegin(kind, { onDropped = onDropped })
+  if not a then setStatus(Q.actText(why), T.mute) end
+  return a
+end
+S.gateFree = gateFree
+
+-- How many of an item are in your bags (all its versions): a post that took them is a post that went up.
+local function bagCount(id)
+  local n = id and try(C_Item.GetItemCount, id)
+  return type(n) == "number" and n or nil
+end
+
+-- Whether Quick sell's Post may post now. o = { unit, qty, net (the price after the AH cut), vendor (what a vendor
+-- pays for one; nil: not known), deposit (for the whole post; nil: not known), money, liveAt (when the live answer
+-- came; nil: none), now, fresh (seconds a live price is good for), searchable (the item can be looked up), market
+-- (what others usually ask for one: nil when nobody else sells it), free (the auction house takes an action now) }.
+-- Returns state, why:
+--   "wait"     the auction house is busy (a search or the last action): Post is off for a moment
+--   "nomoney"  not enough money for the deposit: Post is off
+--   "check"    no live price from the last minute: a click looks it up (one search), never posts
+--   "confirm"  under the floor (a vendor pays more, or the deposit is more than it sells for) or under half of what
+--              others ask: a click asks once more, why says why
+--   "post"     a click posts
+function S.postGate(o)
+  if o.free == false then return "wait", "The auction house is busy for a moment." end
+  if o.deposit and o.money and o.deposit > o.money then
+    return "nomoney", ("Not enough money for the deposit (%s)."):format(money(o.deposit))
+  end
+  if o.searchable and (not o.liveAt or (o.now or 0) - o.liveAt > (o.fresh or 60)) then
+    return "check", o.liveAt and "The live price is over a minute old: Check price looks again before you post."
+      or "No live price yet: Check price looks it up."
+  end
+  local qty = math.max(1, o.qty or 1)
+  if o.vendor and o.vendor > 0 and (o.net or 0) < o.vendor then
+    return "confirm", ("A vendor pays %s each, more than this gets you after the AH cut."):format(money(o.vendor))
+  end
+  if o.deposit and o.deposit > 0 and (o.net or 0) * qty < o.deposit then
+    return "confirm", ("The deposit (%s) is more than this sells for: if it doesn't sell, you lose it."):format(money(o.deposit))
+  end
+  if o.market and o.market > 0 and (o.unit or 0) < o.market * 0.5 then
+    return "confirm", ("%s each is under half of what others ask (%s each)."):format(money(o.unit or 0), money(o.market))
+  end
+  return "post"
 end
 
 local function writePrice(unit)
@@ -903,10 +982,32 @@ local function updateTotals()
   end
   f.source:SetText(warn and (UI.hex(T.bad) .. warn .. "|r") or S.source or "")
   local held = GetTime() < (S.holdUntil or 0) or (S.holdLive ~= nil and S.sel and S.holdLive == S.sel.key)
-  f.post:SetEnabled(not held and not S.posting and not S.warned and qty >= 1 and qty <= (S.avail or 0) and unit >= priceStep())
+  local gate, why = S.postGateFor(g, unit, qty, dep, net)
+  S.gate, S.gateWhy = gate, why
+  local checking = (gate == "check" or gate == "wait") and g.ckey and Live.jobs[g.ckey] ~= nil
+  local idle = not held and not S.posting and not S.warned and not S.precheck
+  local ok = idle and qty >= 1 and qty <= (S.avail or 0) and unit >= priceStep()
+  -- Check price works without a price yet (it is what finds one)
+  f.post:SetEnabled((gate == "check" and idle and not checking) or (ok and gate ~= "wait" and gate ~= "nomoney" and not checking))
+  if gate == "nomoney" and not S.posting then f.source:SetText(UI.hex(T.bad) .. why .. "|r") end
   local m = S.posting and S.posting.multi
   f.post:SetText(m and ("Posting %d / %d"):format(m[1], m[2]) or S.posting and "Posting..."
+    or checking and "Checking..." or gate == "check" and "Check price"
     or (qty > 1 and ("Post " .. num(qty)) or "Post"))
+end
+
+-- The guard's numbers for the picked item (S.postGate).
+function S.postGateFor(g, unit, qty, dep, net)
+  local e = g.ckey and Live.cache[g.ckey]
+  local market = e and (e.usual or e.lowestOther)
+  if not market and not (e and e.full) and g.scan and scanTrusted(g.scanN, g.scanAt) then market = g.scan end
+  local R = ns.sellRules
+  return S.postGate({
+    unit = unit, qty = qty, net = net, vendor = g.vendor, deposit = dep, money = GetMoney and GetMoney() or nil,
+    liveAt = e and usable(e) and e.at or nil, now = time(), fresh = R and R.FRESH or 60,
+    -- (a full scan running is no reason: it stops for your actions)
+    searchable = g.itemKey ~= nil, market = market, free = gateFree(),
+  })
 end
 
 local function setQty(n)
@@ -932,8 +1033,10 @@ local function suggest()
   local age = (e and time() - e.at >= 90) and (" Checked " .. ns.ago(e.at) .. ".") or ""
   if e and e.lowestOther and (not e.lowestMine or e.lowestOther < e.lowestMine) then
     if e.lone and e.second then
+      local skipped = (e.baitN or 1) > 1 and ("Skipped %d cheap ones from %s"):format(e.baitN, money(e.lowestOther))
+        or ("Skipped a lone one at %s"):format(money(e.lowestOther))
       return undercutPrice(e.second), underText(e.second, "the next cheapest auction") ..
-        (" Skipped a lone one at %s, far under the usual %s."):format(money(e.lowestOther), money(e.usual)) .. age
+        (" %s, far under the usual %s."):format(skipped, money(e.usual)) .. age
     end
     return undercutPrice(e.lowestOther), underText(e.lowestOther) .. age
   end
@@ -1035,7 +1138,7 @@ local CANCEL_FRESH = 60
 local function nextUndercut()
   local now = time()
   for _, a in ipairs(S.owned) do
-    if not a.sold and not a.cancelling and ownedState(a) == "Undercut" then
+    if not a.sold and not a.cancelling and not a.hasBid and ownedState(a) == "Undercut" then
       local e = Live.cache[a.ckey]
       if e and now - e.at <= CANCEL_FRESH then return a end
       if not Live.jobs[a.ckey] then request(a.key, a.commodity, false) end
@@ -1054,12 +1157,12 @@ local function renderOwned()
     for _, a in ipairs(S.owned) do
       if not a.sold then
         n = n + 1
-        if ownedState(a) == "Undercut" then under = under + 1 end
+        if not a.hasBid and ownedState(a) == "Undercut" then under = under + 1 end
       end
     end
     f.info:SetText(S.ownedLoaded and ("%s up"):format(num(n)) or "")
     f.cutNext:SetText(under > 0 and ("Cancel undercut (%d)"):format(under) or "None undercut")
-    f.cutNext:SetEnabled(under > 0 and not S.cancelPending and nextUndercut() ~= nil)
+    f.cutNext:SetEnabled(under > 0 and not S.cancelPending and gateFree() and nextUndercut() ~= nil)
   end
   f.cutNext:SetShown(S.view == "own")
 end
@@ -1168,6 +1271,7 @@ local function selectGroup(g)
   S.dur = (mem and mem.d) or (s and s.duration) or 2   -- 8 hours unless set in the options
   S.qty = clamp((mem and mem.q) or (g.commodity and S.avail or 1), 1, math.max(1, S.avail))
   if S.frame.confirm:IsShown() then S.frame.confirm:Hide(); S.warned = nil end
+  S.precheck = nil
   updatePost()
   renderBags()
   if S.view ~= "cur" then setView("cur") else renderCurrent() end
@@ -1233,16 +1337,43 @@ hold = function(secs)
 end
 
 -- A post was sent: wait for the server. Several of an item (not a commodity) go up as that many auctions of one, one
--- after another (the game's "multisell"); Post stays off until the last one is up or it stops.
+-- after another (the game's "multisell"); Post stays off until the last one is up or it stops. The answer is the
+-- game's event, else its chat line ("Auction created."), else the bags: the item gone from them went up. No word after
+-- POST_GIVE_UP seconds and the bags unchanged: it is let go, and a word that still comes in the next LATE_FOR seconds
+-- counts for it (never for another post).
+local POST_WAIT, POST_GIVE_UP, LATE_FOR, OWED_FOR = 5, 15, 30, 2
+local posted   -- below
 local function waitForPost(job)
-  S.posting = job
+  S.posting, S.late = job, nil
+  job.sentAt, job.heard = GetTime(), GetTime()
   setStatus(("Posting %s x %s..."):format(num(job.qty), job.name), T.dim)
   updateTotals()
   local function check()
     if S.posting ~= job then return end
-    -- a multisell that is still moving gets more time; anything else is given up on after 5 seconds of silence
+    -- a multisell that is still moving gets more time
     if job.multi and GetTime() - (job.heard or 0) < 5 then C_Timer.After(1, check); return end
+    -- no word: the bags say whether it went up
+    local now = bagCount(job.id)
+    local gone = (job.bag0 and now) and (job.bag0 - now) or 0
+    if gone >= job.qty then posted(job, "bags"); return end
+    if job.multi and gone > 0 then
+      job.multi[1] = math.max(job.multi[1], math.min(gone, job.multi[2]))
+      S.posting = nil
+      gateEnd(job.act)
+      setStatus(("Posted %d of %d; the auction house said nothing about the rest. Check Your auctions before posting again."):format(
+        job.multi[1], job.multi[2]), T.bad)
+      queryOwned()
+      updateTotals()
+      return
+    end
+    if GetTime() - job.sentAt < POST_GIVE_UP then
+      setStatus(("Still waiting for word from the auction house about %s..."):format(job.name), T.dim)
+      C_Timer.After(2, check)
+      return
+    end
     S.posting = nil
+    gateEnd(job.act)
+    S.late = { job = job, untilT = GetTime() + LATE_FOR }
     -- no word back: say so (it may still have gone up), and look at Your auctions again
     local done = job.multi and job.multi[1] or 0
     setStatus(done > 0 and ("No word from the auction house after %d of %d. Check Your auctions before posting again."):format(done, job.multi[2])
@@ -1250,8 +1381,22 @@ local function waitForPost(job)
     queryOwned()
     updateTotals()
   end
-  job.heard = GetTime()
-  C_Timer.After(5, check)
+  C_Timer.After(POST_WAIT, check)
+end
+
+-- The server dropped a message while the post was out: if the item is still in the bags a moment later, the post
+-- wasn't sent (else it went up, and its word is still waited for).
+local function postDropped(job)
+  C_Timer.After(1, function()
+    if S.posting ~= job then return end
+    local now = bagCount(job.id)
+    if job.bag0 and now and now >= job.bag0 then
+      S.posting = nil
+      gateEnd(job.act)
+      setStatus("The auction house was too busy to take the post, so nothing was posted. Press Post again.", T.bad)
+      updateTotals()
+    end
+  end)
 end
 
 -- The server wants a confirm for this post (an unusual price): show our own, which posts exactly what is set here.
@@ -1259,7 +1404,10 @@ end
 -- system, and then other popups' buttons can be blocked).
 local function askConfirm(job)
   S.posting, S.warned = nil, job
+  gateEnd(job.act)   -- the server answered: nothing is out until the confirm
   if job.onConfirm then job.onConfirm(job); return end   -- Sell all asks in its own panel
+  S.precheck = nil
+  S.frame.confirm.text:SetText("The auction house asks you to confirm this post.")
   S.frame.confirm:Show()
   setStatus(("Confirm: post %s x %s at %s each, or don't."):format(num(job.qty), job.name, money(job.unit)), T.accent)
   updateTotals()
@@ -1268,31 +1416,38 @@ end
 -- One post to the auction house (one call): g is the item, loc where it is in the bags. `extra` goes into the job
 -- (Sell all's callbacks: onDone, onConfirm, owner). Returns the job, or nil when nothing was sent.
 local function postJob(g, loc, qty, unit, dur, extra)
+  if g.commodity and not AH.PostCommodity then setStatus("This client can't post commodities.", T.bad); return end
+  if not g.commodity and not AH.PostItem then setStatus("This client can't post items.", T.bad); return end
+  local job = { name = g.name, qty = qty, unit = unit, commodity = g.commodity, loc = loc, dur = dur, id = g.id, key = g.key }
+  for k, v in pairs(extra or {}) do job[k] = v end
+  -- one action at a time, never while a search of ours is out (a post sent then can be refused)
+  local act = gateBegin("post", function() postDropped(job) end)
+  if not act then return end
+  job.act = act
+  job.bag0 = bagCount(g.id)
   local okCall, needsConfirm
+  if ns.ahq and ns.ahq.holdForPost then ns.ahq.holdForPost(4) end
   if g.commodity then
-    if not AH.PostCommodity then setStatus("This client can't post commodities.", T.bad); return end
-    if ns.ahq then ns.ahq.holdForPost(4) end
     okCall, needsConfirm = pcall(AH.PostCommodity, loc, dur, qty, unit)
   else
     -- quantity is how many auctions of one; the buyout is per auction, so per item (as Blizzard's own Sell tab does)
-    if not AH.PostItem then setStatus("This client can't post items.", T.bad); return end
-    if ns.ahq then ns.ahq.holdForPost(4) end
     okCall, needsConfirm = pcall(AH.PostItem, loc, dur, qty, nil, unit)
   end
   if not okCall then
+    gateEnd(act)
     setStatus("Couldn't post: " .. tostring(needsConfirm), T.bad)
     return
   end
-  local job = { name = g.name, qty = qty, unit = unit, commodity = g.commodity, loc = loc, dur = dur, id = g.id, key = g.key }
-  for k, v in pairs(extra or {}) do job[k] = v end
   -- several of an item go up one auction at a time; count them until the last one is up
   if not g.commodity and qty > 1 then job.multi = { 0, qty } end
   if needsConfirm == true then askConfirm(job) else waitForPost(job) end
   return job
 end
 
--- Post: one click, one post. The price, quantity and duration are remembered for this item.
-local function post()
+-- Post: one click, one post (or, without a fresh live price, one search for it). The price, quantity and duration
+-- are remembered for this item. A price under the floor or far under what others ask takes one more click (the
+-- confirm under Post); `sure` is that click.
+local function post(sure)
   local g = S.sel
   if not g or S.posting or S.warned then return end
   if GetTime() < (S.holdUntil or 0) or (S.holdLive ~= nil and S.holdLive == g.key) then return end
@@ -1303,13 +1458,46 @@ local function post()
     return
   end
   local qty, unit, dur = S.qty or 0, S.unit or 0, S.dur or 2
+  updateTotals()
+  local gate, why = S.gate, S.gateWhy
+  if gate == "wait" or gate == "nomoney" then setStatus(why, T.mute); return end
+  if gate == "check" then
+    -- the live price first: one search, nothing posted
+    if g.ckey and Live.jobs[g.ckey] then return end
+    Live.failed[g.ckey or ""] = nil
+    request(g.itemKey, g.commodity, true)
+    setStatus("Checking the live price first: press Post once it's in.", T.dim)
+    updateTotals()
+    renderCurrent()
+    return
+  end
   if qty < 1 or unit < priceStep() or qty > (S.avail or 0) then return end
+  local p = S.precheck
+  local confirmed = sure and p and p.key == g.key and p.unit == unit and p.qty == qty and p.dur == dur
+  if gate == "confirm" and not confirmed then
+    S.precheck = { key = g.key, unit = unit, qty = qty, dur = dur }
+    S.frame.confirm.text:SetText(why .. " Post anyway?")
+    S.frame.confirm:Show()
+    setStatus(why, T.accent)
+    updateTotals()
+    return
+  end
+  S.precheck = nil
+  if S.frame.confirm:IsShown() then S.frame.confirm:Hide() end
   postJob(g, loc, qty, unit, dur)
 end
 
 local confirmJob   -- below
 -- The confirm: one more click posts it.
 local function confirmPost()
+  if S.precheck and not S.warned then
+    -- our own check (a low price): the post itself, now that it was confirmed
+    S.frame.confirm:Hide()
+    post(true)
+    S.precheck = nil
+    updateTotals()
+    return
+  end
   local job = S.warned
   S.frame.confirm:Hide()
   S.warned = nil
@@ -1330,13 +1518,18 @@ end
 
 -- The confirm call for a post the auction house asked about (one call). True when it was sent.
 confirmJob = function(job)
-  S.warned = nil
   local there = job.loc and C_Item and C_Item.DoesItemExist and C_Item.DoesItemExist(job.loc)
     and C_Item.GetItemID and C_Item.GetItemID(job.loc) == job.id
   if not there then
+    S.warned = nil
     setStatus("That item moved in your bags: nothing was posted.", T.bad)
     return false
   end
+  local act = gateBegin("post", function() postDropped(job) end)
+  if not act then S.warned = job; return false end
+  S.warned = nil
+  job.act = act
+  job.bag0 = bagCount(job.id)
   local okCall
   if job.commodity and AH.ConfirmPostCommodity then
     okCall = pcall(AH.ConfirmPostCommodity, job.loc, job.dur, job.qty, job.unit)
@@ -1346,38 +1539,56 @@ confirmJob = function(job)
   if okCall then
     waitForPost(job)
   else
+    gateEnd(act)
     setStatus("Couldn't confirm the post.", T.bad)
     updateTotals()
   end
   return okCall and true or false
 end
 
--- Cancel: one click, one auction. True when the cancel was sent.
+-- Cancel: one click, one auction, one at a time. Never one with a bid, never one you can't pay the cancel fee for.
+-- True when the cancel was sent.
 local function cancelAuction(a)
   if not a or a.sold or a.cancelling then return end
+  if S.cancelPending then
+    setStatus("One cancel at a time: waiting for the auction house to answer the last one.", T.mute)
+    return
+  end
+  if a.hasBid then setStatus(("%s has a bid, so it isn't cancelled."):format(a.name), T.bad); return end
   if not AH.CancelAuction then setStatus("This client can't cancel auctions.", T.bad); return end
   if AH.CanCancelAuction then
     local okCan, can = pcall(AH.CanCancelAuction, a.id)
     if okCan and not can then setStatus("This auction can't be cancelled (it may have a bid).", T.bad); return end
   end
+  local cost = try(AH.GetCancelCost, a.id)
+  cost = type(cost) == "number" and cost > 0 and cost or nil
+  if cost and GetMoney and cost > GetMoney() then
+    setStatus(("Cancelling %s costs %s, more than you have."):format(a.name, money(cost)), T.bad)
+    return
+  end
+  local mine = { id = a.id, a = a }
+  local act = gateBegin("cancel")
+  if not act then return end
+  mine.act = act
   local okCall, err = pcall(AH.CancelAuction, a.id)
   if okCall then
     a.cancelling = true
     -- one cancel at a time: the next waits for the server's answer (or 5 seconds)
-    local mine = {}
     S.cancelPending = mine
     C_Timer.After(5, function()
       if S.cancelPending ~= mine then return end
       S.cancelPending = nil
+      gateEnd(act)
       a.cancelling = nil
       setStatus(("No word from the auction house about cancelling %s. Your auctions shows whether it went."):format(a.name), T.bad)
       queryOwned()
       renderOwned()
     end)
-    setStatus(("Cancelling %s..."):format(a.name), T.dim)
+    setStatus(("Cancelling %s%s..."):format(a.name, cost and (" (costs " .. money(cost) .. ")") or ""), T.dim)
     renderOwned()
     return true
   else
+    gateEnd(act)
     setStatus("Couldn't cancel: " .. tostring(err), T.bad)
   end
 end
@@ -1965,7 +2176,7 @@ local function makeFrame()
 
   f.post = UI.button(P, "Post", 120, 30, "primary")
   f.post:SetPoint("RIGHT", P, "BOTTOMRIGHT", -12, FOOT_H / 2)
-  f.post:SetScript("OnClick", post)
+  f.post:SetScript("OnClick", function() post(false) end)
 
   -- the server's "are you sure" about a post
   local cf = UI.panel(CreateFrame("Frame", nil, P), T.raised, T.accent)
@@ -1978,13 +2189,14 @@ local function makeFrame()
   local ct = UI.text(cf, "small")
   ct:SetPoint("LEFT", 10, 0)
   ct:SetText("The auction house asks you to confirm this post.")
+  cf.text = ct
   local yes = UI.button(cf, "Post anyway", 100, 24, "primary")
   yes:SetPoint("RIGHT", -8, 0)
   yes:SetScript("OnClick", confirmPost)
   local no = UI.button(cf, "Don't", 60, 24)
   no:SetPoint("RIGHT", yes, "LEFT", -6, 0)
   no:SetScript("OnClick", function()
-    S.warned = nil
+    S.warned, S.precheck = nil, nil
     cf:Hide()
     setStatus("Not posted.", T.dim)
     updateTotals()
@@ -2370,7 +2582,10 @@ function events.AUCTION_HOUSE_CLOSED()
   wipe(Live.failed)
   -- the picked item is remembered for the next visit this session (picked again when Quick sell shows)
   if S.sel then S.keep = { key = S.sel.key, qty = S.qty } end
+  if S.posting then gateEnd(S.posting.act) end
+  if S.cancelPending then gateEnd(S.cancelPending.act) end
   S.posting, S.warned, S.sel, S.cancelPending, S.advance = nil, nil, nil, nil, nil
+  S.late, S.owed, S.precheck = nil, nil, nil
   -- your auctions are asked for again next visit; until the answer the list says so instead of showing old ones
   S.owned, S.ownedLoaded = {}, nil
   if S.frame then S.frame.confirm:Hide() end
@@ -2392,14 +2607,21 @@ function events.OWNED_AUCTIONS_UPDATED()
   checkOwned()
 end
 
-local function posted(job)
+-- The post went up (via: "event", "chat" or "bags"; late: the word came after we stopped waiting).
+posted = function(job, via, late)
   S.posting = nil
+  if S.late and S.late.job == job then S.late = nil end
+  gateEnd(job.act)
+  -- the other ways of hearing about this post may still come: they are this post's, never the next one's
+  local n = job.multi and job.multi[2] or 1
+  S.owed = { event = math.max(0, n - (job.evN or 0)), chat = math.max(0, n - (job.chatN or 0)), at = GetTime() }
   hold(1)
   -- remembered only once it went up (not on a refused or cancelled post)
   local s = sdb()
   if s and job.key then s.memory[job.key] = { p = job.unit, d = job.dur, q = job.qty, at = time() } end
   if job.onDone then pcall(job.onDone, job) else S.advance = job.key end   -- when that was the last of it, the next item in the list gets picked
-  setStatus(("Posted %s x %s at %s each."):format(num(job.qty), job.name, money(job.unit)), T.good)
+  setStatus(("Posted %s x %s at %s each.%s"):format(num(job.qty), job.name, money(job.unit),
+    late and " (The auction house's word came late.)" or ""), T.good)
   updateTotals()
   queryOwned()
   -- the new auction shows in the list after a moment
@@ -2416,19 +2638,38 @@ local function adoptWarned()
   end
 end
 
-function events.AUCTION_HOUSE_AUCTION_CREATED()
+-- A word that belongs to a post already counted (its event after its chat line, or the other way round).
+local function owed(via)
+  local o = S.owed
+  if not o or GetTime() - o.at > OWED_FOR or (o[via] or 0) <= 0 then return false end
+  o[via] = o[via] - 1
+  return true
+end
+
+-- An auction went up: the game's event, or its chat line ("Auction created."). Counted for the post out, else for a
+-- post we stopped waiting for a moment ago.
+local function created(via)
   adoptWarned()
+  if owed(via) then return end
   local job = S.posting
-  if not job then return end
-  if not job.multi then posted(job); return end
+  if not job then
+    local l = S.late
+    if l and GetTime() <= l.untilT then posted(l.job, via, true) end
+    return
+  end
+  if via == "chat" then job.chatN = (job.chatN or 0) + 1 else job.evN = (job.evN or 0) + 1 end
+  if not job.multi then posted(job, via); return end
   -- one auction of a multisell is up; AUCTION_MULTISELL_UPDATE counts them when the client sends it
-  job.heard, job.created = GetTime(), (job.created or 0) + 1
+  job.heard, job.created = GetTime(), math.max(job.evN or 0, job.chatN or 0)
   if not job.counted then
     job.multi[1] = math.min(job.created, job.multi[2])
-    if job.multi[1] >= job.multi[2] then posted(job); return end
+    if job.multi[1] >= job.multi[2] then posted(job, via); return end
   end
   updateTotals()
 end
+S.created = created
+
+function events.AUCTION_HOUSE_AUCTION_CREATED() created("event") end
 
 function events.AUCTION_MULTISELL_START(total)
   adoptWarned()
@@ -2442,13 +2683,14 @@ function events.AUCTION_MULTISELL_UPDATE(done, total)
   local job = S.posting
   if not job then return end
   job.multi, job.heard, job.counted = { tonumber(done) or 0, tonumber(total) or job.qty }, GetTime(), true
-  if job.multi[1] >= job.multi[2] then posted(job) else updateTotals() end
+  if job.multi[1] >= job.multi[2] then posted(job, "event") else updateTotals() end
 end
 
 function events.AUCTION_MULTISELL_FAILURE()
   local job = S.posting
   if not job then return end
   S.posting = nil
+  gateEnd(job.act)
   local done = job.multi and job.multi[1] or 0
   setStatus(("Posting stopped after %d of %d."):format(done, job.qty), T.bad)
   updateTotals()
@@ -2480,6 +2722,7 @@ end
 
 function events.AUCTION_HOUSE_POST_ERROR()
   if not S.posting then return end
+  gateEnd(S.posting.act)
   S.posting = nil
   -- the reason may come just before or just after this event
   if lastError and GetTime() - lastError.at <= 1 then
@@ -2491,11 +2734,47 @@ function events.AUCTION_HOUSE_POST_ERROR()
   updateTotals()
 end
 
-function events.AUCTION_CANCELED()
+-- A cancel went through: the game's event (with the auction's ID), or its chat line. Another auction's cancel (from
+-- Blizzard's own list) doesn't answer ours.
+local function cancelled(id)
+  local p = S.cancelPending
+  if p and id and p.id and id ~= p.id then return end
+  if p then gateEnd(p.act) end
   S.cancelPending = nil
   if not S.frame or not S.frame:IsShown() then return end
   setStatus("Auction cancelled.", T.good)
   queryOwned()
+end
+S.cancelled = cancelled
+function events.AUCTION_CANCELED(auctionID) cancelled(okv(auctionID)) end
+
+-- The chat lines the game prints for a post or a cancel: some clients send them when the events don't come.
+local function systemLine(text)
+  if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return end
+  local started, removed = rawget(_G, "ERR_AUCTION_STARTED"), rawget(_G, "ERR_AUCTION_REMOVED")
+  if started and text == started and (S.posting or S.late or S.owed) then
+    created("chat")
+    if ns.sellAllEvent then pcall(ns.sellAllEvent, "AUCTION_HOUSE_AUCTION_CREATED") end
+  elseif removed and text == removed and S.cancelPending then
+    cancelled(nil)
+    if ns.sellAllEvent then pcall(ns.sellAllEvent, "AUCTION_CANCELED") end
+  end
+end
+S.systemLine = systemLine
+local chat = CreateFrame("Frame")
+pcall(chat.RegisterEvent, chat, "CHAT_MSG_SYSTEM")
+chat:SetScript("OnEvent", function(_, _, text) systemLine(text) end)
+
+-- The auction house's gate or status changed: Post and Cancel undercut follow it, and a stuck auction house says so.
+if ns.ahq and ns.ahq.onChange then
+  ns.ahq.onChange(function()
+    if not (S.frame and S.frame:IsShown()) then return end
+    updateTotals()
+    renderOwned()
+    if ns.sellAllEvent then pcall(ns.sellAllEvent, "AHQ_CHANGED") end   -- Sell all's button follows it too
+    local t = ns.ahq.statusText and ns.ahq.statusText()
+    if t then setStatus(t, T.bad) end
+  end)
 end
 
 local ev = CreateFrame("Frame")

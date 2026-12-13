@@ -146,7 +146,8 @@ function A.stateOf(e)
   return R.state({
     posting = job ~= nil and job.entry == e,
     warned = C.S.warned ~= nil and C.S.warned.entry == e,
-    held = GetTime() < A.holdUntil,
+    -- also while the auction house is busy (a search of ours, or the last action): one action at a time
+    held = GetTime() < A.holdUntil or (C.S.gateFree ~= nil and not C.S.gateFree()),
     live = live, job = e.g.ckey and C.Live.jobs[e.g.ckey] ~= nil, result = res,
   }, now()), res
 end
@@ -317,7 +318,8 @@ function A.cancelState(c)
   local C = core()
   if not c then return "done" end
   if c.a.cancelling or C.S.cancelPending then return "posting" end
-  if c.fresh then return GetTime() < A.holdUntil and "wait" or "post" end
+  local busy = C.S.gateFree and not C.S.gateFree()
+  if c.fresh then return (GetTime() < A.holdUntil or busy) and "wait" or "post" end
   if c.a.ckey and C.Live.jobs[c.a.ckey] then return "checking" end
   return "check"
 end
@@ -746,6 +748,13 @@ function A.show(on)
   local f = C and C.makeFrame()
   if not f then return end
   local O = A.frame or makeView(f)
+  -- a confirm the other view asked for is dropped: it can't hold this one's buttons
+  local S = C.S
+  if S.warned and ((on and not S.warned.entry) or (not on and S.warned.entry)) then
+    S.warned = nil
+    if f.confirm then f.confirm:Hide() end
+  end
+  if on and S.precheck then S.precheck = nil; if f.confirm then f.confirm:Hide() end end
   for _, p in ipairs(f.mainParts or {}) do p:SetShown(not on) end
   f.sellAllBtn:SetText(on and "Quick sell" or "Sell all")
   f.sellAllBtn:EdbActive(on)

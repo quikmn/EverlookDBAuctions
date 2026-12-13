@@ -68,7 +68,8 @@ local function itemRows(itemKey)
       if link then vname = select(3, ns.variantOf(B.id, link)) end
       rows[#rows + 1] = {
         auctionID = okv(r.auctionID), buyout = buy, unit = buy, qty = q,   -- the buyout is per item; quantity is how many are up
-        mine = okv(r.containsOwnerItem) == true, left = okv(r.timeLeftSeconds), band = okv(r.timeLeft), link = link,
+        -- yours or your account's other characters' (where the game says so): never bought, never a deal
+        mine = okv(r.containsOwnerItem) == true or okv(r.containsAccountItem) == true, left = okv(r.timeLeftSeconds), band = okv(r.timeLeft), link = link,
         vname = vname, ench = ns.enchantOf and ns.enchantOf(B.id, link) or nil,
       }
     end
@@ -243,14 +244,23 @@ local function estimate(qty)
   return qty - left, cost
 end
 
--- The line beside Buy for stackable goods: what that many would cost, or why Buy can't be pressed.
+-- The line beside Buy for stackable goods: what that many would cost, or why Buy can't be pressed; and a red note when
+-- that many reaches into much dearer auctions.
 function B.summaryText(qty, loaded)
   if not loaded then return "" end
   if qty < 1 then return "Type how many to buy." end
   local got, cost = estimate(qty)
   if got <= 0 then return "None for sale from other sellers." end
   if got < qty then return ("Only %s for sale (about %s)."):format(num(got), money(cost)) end
-  return ("%s for about %s"):format(num(got), money(cost))
+  local text = ("%s for about %s"):format(num(got), money(cost))
+  if ns.quoteSpread then
+    local low, high, far = ns.quoteSpread(B.rows, qty)
+    if far then
+      text = text .. ("  " .. UI.hex(T.bad) .. "some at %s each, %d%% over the cheapest|r"):format(money(high),
+        math.floor((high / low - 1) * 100 + 0.5))
+    end
+  end
+  return text
 end
 
 -- A result from a search for an enchant (row.wantEnchants, from Search.lua): the cheapest auction with one of those
@@ -277,9 +287,53 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Buying: Buy arms Confirm; Confirm buys once.
 
+-- The action gate (AHQuery.lua): one auction house action at a time, never while a search of ours is out.
+local function gateFree()
+  local Q = ns.ahq
+  if Q and Q.actFree then return (Q.actFree()) and true or false end
+  return true
+end
+local function gateEnd()
+  local a = B.act
+  B.act = nil
+  if a and ns.ahq and ns.ahq.actEnd then ns.ahq.actEnd(a) end
+end
+-- Takes the gate for an action of `kind`; false (and says why) when the auction house can't take one now.
+local function gateBegin(kind, onDropped)
+  gateEnd()
+  local Q = ns.ahq
+  if not (Q and Q.actBegin) then return true end
+  local a, why = Q.actBegin(kind, { onDropped = onDropped })
+  if not a then
+    setStatus(Q.actText(why), T.mute)
+    render()
+    return false
+  end
+  B.act = a
+  return true
+end
+
 local function cancelQuote()
   if (B.quote or B.starting) and AH.CancelCommoditiesPurchase then pcall(AH.CancelCommoditiesPurchase) end
+  if B.starting then gateEnd() end
   B.quote, B.starting, B.asking = nil, nil, nil
+end
+
+-- The server dropped a message (too busy) while ours was out. A price quote is simply asked again; a purchase most
+-- likely wasn't taken, but its word still counts if it comes (the late slot), and the auctions are looked at again.
+local function droppedBuy()
+  if not ns.buyOpen then return end
+  if B.starting then
+    cancelQuote()
+    setStatus("The auction house was too busy to send a price. Press Buy to ask again.", T.mute)
+    render()
+  elseif B.pending then
+    B.late, B.pending = B.pending, nil
+    gateEnd()
+    setStatus("The auction house was too busy and may not have taken that. Check your mailbox before you buy again; looking at the auctions again.", T.bad)
+    C_Timer.After(0.5, function() if ns.buyOpen then send() end end)
+    render()
+  end
 end
 
 local function disarm()
@@ -302,7 +356,9 @@ local function buyItem()
   B.armed = nil
   if GetMoney() < r.buyout then setStatus("Not enough money.", T.bad); render(); return end
   if not AH.PlaceBid then setStatus("This client can't buy auctions.", T.bad); return end
+  if not gateBegin("bid", droppedBuy) then return end
   local okCall, err = pcall(AH.PlaceBid, r.auctionID, r.buyout)
+  if not okCall then gateEnd() end
   if okCall then
     local id = r.auctionID
     B.pending, B.late = id, nil
@@ -312,6 +368,7 @@ local function buyItem()
     C_Timer.After(5, function()
       if B.pending == id then
         B.pending, B.sel, B.late = nil, nil, id
+        gateEnd()
         setStatus("No word from the auction house about that purchase yet. Check your mailbox before you buy again; looking at the auctions again.", T.bad)
         if ns.buyOpen then send() end
         render()
@@ -342,15 +399,18 @@ local function buyCommodity()
       render()
       return
     end
+    if not AH.ConfirmCommoditiesPurchase then setStatus("This client can't buy commodities.", T.bad); return end
+    if not gateBegin("confirm", droppedBuy) then return end
     B.quote = nil
     B.buying = { qty = quote.qty, cost = quote.total }
-    if not AH.ConfirmCommoditiesPurchase then setStatus("This client can't buy commodities.", T.bad); return end
     local okCall, err = pcall(AH.ConfirmCommoditiesPurchase, B.id, quote.qty)
+    if not okCall then gateEnd() end
     if okCall then
       B.pending, B.late = "commodity", nil
       C_Timer.After(8, function()
         if B.pending == "commodity" then
           B.pending, B.late = nil, "commodity"
+          gateEnd()
           setStatus("No word from the auction house about that purchase yet. Check your mailbox before you buy again; looking at the auctions again.", T.bad)
           if ns.buyOpen then send() end
           render()
@@ -364,7 +424,9 @@ local function buyCommodity()
     return
   end
   if not AH.StartCommoditiesPurchase then setStatus("This client can't buy commodities.", T.bad); return end
+  if not gateBegin("quote", droppedBuy) then return end
   local okCall, err = pcall(AH.StartCommoditiesPurchase, B.id, qty)
+  if not okCall then gateEnd() end
   if okCall then
     local ask = {}
     B.starting, B.asking = qty, ask
@@ -506,12 +568,12 @@ function render()
     if B.quote then
       btn:SetText("Confirm " .. money(B.quote.total))
       btn:EdbActive(true)
-      btn:SetEnabled(GetMoney() >= B.quote.total)
+      btn:SetEnabled(GetMoney() >= B.quote.total and gateFree())
     else
       btn:SetText(B.starting and "Getting price..." or "Buy")
       btn:EdbActive(false)
       local got = estimate(B.qty or 0)
-      btn:SetEnabled(B.loaded and not B.starting and not B.pending and got > 0 and got == (B.qty or 0))
+      btn:SetEnabled(B.loaded and not B.starting and not B.pending and got > 0 and got == (B.qty or 0) and gateFree())
     end
   else
     local r = B.sel
@@ -532,11 +594,13 @@ function render()
       btn:SetText("Buy")
       btn:EdbActive(false)
     end
-    btn:SetEnabled(r ~= nil and r.buyout ~= nil and not r.mine and not B.pending and GetMoney() >= (r.buyout or 0))
+    btn:SetEnabled(r ~= nil and r.buyout ~= nil and not r.mine and not B.pending and GetMoney() >= (r.buyout or 0)
+      and gateFree())
   end
 end
 
 local function close()
+  gateEnd()
   B.pending = nil
   B.deal = nil
   B.look, B.lookKey = nil, nil
@@ -561,6 +625,7 @@ local function makeFrame()
   -- buying run, drop answers on their way, and stay closed, so it never comes back later with old auctions
   f:SetScript("OnHide", function(self)
     cancelQuote()
+    gateEnd()
     B.armed, B.pending, B.deal = nil, nil, nil
     B.look, B.lookKey = nil, nil
     B.gen = (B.gen or 0) + 1
@@ -849,6 +914,7 @@ local events = {}
 
 function events.COMMODITY_PRICE_UPDATED(unit, total)
   if not ns.buyOpen or not B.starting then return end
+  gateEnd()   -- the server answered: the quote is held, nothing is out
   total = okv(total)
   if type(total) ~= "number" or total <= 0 then
     -- a price we can't read is never paid
@@ -859,9 +925,12 @@ function events.COMMODITY_PRICE_UPDATED(unit, total)
   end
   local quote = { qty = B.starting, unit = okv(unit), total = total }
   -- the event carries no quantity: a total far under what the listed auctions cost for this quantity is the answer
-  -- for an earlier, smaller Buy press, and is never shown or paid (Confirm would buy the new quantity)
+  -- for an earlier, smaller Buy press, and is never shown or paid (Confirm would buy the new quantity); more than 5%
+  -- over the listed price (the cheapest sold meanwhile) is refused, as Blizzard's own dialog does (ns.quoteVerdict,
+  -- AHQuery.lua: Buy this list uses the same)
   local _, listedNow = estimate(quote.qty)
-  if listedNow > 0 and quote.total < listedNow * 0.8 then
+  local verdict = ns.quoteVerdict and ns.quoteVerdict(quote.total, quote.qty, { listed = listedNow })
+  if verdict and verdict.why == "stale" then
     cancelQuote()
     setStatus("The quantity changed while the price was on its way, so nothing was bought. Press Buy to ask again.", T.bad)
     render()
@@ -877,12 +946,10 @@ function events.COMMODITY_PRICE_UPDATED(unit, total)
     render()
     return
   end
-  -- more than 5% over the listed price (the cheapest sold meanwhile): refused, as Blizzard's own dialog does
-  local _, listed = estimate(quote.qty)
-  if listed > 0 and quote.total > listed * 1.05 then
+  if verdict then
     cancelQuote()
     setStatus(("The price went up to %s (from %s). Not bought; looking at the auctions again."):format(
-      money(quote.total), money(listed)), T.bad)
+      money(quote.total), money(listedNow)), T.bad)
     C_Timer.After(0.5, function() if ns.buyOpen then send() end end)
     render()
     return
@@ -904,14 +971,18 @@ function events.COMMODITY_PRICE_UPDATED(unit, total)
   render()
 end
 
+-- The quote can't be had (some sold meanwhile): the purchase is let go and the auctions looked at again.
 function events.COMMODITY_PRICE_UNAVAILABLE()
   if not ns.buyOpen or not (B.starting or B.quote) then return end
-  B.starting, B.quote, B.asking = nil, nil, nil
-  setStatus("That many aren't for sale right now (some sold meanwhile). Nothing was bought; try a smaller amount.", T.bad)
+  cancelQuote()
+  gateEnd()
+  setStatus("That many aren't for sale right now (some sold meanwhile). Nothing was bought; looking at the auctions again.", T.bad)
+  C_Timer.After(0.5, function() if ns.buyOpen then send() end end)
   render()
 end
 
 local function bought(text)
+  gateEnd()
   B.pending, B.sel, B.armed, B.dealSel, B.late = nil, nil, nil, nil, nil
   if B.lookKey then
     -- a deal from Look again: it drops off the Deals list, and the panel goes back to it (no search by itself)
@@ -939,6 +1010,7 @@ end
 
 function events.COMMODITY_PURCHASE_FAILED()
   if not ns.buyOpen or (B.pending ~= "commodity" and B.late ~= "commodity") then return end
+  gateEnd()
   B.pending, B.late, B.buying = nil, nil, nil
   setStatus("The purchase didn't go through, so nothing was paid (the auctions may have changed). Looking at them again.", T.bad)
   C_Timer.After(0.5, function() if ns.buyOpen then send() end end)
@@ -954,6 +1026,7 @@ end
 -- The auction house refused an item purchase (sold already, not enough money...): say why and look again.
 function events.AUCTION_HOUSE_SHOW_ERROR(err)
   if not ns.buyOpen or type(B.pending) ~= "number" then return end
+  gateEnd()
   B.pending, B.sel, B.armed, B.buying, B.dealSel = nil, nil, nil, nil, nil
   local why = _G.AuctionHouseUtil and AuctionHouseUtil.GetErrorText and try(AuctionHouseUtil.GetErrorText, err)
   setStatus("The auction house refused the purchase" .. ((why and why ~= "") and (": " .. why) or "") ..
@@ -971,3 +1044,6 @@ end
 local ev = CreateFrame("Frame")
 for e in pairs(events) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, e, ...) events[e](...) end)
+
+-- Buy turns on again when the auction house is free for an action (a search of ours answered, the last action done)
+if ns.ahq and ns.ahq.onChange then ns.ahq.onChange(function() if ns.buyOpen then render() end end) end

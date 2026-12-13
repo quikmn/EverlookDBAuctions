@@ -1,5 +1,17 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Buying: if the price goes up between asking and buying, or above your list's max, nothing is bought; the addon looks at the auctions again instead.
+- Buying: a warning when the amount you want reaches into much dearer auctions.
+- Posting, cancelling and bidding happen one at a time, and never while a search is out, so a slow server can't make you post twice.
+- Quick sell: Post first checks the live price if it's over a minute old, asks once before posting far under the market or under the vendor price, and stays off when you can't pay the deposit.
+- Cancel undercut leaves auctions with a bid alone, shows the cancel fee, and no longer cancels because of one or two cheap bait listings.
+- Your alts' auctions on the same account count as yours.
+- Searches are steadier: a dropped search is sent again at once, a stuck auction house is shown in the status line, and long browses read past 8 pages.
+- Deals no longer shows an item as cheap when most of its listings are at that price.
+- Imported shopping lists read the amount and max price correctly.
+
 ## v0.46.5 (2026-12-13)
 
 - The "Hurray! Sold" card no longer claims you sold your whole post (like 23x) when a buyer takes part of a stack. For items that stack it shows the price each.
