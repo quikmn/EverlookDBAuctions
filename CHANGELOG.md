@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.46.5 (2026-12-13)
 
 - The "Hurray! Sold" card no longer claims you sold your whole post (like 23x) when a buyer takes part of a stack. For items that stack it shows the price each.
 
