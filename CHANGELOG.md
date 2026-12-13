@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Tooltips: where you and your alts have an item now shows only while you hold Shift.
+
 ## v0.46.1 (2026-12-13)
 
 - Tooltips: price advice is now one Sell line and one Buy line. Sell shows the best place and what you get there (the other place beside it); Buy shows the cheapest place, at your vendor price. Gone: separate "Most profit", "Sell to vendor", "Buy from vendor" and "Buying? Get it from a vendor" lines.

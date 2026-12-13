@@ -134,7 +134,11 @@ def inventory(source_of, vendor_setup):
     check(len(sink.rows) == 0, "Tooltips setting off: no line")
     ns.tipOn = lua.eval("function() return true end")
     ns.where.tooltip(sink, 2589)
-    check(len(sink.rows) == 1, "on: one line")
+    check(len(sink.rows) == 0, "on, no Shift: nothing (where you have it shows with Shift)")
+    G.IsShiftKeyDown = lua.eval("function() return true end")
+    ns.where.tooltip(sink, 2589)
+    check(len(sink.rows) == 1, "on, Shift held: the line")
+    G.IsShiftKeyDown = None
 
     # mail: the mailbox while it is open, money without C.O.D.
     G.MAILS = lua.eval("""{ { sender = "Bob", subject = "hi", money = 300, cod = 0, items = { { id = 2592, count = 4 } } },
