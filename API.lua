@@ -42,6 +42,9 @@
 --   api.inventory                         (version 7) what every character of the account has, and where: one store
 --                                         for every EverlookDB addon (Inventory.lua). Only the characters that share
 --                                         this auction house (this realm and faction) are counted. Copies, as always.
+--                                         With the EverlookDB Inventory addon loaded it reads from there (its own API:
+--                                         EverlookInventoryAPI), and characters on your other WoW accounts count too:
+--                                         their entries have other = true and account = that account's name.
 --     .count(item)                        { total (your characters), mine, alts, guild (guild bank), chars = { { key,
 --                                         name, class, me, total, bags, bank, mail, listed, worn } } (you first, then
 --                                         the most), guilds = { { name, n } } }; nil for no item

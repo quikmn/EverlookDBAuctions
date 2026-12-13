@@ -77,7 +77,7 @@ local function altsOf(id)
   for _, e in ipairs(inv.chars or {}) do
     if not e.me then
       local k = (e.bags or 0) + (e.bank or 0) + (e.mail or 0)
-      if k > 0 then n = n + k; who[#who + 1] = ("%s %d"):format(e.name or "?", k) end
+      if k > 0 then n = n + k; who[#who + 1] = ("%s%s %d"):format(e.name or "?", e.other and " (other account)" or "", k) end
     end
   end
   return n, table.concat(who, ", ")

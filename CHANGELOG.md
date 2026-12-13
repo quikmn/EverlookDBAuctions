@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- With the new EverlookDB Inventory addon installed, the "where you have it" tooltip line comes from it (still only while you hold Shift), and shopping lists, Sell all and the Characters page count your characters on your other WoW account too, marked "other account". Without it, everything works as before.
+
 ## v0.46.5 (2026-12-13)
 
 - The "Hurray! Sold" card no longer claims you sold your whole post (like 23x) when a buyer takes part of a stack. For items that stack it shows the price each.
