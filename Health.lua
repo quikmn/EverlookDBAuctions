@@ -7,6 +7,10 @@
 --                   addon then finds the realm itself, see readRealm)
 --   item            "ok", "slow" (not loaded within a few seconds) or "none" (no item API)
 --   missing         auction APIs that are not there (a full scan can't work without them)
+--   errors          how many different problems the addon caught and got past in the last 7 days (the error ledger,
+--                   db.errors: where and the message are in the saved data, only the count is here)
+--   scan            the full scan's counters (db.counters): how scans ended (done, noanswer, late, closed, stalled,
+--                   empty, refused), unreadable rows, lists that grew, saved data reset; counts only
 local _, ns = ...
 
 -- what a full scan needs, on the auction API this client has
@@ -65,6 +69,15 @@ function ns.HealthCheck(db, version)
     h.item = "slow"
     if C_Item and C_Item.RequestLoadItemDataByID then call(C_Item.RequestLoadItemDataByID, PROBE_ITEM) end
     if C_Timer and C_Timer.After then C_Timer.After(10, function() if itemName(PROBE_ITEM) then h.item = "ok" end end) end
+  end
+  local okE, errs = pcall(function() return ns.recentErrors and ns.recentErrors() end)
+  h.errors = okE and type(errs) == "table" and #errs or 0
+  if type(db.counters) == "table" then
+    local scan
+    for k, v in pairs(db.counters) do
+      if type(k) == "string" and type(v) == "number" then scan = scan or {}; scan[k] = v end
+    end
+    h.scan = scan
   end
   return h
 end
