@@ -1413,6 +1413,51 @@ local function askConfirm(job)
   updateTotals()
 end
 
+-- The post log: the last 10 posts with what was sent and every auction house event in the 20 seconds after it, kept
+-- in the saved data (sell.postLog) so a post that got no answer can be looked into after a /reload.
+local LOG_EVENTS = { "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_AUCTIONS_CREATED", "AUCTION_HOUSE_POST_ERROR",
+  "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_SHOW_NOTIFICATION",
+  "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION", "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
+  "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
+  "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_MULTISELL_START",
+  "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE", "OWNED_AUCTIONS_UPDATED", "UI_ERROR_MESSAGE",
+  "CHAT_MSG_SYSTEM", "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_CLOSED" }
+local logFrame, logEntry, logUntil
+local function plain(v)
+  if v == nil then return "nil" end
+  if issecretvalue and issecretvalue(v) then return "?" end
+  if type(v) == "table" then return "{}" end
+  return tostring(v):sub(1, 80)
+end
+local function logPost(job, loc, okCall, ret)
+  local s = sdb()
+  if not s then return end
+  s.postLog = s.postLog or {}
+  local bag, slot
+  if loc and loc.GetBagAndSlot then bag, slot = loc:GetBagAndSlot() end
+  local readyFn = AH.IsThrottledMessageSystemReady
+  local e = { at = time(), item = job.id, name = job.name, qty = job.qty, unit = job.unit, dur = job.dur,
+    commodity = job.commodity and 1 or 0, status = plain(loc and try(AH.GetItemCommodityStatus, loc)),
+    avail = plain(loc and try(AH.GetAvailablePostCount, loc)), bag = plain(bag), slot = plain(slot),
+    ready = plain(readyFn and try(readyFn)), ok = plain(okCall), ret = plain(ret), build = plain(select(2, GetBuildInfo())),
+    bag0 = plain(job.bag0), ev = {} }
+  table.insert(s.postLog, 1, e)
+  while #s.postLog > 10 do table.remove(s.postLog) end
+  job.log = e
+  logEntry, logUntil = e, GetTime() + 20
+  if not logFrame then
+    logFrame = CreateFrame("Frame")
+    for _, ev in ipairs(LOG_EVENTS) do pcall(logFrame.RegisterEvent, logFrame, ev) end
+    logFrame:SetScript("OnEvent", function(_, ev, ...)
+      if not logEntry or GetTime() > logUntil or #logEntry.ev >= 40 then return end
+      if ev == "CHAT_MSG_SYSTEM" or ev == "UI_ERROR_MESSAGE" or ev:find("AUCTION", 1, true) or ev == "BAG_UPDATE_DELAYED" then
+        local a, b, c = ...
+        logEntry.ev[#logEntry.ev + 1] = ("%.1f %s %s %s %s"):format(GetTime() - (logUntil - 20), ev, plain(a), plain(b), plain(c))
+      end
+    end)
+  end
+end
+
 -- One post to the auction house (one call): g is the item, loc where it is in the bags. `extra` goes into the job
 -- (Sell all's callbacks: onDone, onConfirm, owner). Returns the job, or nil when nothing was sent.
 local function postJob(g, loc, qty, unit, dur, extra)
@@ -1433,6 +1478,7 @@ local function postJob(g, loc, qty, unit, dur, extra)
     -- quantity is how many auctions of one; the buyout is per auction, so per item (as Blizzard's own Sell tab does)
     okCall, needsConfirm = pcall(AH.PostItem, loc, dur, qty, nil, unit)
   end
+  pcall(logPost, job, loc, okCall, needsConfirm)
   if not okCall then
     gateEnd(act)
     setStatus("Couldn't post: " .. tostring(needsConfirm), T.bad)
