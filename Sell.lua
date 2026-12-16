@@ -1536,7 +1536,7 @@ end
 -- Test: /eahpost posts the item picked in Quick sell with one bare game call (no gate, no checks, no waiting), to
 -- tell a post the game drops for every addon from one our own steps break. Chat says what came back.
 SLASH_EVERLOOKAUCTIONSPOST1 = "/eahpost"
-SlashCmdList.EVERLOOKAUCTIONSPOST = function()
+if SlashCmdList then SlashCmdList.EVERLOOKAUCTIONSPOST = function()
   local say = function(m) print("|cff4fc3f7EverlookDB test post|r: " .. m) end
   local g = S.sel
   if not g then say("pick an item in Quick sell first.") return end
@@ -1562,7 +1562,7 @@ SlashCmdList.EVERLOOKAUCTIONSPOST = function()
     local now = bagCount(g.id)
     say((job.bag0 and now and now < job.bag0) and "it went up (it left your bags)." or "nothing left your bags.")
   end)
-end
+end end
 
 local confirmJob   -- below
 -- The confirm: one more click posts it.
