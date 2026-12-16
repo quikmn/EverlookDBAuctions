@@ -134,6 +134,19 @@ end
 
 local DE_QUALITY = { uncommon = true, rare = true, epic = true }   -- what can be disenchanted
 
+-- How many units are listed at most `limit`, at the least (from the scan's lowest, 10th-percentile and middle price).
+-- Many at that price is just what it sells for: one, two, a handful is a deal; dozens are not.
+function D.cheapUnits(row, limit)
+  local qty = row.qty or 1
+  if type(row.median) == "number" and row.median > 0 and row.median <= limit then return math.ceil(qty / 2) end
+  if type(row.p10) == "number" and row.p10 <= limit then return math.ceil(qty * 0.1) end
+  return 1
+end
+D.DEEP = 5   -- more than this many at the deal's price (stacks for stackable goods) and it is no deal
+function D.tooMany(row, limit)
+  return D.cheapUnits(row, limit) > D.DEEP * math.max(1, row.stack or 1)
+end
+
 local function pctText(price, usual)
   return ("%d%% of usual"):format(math.floor(price / usual * 100 + 0.5))
 end
@@ -195,7 +208,7 @@ function D.builder(rows, o)
     -- under pct of the usual price, making at least the minimum after the cut; not when the scan's own middle price
     -- is under the limit too (over half of what is listed is that cheap: the market has moved, it's no deal)
     local moved = type(row.median) == "number" and row.median > 0 and usual and row.median <= math.floor(usual * pct)
-    if o.cheap ~= false and usual and price < usual * pct and not moved then
+    if o.cheap ~= false and usual and price < usual * pct and not moved and not D.tooMany(row, math.floor(usual * pct)) then
       local limit = math.floor(usual * pct)
       local units = unitsOf(row, limit)
       local profit = math.floor(resale * units)
@@ -231,7 +244,7 @@ function D.builder(rows, o)
         if type(v) ~= "number" then v = false end
         if id ~= nil then valueBy[id] = v end
       end
-      if v and v > price then
+      if v and v > price and not D.tooMany(row, math.floor(v * (1 - cut))) then
         local profit = math.floor(v * (1 - cut) - price)
         if profit >= minP then
           reasons = reasons or {}
@@ -379,7 +392,7 @@ end
 
 -- Whether over half of what others list in a live answer is at most `limit`: then the market has moved down and a
 -- "cheap" deal is no deal any more (the usual price is out of date).
-function D.marketMoved(rows, limit)
+function D.marketMoved(rows, limit, stack)
   local cheap, all = 0, 0
   for _, r in ipairs(rows or {}) do
     local n = r.others
@@ -389,7 +402,7 @@ function D.marketMoved(rows, limit)
       if r.unit <= limit then cheap = cheap + n end
     end
   end
-  return all > 0 and cheap * 2 > all
+  return all > 0 and (cheap * 2 > all or cheap > D.DEEP * math.max(1, stack or 1))
 end
 
 -- Only "cheap" (or watched) reasons: a deal that rests on the usual price alone.
@@ -397,6 +410,16 @@ local function onlyCheap(deal)
   local any = false
   for _, r in ipairs(deal.reasons or {}) do
     if r.kind ~= "cheap" and r.kind ~= "watch" then return false end
+    any = true
+  end
+  return any
+end
+
+-- A deal that rests on market prices alone (the usual price or disenchanting): many at that price undoes it.
+local function onlyDeep(deal)
+  local any = false
+  for _, r in ipairs(deal.reasons or {}) do
+    if r.kind ~= "cheap" and r.kind ~= "watch" and r.kind ~= "de" then return false end
     any = true
   end
   return any
@@ -490,9 +513,9 @@ function D.onLive(key, rows, complete, commodity)
     return "noanswer"
   end
   local pick = D.livePick(rows, deal.limit, commodity)
-  if pick and onlyCheap(deal) and D.marketMoved(rows, deal.limit) then
+  if pick and onlyDeep(deal) and D.marketMoved(rows, deal.limit, deal.row and deal.row.stack) then
     D.look = { state = "gone", name = deal.name,
-      text = ("Most of the %s listed is at that price now: the usual price has moved, so it's no deal. Dropped from the list."):format(deal.name) }
+      text = ("Lots of %s are listed at that price now: that's just what it sells for, so it's no deal. Dropped from the list."):format(deal.name) }
     D.drop(key)
     return "gone"
   end

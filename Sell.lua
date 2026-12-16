@@ -1421,7 +1421,7 @@ local LOG_EVENTS = { "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_AUCTIONS_CR
   "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
   "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_MULTISELL_START",
   "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE", "OWNED_AUCTIONS_UPDATED", "UI_ERROR_MESSAGE",
-  "CHAT_MSG_SYSTEM", "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_CLOSED" }
+  "CHAT_MSG_SYSTEM", "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_CLOSED", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }
 local logFrame, logEntry, logUntil
 local function plain(v)
   if v == nil then return "nil" end
@@ -1450,7 +1450,7 @@ local function logPost(job, loc, okCall, ret)
     for _, ev in ipairs(LOG_EVENTS) do pcall(logFrame.RegisterEvent, logFrame, ev) end
     logFrame:SetScript("OnEvent", function(_, ev, ...)
       if not logEntry or GetTime() > logUntil or #logEntry.ev >= 40 then return end
-      if ev == "CHAT_MSG_SYSTEM" or ev == "UI_ERROR_MESSAGE" or ev:find("AUCTION", 1, true) or ev == "BAG_UPDATE_DELAYED" then
+      if ev == "CHAT_MSG_SYSTEM" or ev == "UI_ERROR_MESSAGE" or ev:find("AUCTION", 1, true) or ev:find("ADDON_ACTION", 1, true) or ev == "BAG_UPDATE_DELAYED" then
         local a, b, c = ...
         logEntry.ev[#logEntry.ev + 1] = ("%.1f %s %s %s %s"):format(GetTime() - (logUntil - 20), ev, plain(a), plain(b), plain(c))
       end
