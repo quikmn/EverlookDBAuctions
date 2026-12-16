@@ -79,7 +79,7 @@
 -- StartMoving/StartSizing in every window of ours (see "Moving and resizing windows"): the window follows the mouse,
 -- is held by its top left corner and nothing else places it while it moves. "/x debug moves" prints the move log.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 30
+local MAJOR, MINOR = "EverlookUI-1", 33
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -99,7 +99,7 @@ UI.Theme = {
 	text      = { 0.910, 0.918, 0.937, 1 },
 	muted     = { 0.553, 0.580, 0.639, 1 },
 	gold      = { 0.961, 0.776, 0.341, 1 },   -- section headings
-	accent    = { 0.353, 0.663, 1.000, 1 },   -- #5aa9ff (Lattice blue)
+	accent    = { 0.353, 0.663, 1.000, 1 },   -- #5aa9ff (Khalia Raid Frames' blue)
 	accentDim = { 0.353, 0.663, 1.000, 0.16 },
 	accentFill = { 0.288, 0.508, 0.752, 1 },   -- the accent for filled areas (switches, buttons, slider fill): softer
 	danger    = { 0.937, 0.365, 0.365, 1 },
@@ -2714,7 +2714,7 @@ function App:GetSetting(key)
 end
 
 ------------------------------------------------------------------------
--- Settings from the addon's own window (EverlookUI 11). An addon that draws its own settings window (Lattice) and
+-- Settings from the addon's own window (EverlookUI 11). An addon that draws its own settings window (Khalia Raid Frames) and
 -- registers no app:Setting can still have "/x <setting> <value>", "/x get", "/x ai" and "/x apply":
 --   app:ProvideSettings(fn, opts)
 -- fn(app) returns the settings as groups, { { title = "Layout » Frame size", defs = { def, ... } }, ... }, or as one
@@ -3197,7 +3197,7 @@ function App:PrintStatus()
 	for _, l in ipairs(lines or {}) do DEFAULT_CHAT_FRAME:AddMessage("  " .. tostring(l)) end
 end
 
--- "/x search <words>": the window, its search box filled. Lattice-style apps with their own window override it.
+-- "/x search <words>": the window, its search box filled. Apps with their own window (Khalia Raid Frames) override it.
 function App:OpenSearch(text)
 	self:Open()
 	local box = self.window and self.window.searchBox
@@ -6569,6 +6569,9 @@ UI.Family = {
 	{ folder = "EverlookDBCamping", color = { 1.00, 0.56, 0.30 }, name = "EverlookDB Camping", short = "Camping", what = "campfires", icon = "flag",
 	  slash = "/ecamp", private = true,
 	  blurb = "Camp timers, what this fire gives and lacks, your rested XP, and a checklist for your next campfire upgrade." },
+	{ folder = "EverlookDBSummons", color = { 0.70, 0.56, 1.00 }, name = "EverlookDB Summons", short = "Summons", what = "warlock summons", icon = "globe",
+	  slash = "/esum", app = true,
+	  blurb = "Find a warlock to summon you and whisper them in one click. Warlocks: tell everyone where you summon to." },
 	{ folder = "EverlookPets", color = { 0.56, 0.80, 0.42 }, name = "EverlookDB Pets", short = "Pets", what = "hunter pets", icon = "paw",
 	  slash = "/epets", cf = true, app = true,
 	  blurb = "For hunters: what your pet knows, the best rank its level allows and where to learn it, and a bestiary of tameable beasts." },
@@ -6590,8 +6593,8 @@ UI.Family = {
 	{ folder = "PlayerNotes", color = { 0.94, 0.76, 0.52 }, name = "Player Notes", short = "Notes", what = "notes on players", icon = "note",
 	  slash = "/note", app = true,
 	  blurb = "A private note on any player, shown in tooltips, in chat and when they join your group." },
-	{ folder = "LatticePartyRaidFrames", color = { 0.54, 0.74, 1.00 }, name = "Lattice", short = "Lattice", what = "party and raid frames", icon = "frames",
-	  slash = "/lattice", cf = true, app = true,
+	{ folder = "KhaliaRaidFrames", color = { 0.54, 0.74, 1.00 }, name = "Khalia Raid Frames", short = "Khalia", what = "party and raid frames", icon = "frames",
+	  slash = "/khalia", cf = true, app = true,
 	  blurb = "Clean party and raid frames with click-casting, aura indicators and dispel highlights." },
 	{ folder = "AuraCode", color = { 0.80, 0.56, 1.00 }, name = "AuraCode", short = "AuraCode", what = "auras as code", icon = "sparkle",
 	  slash = "/ac", private = true,
