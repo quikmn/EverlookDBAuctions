@@ -1465,19 +1465,25 @@ local function postJob(g, loc, qty, unit, dur, extra)
   if not g.commodity and not AH.PostItem then setStatus("This client can't post items.", T.bad); return end
   local job = { name = g.name, qty = qty, unit = unit, commodity = g.commodity, loc = loc, dur = dur, id = g.id, key = g.key }
   for k, v in pairs(extra or {}) do job[k] = v end
-  -- one action at a time, never while a search of ours is out (a post sent then can be refused)
-  local act = gateBegin("post", function() postDropped(job) end)
-  if not act then return end
-  job.act = act
+  -- one action at a time, never while a search of ours is out (a post sent then can be refused). Only looked at here:
+  -- the post call goes out first, straight from the click, and the gate is taken after it (taking it first, with its
+  -- listeners and panel updates, left the game refusing the post without a word on client 71427).
+  local Q = ns.ahq
+  if Q and Q.actFree then
+    local free, why = Q.actFree()
+    if not free then setStatus(Q.actText(why), T.mute); return end
+  end
   job.bag0 = bagCount(g.id)
   local okCall, needsConfirm
-  if ns.ahq and ns.ahq.holdForPost then ns.ahq.holdForPost(4) end
   if g.commodity then
     okCall, needsConfirm = pcall(AH.PostCommodity, loc, dur, qty, unit)
   else
     -- quantity is how many auctions of one; the buyout is per auction, so per item (as Blizzard's own Sell tab does)
     okCall, needsConfirm = pcall(AH.PostItem, loc, dur, qty, nil, unit)
   end
+  if Q and Q.holdForPost then Q.holdForPost(4) end
+  local act = gateBegin("post", function() postDropped(job) end) or {}
+  job.act = act
   pcall(logPost, job, loc, okCall, needsConfirm)
   if not okCall then
     gateEnd(act)
