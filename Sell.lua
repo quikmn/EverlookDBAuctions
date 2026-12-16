@@ -1533,6 +1533,37 @@ local function post(sure)
   postJob(g, loc, qty, unit, dur)
 end
 
+-- Test: /eahpost posts the item picked in Quick sell with one bare game call (no gate, no checks, no waiting), to
+-- tell a post the game drops for every addon from one our own steps break. Chat says what came back.
+SLASH_EVERLOOKAUCTIONSPOST1 = "/eahpost"
+SlashCmdList.EVERLOOKAUCTIONSPOST = function()
+  local say = function(m) print("|cff4fc3f7EverlookDB test post|r: " .. m) end
+  local g = S.sel
+  if not g then say("pick an item in Quick sell first.") return end
+  local loc = locate(g)
+  if not loc then say("that item isn't in your bags.") return end
+  local qty, unit, dur = S.qty or 0, S.unit or 0, S.dur or 2
+  local job = { id = g.id, name = g.name, qty = qty, unit = unit, dur = dur, commodity = g.commodity, bag0 = bagCount(g.id) }
+  local ok, ret
+  if g.commodity then ok, ret = pcall(AH.PostCommodity, loc, dur, qty, unit)
+  else ok, ret = pcall(AH.PostItem, loc, dur, qty, nil, unit) end
+  pcall(logPost, job, loc, ok, ret)
+  if job.log then job.log.test = 1 end
+  say(("sent %s x %d at %d copper each (%s): %s %s"):format(g.name or "?", qty, unit, g.commodity and "commodity" or "item",
+    tostring(ok), tostring(ret)))
+  local f = CreateFrame("Frame")
+  for _, ev in ipairs({ "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_AUCTIONS_CREATED",
+    "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UI_ERROR_MESSAGE" }) do
+    pcall(f.RegisterEvent, f, ev)
+  end
+  f:SetScript("OnEvent", function(_, ev, a) say(ev .. (a ~= nil and (" " .. tostring(a)) or "")) end)
+  C_Timer.After(6, function()
+    f:UnregisterAllEvents()
+    local now = bagCount(g.id)
+    say((job.bag0 and now and now < job.bag0) and "it went up (it left your bags)." or "nothing left your bags.")
+  end)
+end
+
 local confirmJob   -- below
 -- The confirm: one more click posts it.
 local function confirmPost()
