@@ -473,6 +473,11 @@ local function maxStack(id)
   return (info[1] and info[9]) or 1
 end
 
+-- What an item in your bags goes for, for the bag list (and its order): the price a post would take from live auctions
+-- checked in the last LIVE_LIST seconds, else your last price for it, else the scan's. Set below, once liveFor is.
+local bagPrice
+local LIVE_LIST = 30 * 60
+
 local function collect()
   local s = sdb()
   local groups, byKey = {}, {}
@@ -513,7 +518,7 @@ local function collect()
   local fav = s and s.fav or {}
   local mem = s and s.memory or {}
   local function value(g)
-    local p = (mem[g.key] and mem[g.key].p) or g.scan
+    local p = bagPrice(g, mem[g.key])
     return p and p * g.count
   end
   table.sort(groups, function(a, b)
@@ -632,6 +637,19 @@ local function liveFor(c, itemID, commodity)
   local e = c and Live.cache[c] or nil
   if not e and commodity and itemID then e = Live.byId[itemID] end
   return usable(e) and e or nil
+end
+
+-- Live auctions found for an item version (g.key), whichever search found them: the picked item's, Sell all's.
+Live.byKey = {}
+bagPrice = function(g, mem)
+  local e = Live.byKey[g.key] or (g.id and Live.byId[g.id]) or nil
+  if usable(e) and time() - (e.at or 0) < LIVE_LIST then
+    if e.lowestOther and (not e.lowestMine or e.lowestOther < e.lowestMine) then
+      return undercutPrice((e.lone and e.second) or e.lowestOther)
+    end
+    if e.lowestMine then return e.lowestMine end
+  end
+  return (mem and mem.p) or g.scan
 end
 
 local function readCommodity(id)
@@ -1321,6 +1339,15 @@ end
 function onLive(c)
   if not S.frame or not S.frame:IsShown() then return end
   if ns.sellAllEvent then pcall(ns.sellAllEvent, "live", c) end
+  -- the bag list shows the price these live auctions give (for the picked item, and any other of yours they are for)
+  local e = Live.cache[c]
+  if e then
+    local cid, csuf = (c or ""):match("^(%d+):%-?%d+:(%-?%d+)$")
+    for _, g in ipairs(S.groups or {}) do
+      if g.ckey == c or (cid and g.key == cid .. ":" .. csuf) then Live.byKey[g.key] = e end
+    end
+    renderBags()
+  end
   if S.sel and S.sel.ckey == c then
     if S.holdLive == S.sel.key then S.holdLive = nil end
     applySuggestion()
@@ -1539,37 +1566,6 @@ local function post(sure)
   postJob(g, loc, qty, unit, dur)
 end
 
--- Test: /eahpost posts the item picked in Quick sell with one bare game call (no gate, no checks, no waiting), to
--- tell a post the game drops for every addon from one our own steps break. Chat says what came back.
-SLASH_EVERLOOKAUCTIONSPOST1 = "/eahpost"
-if SlashCmdList then SlashCmdList.EVERLOOKAUCTIONSPOST = function()
-  local say = function(m) print("|cff4fc3f7EverlookDB test post|r: " .. m) end
-  local g = S.sel
-  if not g then say("pick an item in Quick sell first.") return end
-  local loc = locate(g)
-  if not loc then say("that item isn't in your bags.") return end
-  local qty, unit, dur = S.qty or 0, S.unit or 0, S.dur or 2
-  local job = { id = g.id, name = g.name, qty = qty, unit = unit, dur = dur, commodity = g.commodity, bag0 = bagCount(g.id) }
-  local ok, ret
-  if g.commodity then ok, ret = pcall(AH.PostCommodity, loc, dur, qty, unit)
-  else ok, ret = pcall(AH.PostItem, loc, dur, qty, nil, unit) end
-  pcall(logPost, job, loc, ok, ret)
-  if job.log then job.log.test = 1 end
-  say(("sent %s x %d at %d copper each (%s): %s %s"):format(g.name or "?", qty, unit, g.commodity and "commodity" or "item",
-    tostring(ok), tostring(ret)))
-  local f = CreateFrame("Frame")
-  for _, ev in ipairs({ "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_AUCTIONS_CREATED",
-    "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UI_ERROR_MESSAGE" }) do
-    pcall(f.RegisterEvent, f, ev)
-  end
-  f:SetScript("OnEvent", function(_, ev, a) say(ev .. (a ~= nil and (" " .. tostring(a)) or "")) end)
-  C_Timer.After(6, function()
-    f:UnregisterAllEvents()
-    local now = bagCount(g.id)
-    say((job.bag0 and now and now < job.bag0) and "it went up (it left your bags)." or "nothing left your bags.")
-  end)
-end end
-
 local confirmJob   -- below
 -- The confirm: one more click posts it.
 local function confirmPost()
@@ -1746,8 +1742,7 @@ local function fillBagRow(b, g)
   b.star:SetShown(s and s.fav[g.key] and true or false)
   local hid = s and s.hidden[g.key]
   b.name:SetText((hid and C_MUTE or qualityHex(g.quality)) .. g.name .. "|r" .. (g.count > 1 and (C_MUTE .. "  x" .. g.count .. "|r") or ""))
-  local mem = s and s.memory[g.key]
-  local p = (mem and mem.p) or g.scan
+  local p = bagPrice(g, s and s.memory[g.key])
   b.price:SetText(p and money(p) or (C_MUTE .. "-|r"))
   b:EdbSelect(S.sel and S.sel.key == g.key)
 end
