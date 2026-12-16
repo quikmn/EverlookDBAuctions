@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.47.1 (2026-12-16)
 
 - Quick sell posts again. Since the last update, Post could say "No word from the auction house" and nothing went up.
 - Quick sell's bag list shows the price from live auctions once you've looked at an item (or Sell all has), and keeps it for 30 minutes. The list order follows it too.
