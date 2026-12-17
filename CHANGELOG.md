@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- New: a market value for every item, the price it usually sells for. It comes from your price updates over the last two weeks, with recent days counting more, and a 1c listing or one odd day hardly moves it. Tooltips show it under the 30-day low. Deals, price alerts, Quick sell's "far under the usual" check, shopping list estimates and Shard flips go by it.
+
 ## v0.47.1 (2026-12-16)
 
 - Quick sell posts again. Since the last update, Post could say "No word from the auction house" and nothing went up.

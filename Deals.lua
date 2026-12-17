@@ -1,8 +1,8 @@
 -- EverlookDB Auctions: Deals, what is cheap in the newest full scan (yours or the Price Feed's).
 --   When it is worked out  after every full scan, when the Price Feed is read (login and /reload), and when you
 --                          open the auction house. Never by asking the auction house for anything.
---   What counts            under 60% of the usual price (the setting; the usual price is the middle of the last 30
---                          days' daily lows, else the scan's own middle price), below what a vendor pays (buy it and
+--   What counts            under 60% of the usual price (the setting; the usual price is the item's market value,
+--                          ns.marketValue, once there are 3 days of history; else the scan's own middle price), below what a vendor pays (buy it and
 --                          vendor it: vendors take no cut), below what disenchanting it is worth, under a shopping
 --                          list's most to pay, and anything your own Deal searches find (the query language with
 --                          formulas: `price lt 50% of median30 and quality ge rare`).
@@ -178,6 +178,15 @@ function D.builder(rows, o)
   local at = 1
   local usualBy, daysBy, steadyBy, valueBy = {}, {}, {}, {}   -- per item ID; false = worked out, none
   local function byScore(a, b) return a.profit * a.conf > b.profit * b.conf end
+  -- the usual price: with 3 days of history or more, the item's market value (o.value) where known, else their middle
+  local function usualFor(id)
+    local u, n, st = D.usualOf(o.days and o.days(id), o.today)
+    if u and o.value then
+      local v = o.value(id)
+      if type(v) == "number" and v > 0 then u = v end
+    end
+    return u, n, st
+  end
 
   local function one(row)
     local key = row.key
@@ -193,11 +202,11 @@ function D.builder(rows, o)
     end
     local usual, days, steady
     if id == nil then
-      usual, days, steady = D.usualOf(o.days and o.days(id), o.today)
+      usual, days, steady = usualFor(id)
     else
       usual, days, steady = usualBy[id], daysBy[id], steadyBy[id]
       if usual == nil then
-        usual, days, steady = D.usualOf(o.days and o.days(id), o.today)
+        usual, days, steady = usualFor(id)
         usualBy[id], daysBy[id], steadyBy[id] = usual or false, days, steady
       elseif usual == false then
         usual = nil
@@ -653,6 +662,7 @@ local function computeWith(round, rows, scanned, missing)
   local o = D.settings()
   o.cut, o.today, o.gone = cutNow(), ns.today and ns.today() or nil, D.gone
   o.days = ns.marketDays or ns.historyDays
+  o.value = ns.marketValue and function(id) local v = try(ns.marketValue, id); return v end or nil
   o.devalue = function(id) local v = try(ns.disenchantValue, id); return type(v) == "number" and v or nil end
   o.price = ns.queryValue and function(r) return ns.queryValue(r, "price") end or nil
   o.listed = ns.inventory and ns.inventory.column and function(id) return tonumber(try(ns.inventory.column, id, "listed")) or 0 end or nil
@@ -1021,7 +1031,7 @@ function D.settingsFor(app, EUI)
   local function after() D.computeSoon(0.2) end
   app:Setting({ key = "dealpct", type = "number", label = "A deal is under this share of the usual price (%)", min = 10, max = 95, step = 5,
     keywords = { "deal", "deals", "cheap", "percent", "median", "usual", "sniper" },
-    desc = "60: an auction at less than 60% of the usual price (the middle of the last 30 days' daily lows) is a deal.",
+    desc = "60: an auction at less than 60% of the usual price (its market value over the last two weeks) is a deal.",
     get = function() return D.settings().pct end, set = set("dealPct"), after = after })
   app:Setting({ key = "dealmin", type = "string", label = "Smallest profit for a deal", width = 120, placeholder = "10s",
     keywords = { "deal", "deals", "profit", "minimum", "least" },
