@@ -162,6 +162,8 @@ def main() -> int:
     failures += reload_nudge()
     failures += sell_all()
     failures += deals_list()
+    failures += deals_filters()
+    failures += tour()
     failures += no_freeze()
     failures += deals_buy()
     failures += gold()
@@ -5313,6 +5315,8 @@ def hub():
           f"Level a profession: yours with your skill, the others not yours: {pb[1].sub} / {pb[2].sub}")
     check(H.startPage("gone", known) == "home", "a page that no longer exists: Home")
     check(H.startPage("general", known) == "general", "a settings page is remembered too")
+    known2 = lua.eval("{ home = true, deals = true }")
+    check(H.startPage("flips", known2) == "deals", "Shard flips used last: the Deals page (it is a filter there now)")
 
     now = lua.eval("time({ year = 2026, month = 11, day = 21, hour = 15, min = 0, sec = 0 })")
     income = lua.eval("function(now) return { { t = now - 3600, c = 500 }, { t = now - 20 * 3600, c = 300 }, "
@@ -10984,6 +10988,235 @@ def deals_list():
     check(ns.deals.settings().sound is False, "no sound by default")
     return failures
 
+
+
+def deals_filters():
+    """The merged Deals page (Deals.lua with Flips.lua): the filter chips' words and counts, what each filter lists,
+    Look again following the view's filter, every filter's page building, and the old commands (/eah deals, /eah
+    flips, /eah vendor and their aliases) opening the page (or the auction house's Deals view) on the right filter."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("deals filters: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+        CHAT = {}
+        DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) CHAT[#CHAT + 1] = m end }
+        STANDARD_TEXT_FONT = "font"
+        wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+        time = time or os.time
+    """)
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    db = run(VENDOR_SETUP, "setup", ns)
+    for name in ["Skin.lua", "Vendor.lua", "Search.lua", "Deals.lua", "DisenchantOdds.lua", "Flips.lua", "Tour.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    ns.parseMoney = lua.eval("function(t) local n = tonumber((t or ''):match('(%d+)')); return n end")
+    ns.sellSettings = lua.eval("function() local t = {}; return function() return t end end")()
+    ns.undercutShort = lua.eval("function() return '1s' end")
+    ns.setUndercut = lua.eval("function() return true end")
+    ns.tipOn = lua.eval("function() return true end")
+    run(source_of("Options.lua"), "Options.lua", "EverlookDBAuctions", ns)
+    fire = lua.eval("function(e, a) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, e, a) end end end")
+    fire("ADDON_LOADED", "EverlookDBAuctions")
+    check(ns.optionsError is None, f"the settings window builds: {ns.optionsError}")
+    app = ns.app
+    D, F = ns.deals, ns.flips
+    EUI = lua.eval('(LibStub("EverlookUI-1"))')
+    D.page(app, EUI)
+    check(app.sections.flips is None, "no Shard flips page of its own any more")
+    check(app.sections.deals is not None and app.sections.dealsettings is not None, "Deals and Deal settings are there")
+
+    # the words that pick a filter
+    for word, want in [("deals", "all"), ("", "all"), ("flips", "flips"), ("shardflips", "flips"), ("Shard flips", "flips"),
+                       ("vendor", "vendor"), ("belowvendor", "vendor"), ("below vendor", "vendor"), ("watch", "watch"),
+                       ("usual", "cheap"), ("nonsense", "all")]:
+        check(D.filterOf(word) == want, f"{word!r} picks {want}: {D.filterOf(word)}")
+
+    # what each filter lists, and the chips' counts
+    deals = lua.eval("""{
+      { key = "a", name = "Wand", sure = "sure", price = 100, profit = 50, quality = "rare", reasons = { { kind = "cheap" } } },
+      { key = "b", name = "Cloth", sure = "sure", price = 100, profit = 50, quality = "rare", reasons = { { kind = "vendor" }, { kind = "cheap" } } },
+      { key = "c", name = "Ore", sure = "sure", price = 100, profit = 50, quality = "rare", reasons = { { kind = "watch" } } },
+      { key = "d", name = "Gem", sure = "sure", price = 100, profit = 50, quality = "rare", reasons = { { kind = "shop" } } },
+    }""")
+    flips = lua.eval('{ { key = "f", name = "Green Helm", parts = {}, net = 100, price = 40, profit = 60, ilvl = 30, sure = "likely", missing = {}, priceScore = 0.8, source = "measured" } }')
+    names = lambda t: [t[i].name for i in range(1, len(t) + 1)]
+    check(names(D.filtered(deals, "all")) == ["Wand", "Cloth", "Ore", "Gem"], "All: every deal")
+    check(names(D.filtered(deals, "cheap")) == ["Wand", "Cloth"], "Under usual price")
+    check(names(D.filtered(deals, "vendor")) == ["Cloth"], "Below vendor")
+    check(names(D.filtered(deals, "watch")) == ["Ore"], "Watch list")
+    check(names(D.filtered(deals, "flips", flips)) == ["Green Helm"], "Disenchant flips: the flips list")
+    c = D.counts(deals, flips)
+    check((c.all, c.cheap, c.vendor, c.flips, c.watch) == (4, 2, 1, 1, 1), f"chip counts: {dict(c)}")
+    check(D.chipText("vendor", 3) == "Below vendor  3" and D.chipText("watch", 0) == "Watch list", "chip words")
+
+    # Look again checks a deal the view's filter shows
+    D.list = deals
+    D.sel = None
+    D.viewFilter = "vendor"
+    check(D.target().key == "b", "Below vendor in the view: Look again checks Cloth")
+    D.viewFilter = "all"
+    D.sel = "c"
+    check(D.target().key == "c", "a picked row in All")
+    D.viewFilter = "cheap"
+    check(D.target().key == "a", "the picked row isn't under this filter: the filter's top one")
+    D.viewFilter = "all"
+    D.sel = None
+
+    # every filter's page builds
+    build = lua.eval("""function(app, id, f)
+      if f then ns_deals.filter = f end
+      local EUI = LibStub("EverlookUI-1")
+      local holder = CreateFrame("Frame", nil, UIParent)
+      local stack = EUI.Stack(holder, 700, app.T, { cards = true })
+      local okB, err = xpcall(function() return app.sections[id].build(stack, app, app.sections[id]) end, debug.traceback)
+      return okB, tostring(err)
+    end""")
+    lua.globals().ns_deals = D
+    D.list = lua.table()   # (the mock's frames can't draw list rows: the pages are built empty)
+    for f in ("all", "cheap", "vendor", "flips", "watch"):
+        built = build(app, "deals", f)
+        check(built[0], f"the Deals page builds on {f}: {built[1]}")
+    built = build(app, "dealsettings", None)
+    check(built[0], f"Deal settings builds, with the flips' settings: {built[1]}")
+    lua.globals().ns_deals = None
+    check(app.GetSetting(app, "flipmin") is not None and app.GetSetting(app, "tour") is not None, "flip and tour settings are there")
+
+    # old commands: the page (away from the auction house) on the right filter
+    opened = []
+    hub = lua.table()
+    hub.open = lambda page: opened.append(page) or True
+    ns.hub = hub
+    for cmd, want in [("flips", "flips"), ("shards", "flips"), ("vendor", "vendor"), ("belowvendor", "vendor"),
+                      ("deals", "all"), ("snipe", "all")]:
+        opened.clear()
+        app.HandleSlash(app, cmd)
+        check(opened == ["deals"] and D.filter == want, f"/eah {cmd}: the Deals page on {want} ({opened}, {D.filter})")
+    check(db.dealFilter == "all", f"the filter is remembered: {db.dealFilter}")
+
+    # at the auction house: the Deals view on that filter; flips still the page
+    lua.execute("AuctionHouseFrame = CreateFrame('Frame', 'AuctionHouseFrame')")
+    D.ahOpen = lua.eval("function() return true end")
+    views = []
+    D.view.open = lambda: views.append(D.viewFilter)
+    opened.clear()
+    app.HandleSlash(app, "vendor")
+    check(views == ["vendor"] and opened == [], f"/eah vendor at the auction house: the Deals view on Below vendor ({views}, {opened})")
+    app.HandleSlash(app, "deals")
+    check(views[-1] == "all", "/eah deals at the auction house: the view on All")
+    app.HandleSlash(app, "flips")
+    check(opened == ["deals"] and D.filter == "flips", "/eah flips at the auction house: the page (the view has no flips)")
+    D.open()
+    check(views[-1] == "all", "the price bar's \"4 deals\": the view on All")
+    return failures
+
+
+def tour():
+    """The auction house tour (Tour.lua): once for new and existing players, marked seen as soon as it shows, three
+    steps pointing at the Quick sell tab, the price bar and Deals, Next and Done, Skip and Escape end it, it waits for
+    the spec question, and the setting and /eah tour bring it back."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("tour: " + what)
+
+    T0 = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = T0
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("STANDARD_TEXT_FONT = 'font'; MOCK_DB = { houses = {}, auto = true }")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    ns = lua.table()
+    ns.db = lua.eval("function() return MOCK_DB end")
+    said = []
+    ns.say = lambda m: said.append(m)
+    run(source_of("Skin.lua"), "Skin.lua", "EverlookDBAuctions", ns)
+    run(source_of("Tour.lua"), "Tour.lua", "EverlookDBAuctions", ns)
+    Tr = ns.tour
+    G = lua.globals()
+    db = G.MOCK_DB
+
+    # the state: an existing player (saved data, no tour yet) sees it once
+    check(Tr.shouldShow(db) is True, "an existing player who never saw it: once")
+    check(Tr.shouldShow(lua.table()) is True, "a new player: once")
+    check(Tr.shouldShow(None) is False, "no saved data yet: not now")
+    Tr.markSeen(db)
+    check(Tr.shouldShow(db) is False and db.tourSeen == Tr.VERSION, "seen: never again")
+    Tr.reset(db)
+    check(Tr.shouldShow(db) is True, "reset: once more")
+    old = lua.table(tourSeen=Tr.VERSION - 1)
+    check(Tr.shouldShow(old) is True, "a newer tour shows once to those who saw the old one")
+
+    # the steps follow what is on screen
+    st = Tr.steps(lua.table(sell=True, bar=True, deals="4 deals"))
+    check([st[i].id for i in range(1, len(st) + 1)] == ["sell", "prices", "deals"], "three steps")
+    check(len(st) <= 3, "never more than three")
+    check(st[3].target == "deals" and '"4 deals"' in st[3].text, "Deals points at the bar's 4 deals")
+    st = Tr.steps(lua.table(sell=True, bar=True))
+    check(st[3].target == "bar" and "shows up on this bar" in st[3].text, "no deals now: it says where they show")
+    st = Tr.steps(lua.table(sell=False, bar=True))
+    check(len(st) == 2 and st[1].id == "prices", "no Quick sell tab: that step is left out")
+
+    # opening the auction house: it shows, marked seen at once
+    lua.execute("""
+      AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
+      CreateFrame("Button", "EverlookAuctionsSellingTab", AuctionHouseFrame)
+      local bar = CreateFrame("Frame", "EverlookAuctionsBar", AuctionHouseFrame)
+      bar.deals = CreateFrame("Button", nil, bar)
+      bar.deals:SetText("4 deals")
+    """)
+    fire = lua.eval("function(e) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, e) end end end")
+    fire("AUCTION_HOUSE_SHOW")
+    card = G.EverlookAuctionsTour
+    check(Tr.running is True and card is not None and card.shown, "the first visit: the tour shows")
+    check(db.tourSeen == Tr.VERSION, "and is marked seen at once")
+    check(card.step.text == "1 of 3" and card.title.text == "Quick sell" and card.next.text == "Next", f"step 1: {card.step.text} {card.title.text}")
+    same = lua.eval("function(a, b) return rawequal(a, b) end")
+    check(card.point and same(card.point[2], G.EverlookAuctionsSellingTab), "step 1 sits beside the Quick sell tab")
+    Tr.next()
+    check(card.title.text == "Your prices" and same(card.point[2], G.AuctionHouseFrame), "step 2: the bar, under the auction house")
+    Tr.next()
+    check(card.title.text == "Deals" and card.next.text == "Done" and "/eah tour" in card.body.text, "step 3: Deals, Done, how to see it again")
+    Tr.next()
+    check(Tr.running is False and not card.shown, "Done ends it")
+
+    # the next visits: never again
+    fire("AUCTION_HOUSE_CLOSED")
+    fire("AUCTION_HOUSE_SHOW")
+    check(Tr.running is False, "seen: the next visit has no tour")
+
+    # Skip tour and Escape end it (and it stays seen)
+    check(Tr.again() == "now" and Tr.running is True, "/eah tour at the auction house: now")
+    card.skip.scripts.OnClick(card.skip)
+    check(Tr.running is False and not card.shown and db.tourSeen == Tr.VERSION, "Skip tour: gone for good")
+    Tr.again()
+    card.scripts.OnKeyDown(card, "ESCAPE")
+    check(not card.shown, "Escape closes it")
+    Tr.stop()
+
+    # the spec question first: it waits
+    Tr.reset(db)
+    lua.execute("CreateFrame('Frame', 'EverlookAuctionsUpgradesAsk')")
+    fire("AUCTION_HOUSE_CLOSED")
+    fire("AUCTION_HOUSE_SHOW")
+    check(Tr.running is False and Tr.shouldShow(db) is True, "while the spec question is up: not yet, still to come")
+    G.EverlookAuctionsUpgradesAsk.shown = False
+    fire("AUCTION_HOUSE_CLOSED")
+    fire("AUCTION_HOUSE_SHOW")
+    check(Tr.running is True, "once it's answered: the tour")
+    Tr.stop()
+
+    # away from the auction house: /eah tour says it comes next time
+    G.AuctionHouseFrame.shown = False
+    Tr.markSeen(db)
+    check(Tr.again() == "later" and Tr.shouldShow(db) is True, "away: next time")
+    return failures
 
 def no_freeze():
     """Work that goes through a whole scan runs a slice per frame instead of stopping the game: the scan's rows for
