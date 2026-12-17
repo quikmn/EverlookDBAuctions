@@ -869,15 +869,38 @@ end
 local function gateEnd(a)
   if a and ns.ahq and ns.ahq.actEnd then ns.ahq.actEnd(a) end
 end
--- The gate for an action of `kind`, or nil (and the status line says why). onDropped: the server dropped a message.
+-- The gate for an action of `kind` whose call already went out (straight from the click: nothing heavy runs before
+-- a protected call, see postJob). onDropped: the server dropped a message.
 local function gateBegin(kind, onDropped)
   local Q = ns.ahq
   if not (Q and Q.actBegin) then return {} end
-  local a, why = Q.actBegin(kind, { onDropped = onDropped })
-  if not a then setStatus(Q.actText(why), T.mute) end
-  return a
+  return Q.actBegin(kind, { onDropped = onDropped, sent = true }) or {}
+end
+-- Whether an action may go now; if not, the status line says why. Only looks (no listeners run).
+local function gateCheck()
+  local Q = ns.ahq
+  if not (Q and Q.actFree) then return true end
+  local free, why = Q.actFree()
+  if not free then setStatus(Q.actText(why), T.mute) end
+  return free and true or false
 end
 S.gateFree = gateFree
+
+-- The action log (AHQuery.lua): every post and cancel says how it ended. When posts keep getting no answer, the
+-- status line says so (and chat, once): logEnd goes after the status line the outcome sets.
+local function logStart(kind, what, okCall, ret, expect, qty, note)
+  local Q = ns.ahq
+  if not (Q and Q.logStart) then return nil end
+  local okL, e = pcall(Q.logStart, kind, what, { ok = okCall and true or false, ret = ret, expect = expect, qty = qty, note = note })
+  return okL and e or nil
+end
+local function logEnd(rec, how, why)
+  local Q = ns.ahq
+  if not (rec and Q and Q.logEnd) then return end
+  local okL, warn = pcall(Q.logEnd, rec, how, why)
+  if okL and warn then setStatus(warn, T.bad) end
+end
+S.logEnd = logEnd
 
 -- How many of an item are in your bags (all its versions): a post that took them is a post that went up.
 local function bagCount(id)
@@ -939,6 +962,7 @@ end
 
 -- Total, deposit, the price's source and the Post button.
 local hold   -- defined with the post code below
+local gateNow   -- below
 local function updateTotals()
   local f, g = S.frame, S.sel
   if not f then return end
@@ -1012,6 +1036,18 @@ local function updateTotals()
   f.post:SetText(m and ("Posting %d / %d"):format(m[1], m[2]) or S.posting and "Posting..."
     or checking and "Checking..." or gate == "check" and "Check price"
     or (qty > 1 and ("Post " .. num(qty)) or "Post"))
+end
+
+-- The guard for what is set now (S.postGate), without drawing anything: Post asks it right before the post call.
+function gateNow()
+  local g = S.sel
+  if not g then return nil end
+  local qty, unit = S.qty or 0, S.unit or 0
+  local dep
+  if g.commodity then dep = try(AH.CalculateCommodityDeposit, g.id, S.dur, qty)
+  elseif g.loc then dep = try(AH.CalculateItemDeposit, g.loc, S.dur, qty) end
+  local cut = ns.ahCut and ns.ahCut() or 0.05
+  return S.postGateFor(g, unit, qty, dep, math.floor(unit * (1 - cut)))
 end
 
 -- The guard's numbers for the picked item (S.postGate).
@@ -1389,6 +1425,7 @@ local function waitForPost(job)
       gateEnd(job.act)
       setStatus(("Posted %d of %d; the auction house said nothing about the rest. Check Your auctions before posting again."):format(
         job.multi[1], job.multi[2]), T.bad)
+      logEnd(job.rec, "ok", ("%d of %d up (bags)"):format(job.multi[1], job.multi[2]))
       queryOwned()
       updateTotals()
       return
@@ -1405,6 +1442,7 @@ local function waitForPost(job)
     local done = job.multi and job.multi[1] or 0
     setStatus(done > 0 and ("No word from the auction house after %d of %d. Check Your auctions before posting again."):format(done, job.multi[2])
       or "No word from the auction house about the post. Check Your auctions before posting again.", T.bad)
+    if done > 0 then logEnd(job.rec, "ok", ("%d of %d up"):format(done, job.multi[2])) else logEnd(job.rec, "noanswer") end
     queryOwned()
     updateTotals()
   end
@@ -1421,6 +1459,7 @@ local function postDropped(job)
       S.posting = nil
       gateEnd(job.act)
       setStatus("The auction house was too busy to take the post, so nothing was posted. Press Post again.", T.bad)
+      logEnd(job.rec, "dropped")
       updateTotals()
     end
   end)
@@ -1432,6 +1471,7 @@ end
 local function askConfirm(job)
   S.posting, S.warned = nil, job
   gateEnd(job.act)   -- the server answered: nothing is out until the confirm
+  logEnd(job.rec, "ok", "asked to confirm")
   if job.onConfirm then job.onConfirm(job); return end   -- Sell all asks in its own panel
   S.precheck = nil
   S.frame.confirm.text:SetText("The auction house asks you to confirm this post.")
@@ -1496,10 +1536,7 @@ local function postJob(g, loc, qty, unit, dur, extra)
   -- the post call goes out first, straight from the click, and the gate is taken after it (taking it first, with its
   -- listeners and panel updates, left the game refusing the post without a word on client 71427).
   local Q = ns.ahq
-  if Q and Q.actFree then
-    local free, why = Q.actFree()
-    if not free then setStatus(Q.actText(why), T.mute); return end
-  end
+  if not gateCheck() then return end
   job.bag0 = bagCount(g.id)
   local okCall, needsConfirm
   if g.commodity then
@@ -1509,8 +1546,10 @@ local function postJob(g, loc, qty, unit, dur, extra)
     okCall, needsConfirm = pcall(AH.PostItem, loc, dur, qty, nil, unit)
   end
   if Q and Q.holdForPost then Q.holdForPost(4) end
-  local act = gateBegin("post", function() postDropped(job) end) or {}
+  local act = gateBegin("post", function() postDropped(job) end)
   job.act = act
+  -- a working post call answers true (confirm first) or false; nothing at all means the game didn't send it
+  job.rec = logStart("post", g.name, okCall, needsConfirm, true, qty)
   pcall(logPost, job, loc, okCall, needsConfirm)
   if not okCall then
     gateEnd(act)
@@ -1537,8 +1576,9 @@ local function post(sure)
     return
   end
   local qty, unit, dur = S.qty or 0, S.unit or 0, S.dur or 2
-  updateTotals()
-  local gate, why = S.gate, S.gateWhy
+  -- the guard as updateTotals works it out, without redrawing the panel: nothing heavy before the post call
+  local gate, why = gateNow()
+  S.gate, S.gateWhy = gate, why
   if gate == "wait" or gate == "nomoney" then setStatus(why, T.mute); return end
   if gate == "check" then
     -- the live price first: one search, nothing posted
@@ -1604,17 +1644,21 @@ confirmJob = function(job)
     setStatus("That item moved in your bags: nothing was posted.", T.bad)
     return false
   end
-  local act = gateBegin("post", function() postDropped(job) end)
-  if not act then S.warned = job; return false end
+  -- as Post: only looked at first; the confirm call goes out straight from the click, the gate is taken after it
+  if not gateCheck() then S.warned = job; return false end
   S.warned = nil
-  job.act = act
   job.bag0 = bagCount(job.id)
-  local okCall
+  local okCall, ret = false, "this client can't confirm posts"
   if job.commodity and AH.ConfirmPostCommodity then
-    okCall = pcall(AH.ConfirmPostCommodity, job.loc, job.dur, job.qty, job.unit)
+    okCall, ret = pcall(AH.ConfirmPostCommodity, job.loc, job.dur, job.qty, job.unit)
   elseif not job.commodity and AH.ConfirmPostItem then
-    okCall = pcall(AH.ConfirmPostItem, job.loc, job.dur, job.qty, nil, job.unit)
+    okCall, ret = pcall(AH.ConfirmPostItem, job.loc, job.dur, job.qty, nil, job.unit)
   end
+  local Q = ns.ahq
+  if okCall and Q and Q.holdForPost then Q.holdForPost(4) end
+  local act = okCall and gateBegin("post", function() postDropped(job) end) or {}
+  job.act = act
+  job.rec = logStart("post", job.name, okCall, ret, nil, job.qty, "confirmed")
   if okCall then
     waitForPost(job)
   else
@@ -1646,11 +1690,14 @@ local function cancelAuction(a)
     return
   end
   local mine = { id = a.id, a = a }
-  local act = gateBegin("cancel")
-  if not act then return end
-  mine.act = act
+  -- only looked at first: the cancel call goes out straight from the click, the gate is taken after it
+  if not gateCheck() then return end
   local okCall, err = pcall(AH.CancelAuction, a.id)
+  local act = okCall and gateBegin("cancel") or {}
+  mine.act = act
+  mine.rec = logStart("cancel", a.name, okCall, err)
   if okCall then
+    S.lastCancel = mine
     a.cancelling = true
     -- one cancel at a time: the next waits for the server's answer (or 5 seconds)
     S.cancelPending = mine
@@ -1660,6 +1707,7 @@ local function cancelAuction(a)
       gateEnd(act)
       a.cancelling = nil
       setStatus(("No word from the auction house about cancelling %s. Your auctions shows whether it went."):format(a.name), T.bad)
+      logEnd(mine.rec, "noanswer")
       queryOwned()
       renderOwned()
     end)
@@ -2690,6 +2738,7 @@ posted = function(job, via, late)
   S.posting = nil
   if S.late and S.late.job == job then S.late = nil end
   gateEnd(job.act)
+  logEnd(job.rec, "ok", via)
   -- the other ways of hearing about this post may still come: they are this post's, never the next one's
   local n = job.multi and job.multi[2] or 1
   S.owed = { event = math.max(0, n - (job.evN or 0)), chat = math.max(0, n - (job.chatN or 0)), at = GetTime() }
@@ -2771,6 +2820,7 @@ function events.AUCTION_MULTISELL_FAILURE()
   gateEnd(job.act)
   local done = job.multi and job.multi[1] or 0
   setStatus(("Posting stopped after %d of %d."):format(done, job.qty), T.bad)
+  logEnd(job.rec, "refused", ("stopped after %d of %d"):format(done, job.qty))
   updateTotals()
   queryOwned()
 end
@@ -2786,28 +2836,48 @@ local function noteError(text)
   if type(text) ~= "string" or text == "" or (issecretvalue and issecretvalue(text)) then return end
   lastError = { text = text, at = GetTime() }
   if S.postFailed and GetTime() - S.postFailed.at <= 1 then
+    local rec = S.postFailed.rec
     S.postFailed = nil
     setStatus("The post didn't go through: " .. text, T.bad)
+    if rec and ns.ahq and ns.ahq.clean then rec.why = ns.ahq.clean(text, 120) end
   end
 end
 function events.UI_ERROR_MESSAGE(_, text) noteError(text) end
+
+-- The auction house refused something with no post out: a cancel waiting for its word is the one it refused.
+local function cancelRefused(text)
+  local p = S.cancelPending
+  if not p or S.posting then return end
+  S.cancelPending = nil
+  gateEnd(p.act)
+  if p.a then p.a.cancelling = nil end
+  setStatus("Couldn't cancel" .. ((text and text ~= "") and (": " .. text) or ".") , T.bad)
+  logEnd(p.rec, "refused", text)
+  queryOwned()
+  renderOwned()
+end
 function events.AUCTION_HOUSE_SHOW_ERROR(err)
   local get = _G.AuctionHouseUtil and AuctionHouseUtil.GetErrorText
-  if not get then return end
-  local okText, text = pcall(get, err)
-  if okText then noteError(text) end
+  local okText, text = false, nil
+  if get then okText, text = pcall(get, err) end
+  if not okText or type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then text = nil end
+  if text then noteError(text) end
+  cancelRefused(text)
 end
 
 function events.AUCTION_HOUSE_POST_ERROR()
-  if not S.posting then return end
-  gateEnd(S.posting.act)
+  local job = S.posting
+  if not job then return end
+  gateEnd(job.act)
   S.posting = nil
   -- the reason may come just before or just after this event
   if lastError and GetTime() - lastError.at <= 1 then
     setStatus("The post didn't go through: " .. lastError.text, T.bad)
+    logEnd(job.rec, "refused", lastError.text)
   else
     setStatus("The post didn't go through.", T.bad)
-    S.postFailed = { at = GetTime() }
+    S.postFailed = { at = GetTime(), rec = job.rec }
+    logEnd(job.rec, "refused")
   end
   updateTotals()
 end
@@ -2817,7 +2887,10 @@ end
 local function cancelled(id)
   local p = S.cancelPending
   if p and id and p.id and id ~= p.id then return end
-  if p then gateEnd(p.act) end
+  if p then gateEnd(p.act); logEnd(p.rec, "ok") end
+  -- the word about a cancel we stopped waiting for: it did reach the auction house
+  local l = S.lastCancel
+  if not p and l and l.rec and (id == nil or id == l.id) then logEnd(l.rec, "ok", "late") end
   S.cancelPending = nil
   if not S.frame or not S.frame:IsShown() then return end
   setStatus("Auction cancelled.", T.good)
