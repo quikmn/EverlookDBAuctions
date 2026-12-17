@@ -2,8 +2,8 @@
 --   When it is worked out  after every full scan, when the Price Feed is read (login and /reload), and when you
 --                          open the auction house. Never by asking the auction house for anything.
 --   What counts            under 60% of the usual price (the setting; the usual price is the item's market value,
---                          ns.marketValue, once there are 3 days of history; else the scan's own middle price), below what a vendor pays (buy it and
---                          vendor it: vendors take no cut), below what disenchanting it is worth, under a shopping
+--                          ns.marketValue, once there are 3 days of history; else the scan's own middle price), below
+--                          what a vendor pays (buy it and vendor it: vendors take no cut), below what disenchanting it is worth, under a shopping
 --                          list's most to pay, and anything your own Deal searches find (the query language with
 --                          formulas: `price lt 50% of median30 and quality ge rare`).
 --   Order                  by the profit you can expect (after the AH cut where you'd sell it again), times how
