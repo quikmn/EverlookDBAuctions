@@ -173,6 +173,9 @@ def main() -> int:
     failures += inventory(source_of, VENDOR_SETUP)
     failures += hostage_ui()
     failures += purchase_copies()
+    from actions import actions
+    failures += actions(source_of, dict(QUEUE_SETUP=QUEUE_SETUP, CRAFT_SETUP=CRAFT_SETUP, VENDOR_SETUP=VENDOR_SETUP,
+                                        BUY_SETUP=BUY_SETUP, AHQ_FAKE=AHQ_FAKE, BUYLIST_SETUP=BUYLIST_SETUP))
 
     if failures:
         for f in failures:

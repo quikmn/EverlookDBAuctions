@@ -357,6 +357,13 @@ local function build()
       d.cheer = was
     end
   end).hidden = true
+  app:Command("problems", "problems", "recent problems in one line to copy (General settings)", function()
+    app:Open("general")
+    if ns.problemLines then
+      local lines = ns.problemLines()
+      app:Print(#lines == 0 and "no recent problems." or "recent problems: the box on this page has them to copy.")
+    end
+  end, { "problem" })
   app:Command("debug", "debug", "the technical details: auction API, update log, scans kept, what is shown where", function()
     if ns.debugReport then ns.debugReport() end
   end).hidden = true
@@ -381,6 +388,8 @@ local function build()
     app:Widget(stack, "ahwidth")
     app:Widget(stack, "compareshift")
     if app:GetSetting("tour") then app:Widget(stack, "tour") end
+    -- what went wrong lately (Health.lua), in one line to paste into a bug report
+    UI.CopyBox(stack, "Recent problems: click, then Ctrl+C to copy", function() return ns.problemsText and ns.problemsText() or "" end)
     UI.Header(stack, "Chat commands")
     UI.Note(stack, "/eah  this window (Home, or the page you used last)\n/eah help  every command in chat\n/eah status  which auction houses have prices, and how old\n/eah feed  the Price Feed (/eah feed off turns it off)\n/eah scan  update prices now (auction house open)\n/eah sell, /eah shop  open Quick sell or Shopping\n/eah rules  the Sell rules: what Sell all posts, and how\n/eah prices  Advanced search, anywhere\n/eah deals  the Deals: bargains in the newest scan\n/eah flips, /eah vendor  Deals on Disenchant flips or Below vendor\n/eah tour  the short auction house tour again\n/eah watch <item>  a price alert when it gets cheap\n/eah where <item>  which of your characters has it, and where\n/eah bought, /eah forsale, /eah income, /eah results, /eah loot  the AH log\n/eah profit  Crafting profit\n/eah up  Gear upgrades (/eah up help for its commands)\n/eah minimap  show or hide the minimap button\n/eah run <list>  run a shopping list\n/eah myprices  your price formulas\n/eah undercut 1s  change a setting (/eah get lists them)\n/eah search <words>  find a setting\nKey Bindings, AddOns: a key for this window")
   end, { icon = "gear" })

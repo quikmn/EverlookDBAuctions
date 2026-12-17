@@ -610,11 +610,13 @@ function Q.actFree()
 end
 
 -- Starts an action of `kind`: the gate, or nil and why. opts.onDropped runs when the server drops a message while it
--- is out (it wasn't sent).
+-- is out (it wasn't sent). opts.sent: the call already went out (straight from the click, before this): the gate is
+-- taken whatever the throttle says now (a post just sent makes it busy), and its listeners run only now. Look with
+-- Q.actFree before the call instead.
 function Q.actBegin(kind, opts)
-  local free, why = Q.actFree()
-  if not free then return nil, why end
   opts = opts or {}
+  local free, why = Q.actFree()
+  if not free and not (opts.sent and why ~= "action") then return nil, why end
   local a = { kind = kind, at = now(), onDropped = opts.onDropped }
   Q.action = a
   C_Timer.After(opts.safety or ACT_SAFETY, function()
@@ -630,6 +632,153 @@ function Q.actEnd(a)
     later(0.05)
     notify()
   end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The action log: every post, cancel, purchase and price request we send, and how it ended, so nothing fails without
+-- a word (a post that silently did nothing went unseen for ten days on client 71427). Kept in the saved data
+-- (db.actionLog, newest first, the last LOG_KEEP): only words, numbers and true/false, never a secret value.
+--   kind  "post", "cancel", "buy" (a buyout, a bid or a commodity purchase) or "quote" (a commodity price request)
+--   how   "waiting", "ok" (the auction house answered: it went through, or asked to confirm), "refused" (it said
+--         no, why says why), "dropped" (too busy, not sent), "noanswer" (no word in time), "closed" (the auction
+--         house closed first), "stopped" (we let go of it: another one started), "cut" (a reload came first)
+--   ret   what the call returned ("nil", "true", "false"); silent: a call that answers with a value when it works
+--         (PostItem, PostCommodity) gave nothing back, the sign the game didn't send it
+--   late  the answer came after we had stopped waiting
+-- Three of a kind in a row without an answer (or one silent one): Q.logEnd hands back one plain line for the panel's
+-- status line, and says it once in chat.
+
+local LOG_KEEP, LOG_DAYS, SILENT_AFTER = 50, 7, 3
+local GROUP = { post = "post", cancel = "cancel", buy = "buy", quote = "buy" }
+local WARN = {
+  post = "Posting isn't reaching the auction house right now. Use Blizzard's Sell tab meanwhile; /eah status has details.",
+  cancel = "Cancelling isn't reaching the auction house right now. Cancel in Blizzard's Auctions tab meanwhile; /eah status has details.",
+  buy = "Buying isn't reaching the auction house right now. Use Blizzard's Buy tab meanwhile; /eah status has details.",
+}
+Q.silent, Q.warned = {}, {}   -- kind group -> no answers in a row; said in chat for this run of them
+
+-- A value fit for the saved data: text (cut short), or a number or true/false as text. A secret is "?".
+local function wall() local t = rawget(_G, "time"); return type(t) == "function" and t() or 0 end
+
+local function clean(v, len)
+  if v == nil then return nil end
+  local secret = rawget(_G, "issecretvalue")
+  if type(secret) == "function" then
+    local okS, s = pcall(secret, v)
+    if not okS or s then return "?" end
+  end
+  local t = type(v)
+  if t == "string" then return v:sub(1, len or 80) end
+  if t == "number" or t == "boolean" then return tostring(v) end
+  return t
+end
+Q.clean = clean
+
+local swept
+local function logList()
+  local d = ns.db and ns.db()
+  local list
+  if type(d) == "table" then
+    if type(d.actionLog) ~= "table" then d.actionLog = {} end
+    list = d.actionLog
+  else
+    Q.memLog = Q.memLog or {}
+    list = Q.memLog
+  end
+  if not swept then
+    -- one still waiting from before a reload never got its answer here
+    swept = true
+    for i = #list, 1, -1 do
+      local e = list[i]
+      if type(e) ~= "table" then table.remove(list, i) elseif e.how == "waiting" then e.how = "cut" end
+    end
+  end
+  return list
+end
+Q.logList = logList
+
+-- Notes an action just sent (after its call). o = { ok = the call didn't throw, ret = what it returned (or its error),
+-- expect = the call returns a value when it works, qty, note (our own words) }. Returns the entry for Q.logEnd.
+function Q.logStart(kind, what, o)
+  o = o or {}
+  local list = logList()
+  local e = { at = wall(), kind = kind, what = clean(what, 60) or "?", how = "waiting" }
+  if o.qty ~= nil then e.what = e.what .. " x" .. (clean(o.qty, 10) or "?") end
+  if o.note then e.what = e.what .. " (" .. o.note .. ")" end
+  if o.ok == false then
+    e.ret = "error"
+    e.how, e.why = "refused", clean(o.ret, 120)
+  else
+    e.ret = o.ret == nil and "nil" or clean(o.ret, 20)
+    if o.expect and o.ret == nil then e.silent = true end
+  end
+  table.insert(list, 1, e)
+  while #list > LOG_KEEP do table.remove(list) end
+  if e.how == "refused" then Q.silent[GROUP[kind] or kind] = 0 end
+  return e
+end
+
+-- How an action ended. Returns the line to show in the panel's status line when that kind keeps getting no answer,
+-- else nil. Only the first ending counts, except an answer that comes after "no answer" or "dropped" (late).
+function Q.logEnd(e, how, why)
+  if type(e) ~= "table" then return nil end
+  local g = GROUP[e.kind] or e.kind
+  if e.how ~= "waiting" then
+    if (how == "ok" or how == "refused") and (e.how == "noanswer" or e.how == "dropped") then
+      e.how, e.late = how, true
+      if why ~= nil then e.why = clean(why, 120) end
+      Q.silent[g], Q.warned[g] = 0, nil
+    end
+    return nil
+  end
+  e.how = how
+  if why ~= nil then e.why = clean(why, 120) end
+  if how == "noanswer" then
+    Q.silent[g] = (Q.silent[g] or 0) + (e.silent and SILENT_AFTER or 1)
+    if Q.silent[g] >= SILENT_AFTER and WARN[g] then
+      if not Q.warned[g] then
+        Q.warned[g] = true
+        local say = ns.say
+        if say then pcall(say, WARN[g]:sub(1, 1):lower() .. WARN[g]:sub(2)) end
+      end
+      return WARN[g]
+    end
+  elseif how ~= "closed" and how ~= "stopped" and how ~= "cut" then
+    Q.silent[g], Q.warned[g] = 0, nil
+  end
+  return nil
+end
+
+-- The line for a kind that keeps getting no answer, else nil (a panel shows it when it opens).
+function Q.logWarning(kind)
+  local g = GROUP[kind] or kind
+  if (Q.silent[g] or 0) >= SILENT_AFTER then return WARN[g] end
+  return nil
+end
+
+-- The last actions that went wrong (refused, dropped, no answer, a silent call), newest first, at most n, from the
+-- last LOG_DAYS days.
+function Q.logProblems(n)
+  local out, cutoff = {}, wall() - LOG_DAYS * 86400
+  for _, e in ipairs(logList()) do
+    if #out >= (n or 5) then break end
+    if type(e) == "table" and (tonumber(e.at) or 0) >= cutoff and (e.silent or (e.how ~= "ok" and e.how ~= "waiting"
+        and e.how ~= "stopped" and e.how ~= "closed")) then
+      out[#out + 1] = e
+    end
+  end
+  return out
+end
+
+-- An entry as one line ("post Linen Cloth: no answer, the call gave nothing back").
+local HOW = { ok = "went through", refused = "refused", dropped = "the auction house was too busy", noanswer = "no answer",
+  closed = "auction house closed first", stopped = "let go", cut = "cut off by a reload", waiting = "waiting" }
+function Q.logText(e)
+  local s = ("%s %s: %s"):format(tostring(e.kind), tostring(e.what or "?"), HOW[e.how] or tostring(e.how))
+  if e.why and e.why ~= "" then s = s .. " (" .. tostring(e.why) .. ")" end
+  if e.late then s = s .. ", answer came late" end
+  if e.silent then s = s .. ", the game sent nothing (the call gave back nothing)" end
+  return s
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -830,6 +979,8 @@ function Q.closed()
   end
   for _, job in ipairs(Q.list) do job.cancelled = true end
   Q.list, Q.busy = {}, nil
+  -- an action still waiting for its word won't get it now
+  for _, e in ipairs(logList()) do if type(e) == "table" and e.how == "waiting" then e.how = "closed" end end
   notify()
 end
 
