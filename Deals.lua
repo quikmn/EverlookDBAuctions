@@ -342,6 +342,73 @@ function D.countText(n)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
+-- Filters: the Deals page shows one kind at a time, picked with a row of chips. Under usual price, Below vendor and
+-- Watch list are deals with that reason; Disenchant flips is Flips.lua's list (gear worth more as materials), with
+-- its own buttons. The page and the auction house's Deals view each remember their own (the view has no flips).
+
+D.FILTERS = {
+  { id = "all", label = "All" },
+  { id = "cheap", label = "Under usual price" },
+  { id = "vendor", label = "Below vendor" },
+  { id = "flips", label = "Disenchant flips" },
+  { id = "watch", label = "Watch list" },
+}
+local FILTER_KIND = { cheap = "cheap", vendor = "vendor", watch = "watch" }
+-- Words that pick a filter (commands and old page names): /eah flips, /eah vendor, /eah deals...
+D.FILTER_WORDS = {
+  all = "all", deals = "all", deal = "all",
+  cheap = "cheap", usual = "cheap",
+  vendor = "vendor", belowvendor = "vendor", undervendor = "vendor",
+  flips = "flips", flip = "flips", shards = "flips", shardflips = "flips", disenchant = "flips",
+  watch = "watch", watched = "watch", watchlist = "watch",
+}
+D.filter = "all"        -- the Deals page's (main window)
+D.viewFilter = "all"    -- the auction house's Deals view
+
+function D.filterOf(word)
+  word = tostring(word or ""):lower():gsub("[%s_%-]", "")
+  return D.FILTER_WORDS[word] or "all"
+end
+
+function D.filterLabel(id)
+  for _, f in ipairs(D.FILTERS) do if f.id == id then return f.label end end
+  return "All"
+end
+
+-- The deals (or flips) a filter shows, in the list's order.
+function D.filtered(list, filter, flips)
+  if filter == "flips" then return flips or {} end
+  local kind = FILTER_KIND[filter]
+  if not kind then return list or {} end
+  local out = {}
+  for _, d in ipairs(list or {}) do
+    for _, r in ipairs(d.reasons or {}) do
+      if r.kind == kind then out[#out + 1] = d; break end
+    end
+  end
+  return out
+end
+
+-- How many each filter shows: { all = 12, cheap = 4, ... }.
+function D.counts(list, flips)
+  local out = {}
+  for _, f in ipairs(D.FILTERS) do out[f.id] = #D.filtered(list, f.id, flips) end
+  return out
+end
+
+-- A chip's words: "Below vendor  3", or just the name when there are none.
+function D.chipText(id, n)
+  local label = D.filterLabel(id)
+  if n and n > 0 then return label .. "  " .. n end
+  return label
+end
+
+-- What the auction house's Deals view lists now.
+function D.viewList()
+  return D.filtered(D.list, D.viewFilter == "flips" and "all" or D.viewFilter)
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- Look again: one live search per click for one deal. States:
 --   idle      the button says "Look again: <item>"
 --   looking   one search on its way; more clicks do nothing until it is answered
@@ -358,14 +425,14 @@ local function byKey(key)
 end
 D.byKey = byKey
 
--- The deal Look again checks: the one picked in the list, else the top one.
+-- The deal Look again checks: the one picked in the list, else the top one (of what the view's filter shows).
 function D.target()
+  local list = D.viewList()
   if D.sel then
-    local d = byKey(D.sel)
-    if d then return d end
-    D.sel = nil
+    for _, d in ipairs(list) do if d.key == D.sel then return d end end
+    if not byKey(D.sel) then D.sel = nil end
   end
-  return D.list[1]
+  return list[1]
 end
 
 -- From a live answer (Buy.lua's rows, cheapest first): items, the cheapest auction from someone else with a buyout at
@@ -842,23 +909,42 @@ local function makeView(parent)
   close:SetScript("OnClick", function() V.hide() end)
   local settings = UI.button(O, "Settings", 70, 22, "small")
   settings:SetPoint("RIGHT", close, "LEFT", -4, 0)
-  settings:SetScript("OnClick", function() if ns.app and ns.app.Open then ns.app:Open("deals") end end)
-  UI.tip(settings, "Deals settings", "How cheap counts as a deal, the smallest profit, which kinds, unsure deals, a sound, and your own Deal searches.")
+  settings:SetScript("OnClick", function() if ns.app and ns.app.Open then ns.app:Open("dealsettings") end end)
+  UI.tip(settings, "Deal settings", "How cheap counts as a deal, the smallest profit, which kinds, unsure deals, a sound, and your own Deal searches.")
+  -- the filter chips, the same as the Deals page's; Disenchant flips opens that page (its buttons live there)
+  O.chips = {}
+  local prev
+  for _, d in ipairs(D.FILTERS) do
+    local b = UI.button(O, d.label, 60, 22, "small")
+    if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 10, -8) end
+    b.filterId = d.id
+    b:SetScript("OnClick", function(self)
+      if self.filterId == "flips" then D.openPage("flips"); return end
+      D.viewFilter = self.filterId
+      D.sel = nil
+      V.render()
+    end)
+    if d.id == "flips" then
+      UI.tip(b, "Disenchant flips", "Gear worth more disenchanted than its price. Opens the Deals page of the main window, with Search now, Buy all and Sell mats.")
+    end
+    O.chips[#O.chips + 1] = b
+    prev = b
+  end
   O.info = UI.text(O, "dim")
-  O.info:SetPoint("TOPLEFT", 12, -12)
-  O.info:SetPoint("RIGHT", settings, "LEFT", -10, 0)
+  O.info:SetPoint("TOPLEFT", 12, -38)
+  O.info:SetPoint("RIGHT", O, "RIGHT", -12, 0)
   O.info:SetJustifyH("LEFT")
   O.info:SetWordWrap(false)
 
   local bd = UI.headerBand(O, 20)
-  bd:SetPoint("TOPLEFT", 0, -38)
-  bd:SetPoint("TOPRIGHT", 0, -38)
+  bd:SetPoint("TOPLEFT", 0, -56)
+  bd:SetPoint("TOPRIGHT", 0, -56)
   for _, c in ipairs({ { "ITEM  \194\183  WHY", 38 }, { "PRICE EACH", -196, true }, { "PROFIT", -86, true }, { "HOW SURE", -16, true } }) do
     local l = UI.label(bd, c[1])
     if c[3] then l:SetPoint("RIGHT", bd, "RIGHT", c[2], 0); l:SetJustifyH("RIGHT") else l:SetPoint("LEFT", bd, "LEFT", c[2], 0) end
   end
   O.list = UI.list(O, ROW_H, buildRow, fillRow)
-  O.list:SetPoint("TOPLEFT", 0, -58)
+  O.list:SetPoint("TOPLEFT", 0, -76)
   O.list:SetPoint("BOTTOMRIGHT", -2, 82)
 
   local line = UI.line(O, true)
@@ -886,6 +972,12 @@ local function makeView(parent)
   UI.tip(O.undo, "Undo", "Puts the deal you just took off back on the list.")
   O.undo:Hide()
   O.status:SetPoint("RIGHT", O.undo, "LEFT", -8, 0)
+  -- Below vendor: every auction under vendor price in Advanced search, where Start buying goes through them
+  O.full = UI.button(O, "Every auction", 100, 18, "small")
+  O.full:SetPoint("BOTTOMRIGHT", -10, 50)
+  O.full:SetScript("OnClick", function() D.openBelowVendor() end)
+  UI.tip(O.full, "Every auction under vendor price", "The full list in Advanced search, one row per item with the profit of all its cheap auctions. Its Start buying goes through them, one click on Buy each.")
+  O.full:Hide()
 
   O:SetScript("OnShow", function()
     if ns.searchPrimary and not ns.buyOpen then ns.searchPrimary(false) end   -- Look again is the gold button here
@@ -911,17 +1003,38 @@ end
 function V.shown() return V.opening or (V.frame ~= nil and V.frame:IsVisible()) end
 D.shown = V.shown
 
+-- The chips' words and widths (as long as their words), the picked one lit.
+local function renderChips(O)
+  local counts = D.counts(D.list, ns.flips and ns.flips.list)
+  for _, b in ipairs(O.chips) do
+    b:SetText(D.chipText(b.filterId, counts[b.filterId]))
+    local fs = b.edbLabel
+    local w = fs and ((fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or (fs.GetStringWidth and fs:GetStringWidth())) or 60
+    b:SetWidth(math.max(40, math.ceil((tonumber(w) or 60) + 16)))
+    b:EdbActive(b.filterId == D.viewFilter)
+  end
+end
+
 function V.render()
   local O = V.frame
   if not O or not O:IsShown() then return end
-  local n = #D.list
+  if D.viewFilter == "flips" then D.viewFilter = "all" end
+  renderChips(O)
+  local items = D.viewList()
+  local n = #items
   local bits = { D.sourceText() }
-  if n > 0 then bits[#bits + 1] = ("%s, best first."):format(D.countText(n)) else bits[#bits + 1] = "No deals right now." end
+  if n > 0 then
+    bits[#bits + 1] = D.viewFilter == "all" and ("%s, best first."):format(D.countText(n))
+      or ("%s: %s, best first."):format(D.filterLabel(D.viewFilter), D.countText(n))
+  else
+    bits[#bits + 1] = "No deals right now."
+  end
   if (D.hidden or 0) > 0 then bits[#bits + 1] = ("%d unsure left out."):format(D.hidden) end
   O.info:SetText(table.concat(bits, "  "))
-  O.list:SetItems(D.list)
-  O.list.empty:SetText("Nothing under your deal rules in this scan. A new one comes with the next price update.")
+  O.list:SetItems(items)
+  O.list.empty:SetText(D.emptyText(D.viewFilter))
   O.list.empty:SetShown(n == 0)
+  O.full:SetShown(D.viewFilter == "vendor")
   local label, usable = D.buttonState()
   O.go:SetText(label)
   O.go:SetEnabled(usable)
@@ -931,13 +1044,35 @@ function V.render()
   O.status:SetTextColor(unpack(color))
   O.note:SetText("Prices are from the scan; Look again checks one deal live per click. Right-click a deal to take it off.")
   O.undo:SetShown(D.lastOff ~= nil and D.lastOff.scanAt == D.scanAt)
+  O.undo:ClearAllPoints()
+  O.undo:SetPoint("BOTTOMRIGHT", D.viewFilter == "vendor" and -116 or -10, 50)
 end
 
--- Opens the Deals view: at the auction house over Buy's list, else the Deals page of the main window.
+-- What an empty list says, per filter.
+function D.emptyText(filter)
+  if filter == "vendor" then
+    if not D.settings().vendor then return "Below vendor is off in Deal settings." end
+    return "Nothing under what a vendor pays in this scan. A new one comes with the next price update."
+  end
+  if filter == "watch" then
+    return "None of your watched items is cheap right now. Watch one with /eah watch <item>, or Ctrl+right-click it in Quick sell."
+  end
+  if filter == "cheap" then
+    if not D.settings().cheap then return "Under usual price is off in Deal settings." end
+    return "Nothing far under its usual price in this scan."
+  end
+  if filter == "flips" then
+    return "Nothing worth flipping under these filters. Search now at the auction house, or wait for the next scan."
+  end
+  return "Nothing under your deal rules in this scan. A new one comes with the next price update."
+end
+
+-- Opens the Deals view: at the auction house over Buy's list, else the Deals page of the main window (on the view's
+-- filter).
 function V.open()
   local ah = _G.AuctionHouseFrame
   if not (ah and ah:IsShown()) then
-    if ns.hub then ns.hub.open("deals") end
+    D.openPage(D.viewFilter)
     return
   end
   -- (opening: Advanced search's own live check waits, it would otherwise ask about its list before this covers it)
@@ -952,7 +1087,12 @@ function V.open()
   O:Show()
   V.render()
 end
-D.open = V.open
+
+-- The price bar's "4 deals": the view with every deal.
+function D.open()
+  D.viewFilter = "all"
+  V.open()
+end
 
 function V.hide()
   if V.frame then V.frame:Hide() end
@@ -961,56 +1101,218 @@ end
 D.onChange(function() V.render() end)
 
 ---------------------------------------------------------------------------------------------------------------------
--- The Deals page of the main window (Hub.lua lists it)
+-- The Deals page of the main window (Hub.lua lists it): a row of filter chips (All, Under usual price, Below vendor,
+-- Disenchant flips, Watch list), a line about what is shown, the buttons for that filter (one gold one) and the list.
+-- A chip builds the page again for its filter, in place. Disenchant flips is Flips.lua's list, buttons and filters.
 
 local page = {}
+
+local function quality(d)
+  local idx = ({ poor = 0, common = 1, uncommon = 2, rare = 3, epic = 4, legendary = 5 })[d.quality or ""]
+  local c = idx and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[idx]
+  return c and { c.r, c.g, c.b } or nil
+end
+
+local function isFlip(x) return x.parts ~= nil and x.net ~= nil end
+
+-- Opens the Deals page on a filter (a word: "flips", "vendor", ...). Built again when it was built for another one.
+function D.openPage(filter)
+  local f = D.filterOf(filter)
+  D.filter = f
+  local d = db()
+  if d then d.dealFilter = f end
+  local a = ns.app
+  if a and a.sections and a.sections.deals and page.builtFor and page.builtFor ~= f and a.RebuildSection then
+    pcall(a.RebuildSection, a, "deals")
+  end
+  if ns.hub and ns.hub.open then ns.hub.open("deals") elseif a and a.Open then a:Open("deals") end
+end
+
+-- An old command or link: at the auction house the Deals view (it has no flips), else the Deals page.
+function D.openFilter(word)
+  local f = D.filterOf(word)
+  if f ~= "flips" and D.ahOpen() and _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+    D.viewFilter = f
+    D.filter = f
+    V.open()
+    return "view", f
+  end
+  D.openPage(f)
+  return "page", f
+end
+
+-- Every auction under vendor price: Advanced search's belowvendor list (with Start buying at the auction house).
+function D.openBelowVendor()
+  if D.ahOpen() and _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() and ns.openBelowVendor then
+    V.hide()
+    ns.openBelowVendor()
+    return
+  end
+  if ns.hub and ns.hub.searchPrices then ns.hub.searchPrices("belowvendor", "deals") end
+end
+
+-- The line under the chips.
+function D.pageStatus(filter)
+  local F = ns.flips
+  if filter == "flips" then return F and F.statusText and F.statusText() or "" end
+  local n = #D.filtered(D.list, filter)
+  local s = D.sourceText() .. "  "
+  if filter == "cheap" then
+    s = s .. ("Under %d%% of the usual price (the middle of the last 30 days' lowest prices). "):format(D.settings().pct)
+  elseif filter == "vendor" then
+    s = s .. "Buy and sell to any vendor: vendors take no cut. "
+  elseif filter == "watch" then
+    local w = ns.watch and ns.watch.list and #ns.watch.list() or 0
+    s = s .. ("You watch %d %s. "):format(w, w == 1 and "item" or "items")
+  end
+  s = s .. (n > 0 and (D.countText(n) .. ".") or "No deals right now.")
+  if (D.hidden or 0) > 0 and filter ~= "watch" then s = s .. ("  %d unsure left out (Deal settings shows them)."):format(D.hidden) end
+  if filter == "vendor" then
+    s = s .. "\nAt the auction house, the full list's Start buying goes through them, one click on Buy each."
+  else
+    s = s .. "\nAt the auction house, Look again checks one deal per click; then Buy, Confirm."
+  end
+  return s
+end
+
+-- The buttons of a filter: the gold one first.
+local function buttonsFor(filter, app)
+  if filter == "flips" then return ns.flips.buttons() end
+  local open = { label = "Open at the auction house", width = 200,
+    onClick = function() D.viewFilter = filter; V.open() end,
+    desc = "The Deals view over Buy's list, with Look again (the auction house must be open).", keywords = { "deals", "open", "look again" } }
+  local row
+  if filter == "vendor" then
+    row = { { label = "Every auction under vendor price", width = 230, style = "accent", onClick = function() D.openBelowVendor() end,
+      desc = "The full list in Advanced search, one row per item with what all its cheap auctions make. At the auction house its Start buying goes through them, one click on Buy each.",
+      keywords = { "below vendor", "vendor", "start buying", "every", "list" } }, open }
+  else
+    open.style = "accent"
+    row = { open }
+  end
+  row[#row + 1] = { label = "Deal settings", width = 120, onClick = function() app:Open("dealsettings") end,
+    desc = "How cheap counts, which kinds, a sound, your Deal searches.", keywords = { "deals", "settings" } }
+  if filter == "watch" then
+    row[#row + 1] = { label = "Price alerts", width = 110, onClick = function() app:Open("pricealerts") end,
+      desc = "Your watched items, each with Remove, and when an alert comes.", keywords = { "watch", "alerts", "watched" } }
+  end
+  local openAt = filter == "vendor" and 2 or 1
+  row.refresh = function(r)
+    local b = r.buttons[openAt]
+    if b then b:SetUsable(D.ahOpen() and true or false) end
+  end
+  return row
+end
+
+-- The chips: one button per filter with its count; the picked one lit (not gold: that is the page's main button).
+local function chipRow(stack, EUI)
+  local T = stack.T
+  local function rgba(c) return c[1], c[2], c[3], c[4] or 1 end
+  local f = CreateFrame("Frame")
+  f:SetParent(stack.parent)
+  f.chips = {}
+  local function paint(b, over)
+    local on = b.filterId == D.filter
+    b.bg:SetVertexColor(rgba((on or over) and T.surfaceHi or T.surface))
+    if b.border and b.border.SetColor then b.border:SetColor(rgba(on and T.accent or T.border)) end
+    b.label:SetTextColor(rgba(on and T.accent or T.text))
+  end
+  for i, d in ipairs(D.FILTERS) do
+    local b = EUI.Button(f, d.label, function() if d.id ~= D.filter then D.openPage(d.id) end end, 80)
+    b:SetHeight(24)
+    b.filterId = d.id
+    b:SetScript("OnEnter", function(self) paint(self, true) end)
+    b:SetScript("OnLeave", function(self) paint(self, false) end)
+    f.chips[i] = b
+  end
+  function f:Refresh()
+    -- the flips (their count is on a chip) are worked out again when something changed since (Flips.lua)
+    if ns.flips and ns.flips.refreshIfDirty then pcall(ns.flips.refreshIfDirty) end
+    local counts = D.counts(D.list, ns.flips and ns.flips.list)
+    local x = 0
+    for _, b in ipairs(f.chips) do
+      b:SetText(D.chipText(b.filterId, counts[b.filterId]))
+      local w = b.label.GetStringWidth and tonumber(b.label:GetStringWidth()) or 60
+      w = math.max(48, math.ceil((w or 60) + 22))
+      b:SetWidth(w)
+      b:ClearAllPoints()
+      b:SetPoint("LEFT", f, "LEFT", x, 0)
+      x = x + w + 6
+      paint(b, false)
+    end
+  end
+  f.searchInfo = { label = "Deals filters", desc = "All, Under usual price, Below vendor, Disenchant flips, Watch list.",
+    keywords = { "filter", "below vendor", "flips", "shard", "disenchant", "watch", "usual" } }
+  stack:Add(f, 26, 10)
+  f:Refresh()
+  return f
+end
+
+local SUBS = {
+  all = "Bargains in the newest prices, biggest profit first. Pick a kind to see only that.",
+  cheap = "Auctions far under what the item usually costs.",
+  vendor = "Auctions cheaper than what a vendor pays for the item.",
+  flips = "Gear worth more disenchanted than its price: buy it, disenchant it, sell the shards, dust and essences.",
+  watch = "Your watched items that are cheap right now.",
+}
+
 function D.page(app, EUI)
+  local d0 = db()
+  D.filter = D.filterOf(d0 and d0.dealFilter or "all")
   app:Section("deals", "Deals", function(stack)
-    EUI.Header(stack, "Deals", "Cheap auctions in the newest full scan: under your share of the usual price, below what a vendor pays, below what disenchanting is worth, under a shopping list's max, and what your Deal searches find. Biggest profit first.")
-    page.status = EUI.Note(stack, function()
-      local n = #D.list
-      local s = D.sourceText() .. "  " .. (n > 0 and (D.countText(n) .. ".") or "No deals right now.")
-      if (D.hidden or 0) > 0 then s = s .. ("  %d unsure left out (Settings, Deals shows them)."):format(D.hidden) end
-      return s .. "\nAt the auction house, the Deals view's Look again checks one deal per click and Buy, Confirm buys it."
-    end)
-    EUI.ButtonRow(stack, {
-      { label = "Open at the auction house", width = 200, style = "accent", onClick = function() V.open() end,
-        desc = "The Deals view over Buy's list, with Look again (the auction house must be open).", keywords = { "deals", "open", "look again" } },
-      { label = "Deals settings", width = 130, onClick = function() app:Open("dealsettings") end,
-        desc = "How cheap counts, which kinds, a sound, your Deal searches.", keywords = { "deals", "settings" } },
-    })
+    local filter = D.filter
+    if filter == "flips" and not ns.flips then filter = "all"; D.filter = "all" end
+    page.builtFor = filter
+    page.filter = filter
+    EUI.Header(stack, "Deals", SUBS[filter])
+    page.chips = chipRow(stack, EUI)
+    page.status = EUI.Note(stack, function() return D.pageStatus(page.filter) end)
+    page.buttons = EUI.ButtonRow(stack, buttonsFor(filter, app))
+    if filter == "flips" then
+      -- the same settings as on Deal settings (listed in the settings search there, not twice)
+      EUI.Header(stack, "Filters")
+      for _, k in ipairs({ "flipmin", "flipquality", "flipskill", "flipunsure" }) do app:Widget(stack, k, { search = false }) end
+      EUI.Header(stack, "Flips", "Hover one for what it disenchants into and what each material is worth.")
+    end
     page.list = EUI.List(stack, {
-      items = function() return D.list end,
-      empty = "Nothing under your deal rules in the newest scan.",
+      items = function() return D.filtered(D.list, page.filter, ns.flips and ns.flips.list) end,
+      empty = D.emptyText(filter),
       rowHeight = 40,
-      title = function(d)
+      title = function(x)
+        if isFlip(x) then return ns.flips.rowTitle(x) end
         -- stackable goods: the price is per item and the profit is for all of them, so say how many
-        if (d.units or 1) > 1 then
-          return ("%s  |cffffffff%s each|r  |cff6fd16f+%s for %s|r"):format(d.name, money(d.price), money(d.profit), num(d.units))
+        if (x.units or 1) > 1 then
+          return ("%s  |cffffffff%s each|r  |cff6fd16f+%s for %s|r"):format(x.name, money(x.price), money(x.profit), num(x.units))
         end
-        return ("%s  |cffffffff%s|r  |cff6fd16f+%s|r"):format(d.name, money(d.price), money(d.profit))
+        return ("%s  |cffffffff%s|r  |cff6fd16f+%s|r"):format(x.name, money(x.price), money(x.profit))
       end,
-      color = function(d)
-        local idx = ({ poor = 0, common = 1, uncommon = 2, rare = 3, epic = 4, legendary = 5 })[d.quality or ""]
-        local c = idx and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[idx]
-        return c and { c.r, c.g, c.b } or nil
+      color = function(x) return quality(x) end,
+      detail = function(x)
+        if isFlip(x) then return ns.flips.rowDetail(x) end
+        return D.whyText(x) .. "  \194\183  " .. x.sure .. (x.checkedAt and ("  \194\183  " .. checkedText(x)) or "")
       end,
-      detail = function(d) return D.whyText(d) .. "  \194\183  " .. d.sure .. (d.checkedAt and ("  \194\183  " .. checkedText(d)) or "") end,
-      icon = function(d) return d.icon end,
-      tooltip = function(d, row)
-        if ns.itemTooltip then ns.itemTooltip(row, d.id) else
-          GameTooltip:SetOwner(row, "ANCHOR_RIGHT"); GameTooltip:SetItemByID(d.id); GameTooltip:Show()
+      icon = function(x) return x.icon end,
+      tooltip = function(x, row)
+        if isFlip(x) then ns.flips.rowTooltip(x, row); return end
+        if ns.itemTooltip then ns.itemTooltip(row, x.id) else
+          GameTooltip:SetOwner(row, "ANCHOR_RIGHT"); GameTooltip:SetItemByID(x.id); GameTooltip:Show()
         end
       end,
+      buttons = {
+        { label = "Buy", width = 56, shown = function(x) return isFlip(x) end, onClick = function(x) ns.flips.buyOne(x) end },
+      },
       max = D.MAX,
     })
-  end, { group = "main", icon = "coins", desc = "Cheap auctions in the newest scan, best profit first." })
-  D.onChange(function()
+  end, { group = "main", icon = "coins", desc = "Bargains in the newest prices: under the usual price, below vendor, disenchant flips, your watch list." })
+  local function refresh()
     if app:IsShown() and app.current == "deals" then
-      if page.status then page.status:Refresh() end
-      if page.list then page.list:Refresh() end
+      for _, w in ipairs({ page.chips, page.status, page.buttons, page.list }) do
+        if w and w.Refresh then pcall(w.Refresh, w) end
+      end
     end
-  end)
+  end
+  D.onChange(refresh)
+  if ns.flips and ns.flips.onChange then ns.flips.onChange(refresh) end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -1063,6 +1365,10 @@ function D.settingsFor(app, EUI)
     end, after = after })
   app:Section("dealsettings", "Deal settings", function(stack)
     EUI.Header(stack, "Deal settings", "Worked out from each full scan and the Price Feed: the price bar and Home say how many there are, the Deals page and the auction house's Deals view list them.")
+    EUI.ButtonRow(stack, {
+      { label = "Back to Deals", width = 130, onClick = function() D.openPage(D.filter) end,
+        desc = "The Deals page, on the filter you had.", keywords = { "back", "deals" } },
+    })
     app:Widget(stack, "dealpct")
     app:Widget(stack, "dealmin")
     EUI.Header(stack, "Which kinds")
@@ -1074,8 +1380,19 @@ function D.settingsFor(app, EUI)
     app:Widget(stack, "dealsound")
     EUI.Header(stack, "Deal searches", "The same words as Advanced search, with price formulas: price lt 50% of median30, price lt devalue - 50s, quality ge rare.")
     app:Widget(stack, "dealsearches")
+    if ns.flips then
+      EUI.Header(stack, "Disenchant flips", "Gear worth more disenchanted than its price (the Deals page's Disenchant flips).")
+      for _, k in ipairs({ "flipmin", "flipquality", "flipskill", "flipunsure" }) do app:Widget(stack, k) end
+    end
   end, { icon = "coins" })
-  app:Command("deals", "deals", "the Deals: cheap auctions in the newest scan (the Deals view at the auction house)", function() V.open() end, { "deal", "snipe", "sniper" })
+  if ns.flips and ns.flips.settingsFor then ns.flips.settingsFor(app) end
+  -- each opens the Deals page (at the auction house: the Deals view) on its filter; /eah flips always the page
+  app:Command("deals", "deals", "the Deals: bargains in the newest scan (the Deals view at the auction house)",
+    function() D.openFilter("all") end, { "deal", "snipe", "sniper" })
+  app:Command("flips", "flips", "Deals, Disenchant flips: gear worth more disenchanted than its price",
+    function() D.openFilter("flips") end, { "flip", "shards", "shardflips" })
+  app:Command("vendor", "vendor", "Deals, Below vendor: auctions cheaper than what a vendor pays",
+    function() D.openFilter("vendor") end, { "belowvendor", "undervendor" })
 end
 
 ---------------------------------------------------------------------------------------------------------------------

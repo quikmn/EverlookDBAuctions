@@ -43,8 +43,10 @@ end
 
 -- The page to open when none is asked for: the one used last, except Gear upgrades (never by itself) and pages that
 -- don't exist (any more).
+H.MOVED = { flips = "deals" }   -- pages that became part of another (Shard flips is a filter of Deals now)
 function H.startPage(last, known)
   if type(last) ~= "string" or last == "gear" then return "home" end
+  last = H.MOVED[last] or last
   if known and not known[last] then return "home" end
   return last
 end
@@ -195,6 +197,8 @@ local function app() return ns.app end
 function H.open(page)
   local a = app()
   if not a or not a.sections or not H.ready then return false end
+  -- Shard flips is the Deals page's Disenchant flips filter now
+  if page == "flips" and ns.deals and ns.deals.openPage and a.sections.deals then ns.deals.openPage("flips"); return true end
   if page and not a.sections[page] then page = nil end
   a:Open(page)
   return true
@@ -766,7 +770,9 @@ function H.addPages(a)
   end
   page("home", buildHome, function() fillHome() end)
   page("search", buildSearch, showSearch, hideSearch, { escape = escapeSearch })
-  -- Deals (Deals.lua): cheap auctions in the newest scan
+  -- Deals (Deals.lua): bargains in the newest scan, with Shard flips (Flips.lua) as one of its filters
+  local d0 = db()
+  if d0 and d0.hubPage == "flips" then d0.dealFilter = "flips" end   -- Shard flips used last: Deals on its filter
   if ns.deals and ns.deals.page then ns.deals.page(a, EUI) end
   page("log", function() end, showLog, hideLog)
   -- Gold (Gold.lua): gold per day on all characters, income and costs per week, best sellers, flips
@@ -782,8 +788,6 @@ function H.addPages(a)
   page("skillup", buildSkill, function() fillSkill() end)
   -- Disenchanting (DisenchantLog.lua): a page of cards like the settings pages, listed with the addon's own pages
   if ns.deLog and ns.deLog.page then ns.deLog.page(a, EUI) end
-  -- Shard flips (Flips.lua): gear worth more disenchanted than its price
-  if ns.flips and ns.flips.page then ns.flips.page(a, EUI) end
   -- Characters (Where.lua): what your characters have, and their gold
   if ns.where and ns.where.page then ns.where.page(a, EUI) end
   -- open on the page used last (never Gear upgrades by itself)
@@ -861,7 +865,7 @@ function H.homePage()
         onClick = function() if ns.purchases then ns.purchases.mode = "looted" end; H.open("log") end },
       { label = "Gear upgrades", icon = "sword", desc = "The best upgrade per slot in the last scan.", onClick = function() H.open("gear") end },
       { label = "Crafting profit", icon = "hammer", desc = "Recipes you know that sell for more than they cost.", onClick = function() H.open("crafts") end },
-      { label = "Deals", icon = "coins", desc = "Cheap auctions in the newest scan.", shown = has("deals"),
+      { label = "Deals", icon = "coins", desc = "Bargains in the newest scan: under the usual price, below vendor, disenchant flips.", shown = has("deals"),
         value = function()
           local D = ns.deals
           local n = D and D.list and #D.list or 0

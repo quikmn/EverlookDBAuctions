@@ -2674,6 +2674,12 @@ function belowVendor()
   end
 end
 
+-- The Deals page's Below vendor (Deals.lua): Advanced search over Buy's list with the below-vendor list in it.
+function ns.openBelowVendor()
+  if ns.openSearch then pcall(ns.openSearch, true) end
+  belowVendor()
+end
+
 local rerunToken = 0
 local function show(text)
   local results, head, missing, vendor = run(text)

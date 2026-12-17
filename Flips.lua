@@ -19,7 +19,7 @@
 --              at a time, and every purchase is your click on Buy.
 --   Selling    Sell mats opens Quick sell's Sell all at the auction house, with a sell rule for the disenchanting
 --              materials (added once, priced as Sell all prices: the 30-day median, else the scan's).
--- The page of the main window (Hub.lua lists it next to Disenchanting) and /eah flips.
+-- Shown on the Deals page under its "Disenchant flips" filter (Deals.lua); /eah flips opens it there.
 local _, ns = ...
 
 local F = { list = {}, hidden = { unsure = 0, skill = 0, quality = 0 }, live = nil, search = { state = "idle" } }
@@ -589,21 +589,32 @@ function F.sellMats()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- The page of the main window (Hub.lua adds it next to Disenchanting) and /eah flips
-
-local page = {}
+-- On the Deals page (Deals.lua): its "Disenchant flips" filter shows this list, these buttons and filters. /eah flips
+-- opens the Deals page on it.
 
 local function qualityColor(q)
   local idx = ({ uncommon = 2, rare = 3, epic = 4 })[q or ""]
   local c = idx and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[idx]
   return c and { c.r, c.g, c.b } or nil
 end
+F.qualityColor = qualityColor
 
 local SURE_HEX = { sure = "|cff6fd16f", likely = "|cff6fb7ff", unsure = "|cff8d94a3" }
 
+-- Whether the Deals page shows the flips right now (then a new scan or the auction house works them out again).
+function F.pageShown()
+  local a = ns.app
+  return a and a:IsShown() and a.current == "deals" and ns.deals and ns.deals.filter == "flips" or false
+end
+
 F.dirty = true   -- worked out again the next time the page shows
-local function statusText()
+-- Works the list out again when something changed since (the Deals page calls this when it shows).
+function F.refreshIfDirty()
   if F.dirty and not F.busy then F.dirty = false; F.computeSoon(0) end
+end
+
+function F.statusText()
+  F.refreshIfDirty()
   local n = #F.list
   local bits = { F.sourceText() }
   if F.busy then bits[#bits + 1] = "Working it out..."
@@ -625,7 +636,56 @@ local function statusText()
   return s
 end
 
-function F.page(app, EUI)
+-- The Disenchant flips buttons: Buy all profitable (the page's one gold button), Search now, Sell mats, Disenchanting.
+function F.buttons()
+  return {
+    { label = "Buy all profitable", width = 170, style = "accent", onClick = function() F.buyAll() end,
+      desc = "Saves these as the shopping list \"Shard flips\" (each with a most-to-pay that keeps your smallest profit) and goes through it at the auction house, one item at a time. Every purchase is your click on Buy.",
+      keywords = { "buy", "all", "flip", "shard" } },
+    { label = "Search now", width = 110, onClick = function() F.searchNow() end,
+      desc = "One search of the open auction house for green, blue and purple weapons and armor; its prices replace the scan's.",
+      keywords = { "search", "live", "refresh", "scan" } },
+    { label = "Sell mats", width = 100, onClick = function() F.sellMats() end,
+      desc = "Quick sell's Sell all at the auction house, with a sell rule for disenchanting materials (added once).",
+      keywords = { "sell", "mats", "materials", "shards", "dust", "essence" } },
+    { label = "Disenchanting", width = 120, onClick = function() if ns.hub then ns.hub.open("disenchant") end end,
+      desc = "What your bags disenchant into, and every disenchant you did.", keywords = { "disenchant", "bags" } },
+    refresh = function(row)
+      local b = row.buttons
+      b[1]:SetUsable(#F.list > 0)
+      b[1]:SetText(#F.list > 0 and ("Buy all profitable (%d)"):format(#F.list) or "Buy all profitable")
+      b[2]:SetUsable(F.search.state ~= "searching")
+    end,
+  }
+end
+
+-- One flip in the list: title, the grey line under it, and its tooltip.
+function F.rowTitle(f)
+  return ("%s  |cff8d94a3ilvl %s|r  |cffffffff%s|r  |cff6fd16f+%s|r"):format(f.name, tostring(f.ilvl or "?"), money(f.price), money(f.profit))
+end
+function F.rowDetail(f)
+  return F.matsText(f) .. "  \194\183  " .. (SURE_HEX[f.sure] or "") .. f.sure .. "|r, " .. F.confText(f)
+end
+function F.rowTooltip(f, row)
+  GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+  pcall(GameTooltip.SetItemByID, GameTooltip, f.id)
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine(("Disenchants into (%s):"):format(F.ODDS_TEXT[f.source or ""] or "estimate"), 1, 0.82, 0)
+  for _, p in ipairs(f.parts or {}) do
+    local count = ns.deCountText and ns.deCountText({ p.id, p.chance, p.min, p.max }) or tostring(p.min)
+    local chance = ns.deChanceText and ns.deChanceText(p.chance) or (p.chance .. "%")
+    GameTooltip:AddDoubleLine(("%s %s (%s)"):format(ns.deMatName and ns.deMatName(p.id) or p.id, count, chance),
+      p.price and (money(p.price) .. " each") or "no price", 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+  end
+  GameTooltip:AddDoubleLine("Materials after the AH cut", money(f.net), 0.8, 0.8, 0.8, 1, 1, 1)
+  GameTooltip:AddDoubleLine("Price", money(f.price), 0.8, 0.8, 0.8, 1, 1, 1)
+  GameTooltip:AddDoubleLine("Profit", money(f.profit), 0.8, 0.8, 0.8, 0.44, 0.82, 0.44)
+  GameTooltip:AddLine(("Needs Enchanting %d. Buy pays at most %s for it."):format(f.skill or 1, money(f.limit or f.price)), 0.55, 0.58, 0.64, true)
+  GameTooltip:Show()
+end
+
+-- Its settings (the Deal settings page lists them, and the Deals page's Disenchant flips filter shows them too).
+function F.settingsFor(app)
   local function set(key, v) local d = db(); if d then d[key] = v end end
   local function after() F.computeSoon(0.1) end
   app:Setting({ key = "flipmin", type = "string", label = "Smallest profit for a shard flip", width = 120, placeholder = "10s",
@@ -649,80 +709,6 @@ function F.page(app, EUI)
     keywords = { "flip", "flips", "shard", "unsure", "confidence", "rough" },
     desc = "Unsure: rough odds, a material price from the scan alone, or a material with no price at all (it counts nothing).",
     get = function() return F.settings().unsure end, set = function(v) set("flipUnsure", v and true or false) end, after = after })
-
-  app:Section("flips", "Shard flips", function(stack)
-    EUI.Header(stack, "Shard flips", "Gear worth more disenchanted than its price: buy it, disenchant it, sell the shards, dust and essences. Profit is after the AH cut on the materials. Biggest first.")
-    page.status = EUI.Note(stack, statusText)
-    page.buttons = EUI.ButtonRow(stack, {
-      { label = "Buy all profitable", width = 170, style = "accent", onClick = function() F.buyAll() end,
-        desc = "Saves these as the shopping list \"Shard flips\" (each with a most-to-pay that keeps your smallest profit) and goes through it at the auction house, one item at a time. Every purchase is your click on Buy.",
-        keywords = { "buy", "all", "flip", "shard" } },
-      { label = "Search now", width = 110, onClick = function() F.searchNow() end,
-        desc = "One search of the open auction house for green, blue and purple weapons and armor; its prices replace the scan's.",
-        keywords = { "search", "live", "refresh", "scan" } },
-      { label = "Sell mats", width = 100, onClick = function() F.sellMats() end,
-        desc = "Quick sell's Sell all at the auction house, with a sell rule for disenchanting materials (added once).",
-        keywords = { "sell", "mats", "materials", "shards", "dust", "essence" } },
-      { label = "Disenchanting", width = 120, onClick = function() if ns.hub then ns.hub.open("disenchant") end end,
-        desc = "What your bags disenchant into, and every disenchant you did.", keywords = { "disenchant", "bags" } },
-      refresh = function(row)
-        local b = row.buttons
-        b[1]:SetUsable(#F.list > 0)
-        b[1]:SetText(#F.list > 0 and ("Buy all profitable (%d)"):format(#F.list) or "Buy all profitable")
-        b[2]:SetUsable(F.search.state ~= "searching")
-      end,
-    })
-    EUI.Header(stack, "Filters")
-    app:Widget(stack, "flipmin")
-    app:Widget(stack, "flipquality")
-    app:Widget(stack, "flipskill")
-    app:Widget(stack, "flipunsure")
-    EUI.Header(stack, "Flips", "Hover one for what it disenchants into and what each material is worth.")
-    page.list = EUI.List(stack, {
-      items = function() return F.list end,
-      empty = "Nothing worth flipping under these filters. Search now at the auction house, or wait for the next scan.",
-      rowHeight = 40,
-      title = function(f)
-        return ("%s  |cff8d94a3ilvl %s|r  |cffffffff%s|r  |cff6fd16f+%s|r"):format(f.name, tostring(f.ilvl or "?"), money(f.price), money(f.profit))
-      end,
-      color = function(f) return qualityColor(f.quality) end,
-      detail = function(f)
-        return F.matsText(f) .. "  \194\183  " .. (SURE_HEX[f.sure] or "") .. f.sure .. "|r, " .. F.confText(f)
-      end,
-      icon = function(f) return f.icon end,
-      tooltip = function(f, row)
-        GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-        pcall(GameTooltip.SetItemByID, GameTooltip, f.id)
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(("Disenchants into (%s):"):format(F.ODDS_TEXT[f.source or ""] or "estimate"), 1, 0.82, 0)
-        for _, p in ipairs(f.parts or {}) do
-          local count = ns.deCountText and ns.deCountText({ p.id, p.chance, p.min, p.max }) or tostring(p.min)
-          local chance = ns.deChanceText and ns.deChanceText(p.chance) or (p.chance .. "%")
-          GameTooltip:AddDoubleLine(("%s %s (%s)"):format(ns.deMatName and ns.deMatName(p.id) or p.id, count, chance),
-            p.price and (money(p.price) .. " each") or "no price", 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
-        end
-        GameTooltip:AddDoubleLine("Materials after the AH cut", money(f.net), 0.8, 0.8, 0.8, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Price", money(f.price), 0.8, 0.8, 0.8, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Profit", money(f.profit), 0.8, 0.8, 0.8, 0.44, 0.82, 0.44)
-        GameTooltip:AddLine(("Needs Enchanting %d. Buy pays at most %s for it."):format(f.skill or 1, money(f.limit or f.price)), 0.55, 0.58, 0.64, true)
-        GameTooltip:Show()
-      end,
-      buttons = {
-        { label = "Buy", width = 56, onClick = function(f) F.buyOne(f) end },
-      },
-      max = F.MAX,
-    })
-  end, { group = "main", icon = "layers", desc = "Gear to buy, disenchant and sell as shards, dust and essences, best profit first." })
-
-  app:Command("flips", "flips", "Shard flips: gear worth more disenchanted than its price", function()
-    if ns.hub then ns.hub.open("flips") end
-  end, { "flip", "shards", "shardflips" })
-
-  F.onChange(function()
-    if app:IsShown() and app.current == "flips" then
-      for _, w in ipairs({ page.status, page.buttons, page.list }) do if w and w.Refresh then pcall(w.Refresh, w) end end
-    end
-  end)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -734,7 +720,7 @@ function ns.onScan(...)
   if prevScan then prevScan(...) end
   F.live = nil
   F.dirty = true
-  if ns.app and ns.app:IsShown() and ns.app.current == "flips" then F.dirty = false; F.computeSoon(1.5) end
+  if F.pageShown() then F.dirty = false; F.computeSoon(1.5) end
 end
 
 if CreateFrame then
@@ -746,6 +732,6 @@ if CreateFrame then
       if F.search.state == "searching" then F.search = { state = "idle" } end
     end
     F.dirty = true
-    if ns.app and ns.app:IsShown() and ns.app.current == "flips" then F.dirty = false; F.computeSoon(1) end
+    if F.pageShown() then F.dirty = false; F.computeSoon(1) end
   end)
 end

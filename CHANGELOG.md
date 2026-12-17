@@ -1,5 +1,13 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- New: a short tour the first time you open the auction house. Three steps point at Quick sell, your prices and Deals; Skip tour or Esc closes it, and it shows once. Want it again? General settings or /eah tour.
+- Deals, Shard flips and Below vendor are now one Deals page, with filters along the top: All, Under usual price, Below vendor, Disenchant flips and Watch list. Everything they did is still there: Search now, Buy all profitable, Sell mats, Look again, and the full below-vendor list with Start buying.
+- The Deals view at the auction house has the same filters.
+- /eah flips and /eah deals open the Deals page on the right filter, and the new /eah vendor opens it on Below vendor.
+- The flips' filters (smallest profit, which gear, Enchanting skill, unsure ones) are on the Deal settings page too, with a Back to Deals button.
+
 ## v0.47.1 (2026-12-16)
 
 - Quick sell posts again. Since the last update, Post could say "No word from the auction house" and nothing went up.
