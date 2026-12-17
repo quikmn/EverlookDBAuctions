@@ -5,7 +5,7 @@
 --   General   automatic price updates, the Price Feed, the minimap button, the EverlookDB look for Blizzard's auction
 --             house, compare with what you wear only while holding Shift
 --   Selling   undercut, default duration
---   Tooltips  auction price, 30-day low and median, disenchant value, vendor price, full-stack price with Shift, the hovered stack's with Ctrl,
+--   Tooltips  auction price, 30-day low and market value, disenchant value, vendor price, full-stack price with Shift, the hovered stack's with Ctrl,
 --             how many your characters have (Where.lua)
 --   Logging   what the AH log keeps, loot cards, the sale celebration
 --   Disenchanting  the breakdown, your own results, the lesser essence cap, the chat line (DisenchantLog.lua)
@@ -22,7 +22,7 @@ local FEEDBACK_URL = "https://everlookdb.com/auctions-addon.html#feedback"
 
 local TIP_LINES = {
   { "tipprice", "auction", "Auction price, how many are up and how old the price is" },
-  { "tiphistory", "history", "30-day low and median" },
+  { "tiphistory", "history", "30-day low and market value" },
   { "tipmarket", "market", "Market hints: rising, falling, or many more up than usual (one quiet line, only when notable)" },
   { "tipdisenchant", "disenchant", "What disenchanting it is worth, from material prices" },
   { "tipcraft", "craft", "What crafting one costs, for items you can craft (materials at the latest AH prices)" },
@@ -107,7 +107,7 @@ local function build()
   end
 
   app:Setting({
-    key = "tipdetail", type = "choice", label = "Tooltip details (30-day low and median)", width = 200,
+    key = "tipdetail", type = "choice", label = "Tooltip details (30-day low and market value)", width = 200,
     chatLabel = "Tooltip details", keywords = { "tooltip", "shift", "detail", "history", "median" },
     desc = "Show the finer print under a price always, or only while you hold Shift. The other EverlookDB addons' tooltip details follow it too.",
     choices = { { value = "always", text = "Always" }, { value = "shift", text = "While Shift is held" } },

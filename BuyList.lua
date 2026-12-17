@@ -153,9 +153,11 @@ function W.plan(rows, want, commodity, max)
   return p
 end
 
--- The usual price of one: the middle of the last 30 days' daily lows (3 days or more), else the last scan's median,
--- else its lowest price. nil when nothing is known.
+-- The usual price of one: its market value (ns.marketValue: two weeks of full scans), else the middle of the last 30
+-- days' daily lows (3 days or more), else the last scan's median, else its lowest price. nil when nothing is known.
 function W.usual(id)
+  local okV, v = pcall(ns.marketValue or function() end, id)
+  if okV and type(v) == "number" and v > 0 then return v end
   local h = ns.historyFor and ns.historyFor(id) or {}
   if #h >= 3 then
     local lows = {}
@@ -169,7 +171,7 @@ function W.usual(id)
   return it and it[1] or nil
 end
 
--- What a list should cost at usual prices (the middle of the last 30 days' lows, else the last scan's): for what is
+-- What a list should cost at usual prices (W.usual): for what is
 -- still needed. Returns { total, priced = n, unpriced = { names }, each = { [query] = { need, usual, cost } } }.
 function W.estimate(l, idOf)
   local out = { total = 0, priced = 0, unpriced = {}, each = {} }

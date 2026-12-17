@@ -603,17 +603,19 @@ local function summarize(e)
     end
   end
   -- bait: the cheapest auctions are skipped (a troll listing at 1c never sets your price) while they are few units
-  -- (2, or 5% of everyone else's), under 60% of that median, with at least twice as many units above them. e.lone
+  -- (2, or 5% of everyone else's), under 60% of the usual price (e.mv, the item's market value, when known: steadier
+  -- than the median of a few auctions), with at least twice as many units above them. e.lone
   -- says some were skipped (e.baitN units), e.second is the price after them: what Quick sell, Sell all and Cancel
   -- undercut go by instead.
   e.lone, e.second, e.baitN = false, nil, 0
-  if e.usual then
+  local ref = e.mv or e.usual
+  if ref then
     local limit = math.max(BAIT_UNITS, math.floor(others * BAIT_SHARE))
     local bait = 0
     for _, r in ipairs(e.rows) do
       if r.unit and r.others > 0 then
         local n = bait + r.others
-        if r.unit < e.usual * BAIT_PRICE and n <= limit and others - n >= math.max(2, 2 * n) then
+        if r.unit < ref * BAIT_PRICE and n <= limit and others - n >= math.max(2, 2 * n) then
           bait = n
         else
           if bait > 0 then e.second = r.unit end
@@ -688,6 +690,11 @@ local function store(k, c, commodity)
   local rows, full
   if commodity then rows, full = readCommodity(k.itemID) else rows, full = readItems(k) end
   local e = { rows = rows, full = full, at = time() }
+  -- the market value to tell bait by (a plain item or commodity: the item's; a random-stat version: its own)
+  if ns.marketValue then
+    local okV, mv = pcall(ns.marketValue, commodity and k.itemID or (k.itemID .. ":" .. (k.itemSuffix or 0)))
+    e.mv = okV and type(mv) == "number" and mv > 0 and mv or nil
+  end
   summarize(e)
   Live.cache[c] = e
   if commodity then Live.byId[k.itemID] = e end
@@ -1054,7 +1061,7 @@ local function suggest()
       local skipped = (e.baitN or 1) > 1 and ("Skipped %d cheap ones from %s"):format(e.baitN, money(e.lowestOther))
         or ("Skipped a lone one at %s"):format(money(e.lowestOther))
       return undercutPrice(e.second), underText(e.second, "the next cheapest auction") ..
-        (" %s, far under the usual %s."):format(skipped, money(e.usual)) .. age
+        (" %s, far under the usual %s."):format(skipped, money(e.mv or e.usual)) .. age
     end
     return undercutPrice(e.lowestOther), underText(e.lowestOther) .. age
   end

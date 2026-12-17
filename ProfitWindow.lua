@@ -1767,14 +1767,19 @@ function W.checkDone(c)
       if g and g.need and g.got and g.got < g.need and not m.paid then short = itemName(m.id) or ("item " .. m.id) end
     end
     local out = c.got[p.row.id]
-    -- the result's 30-day median (3 days of history at least): a price far above it may not hold
+    -- the result's usual price (3 days of history at least): its market value, else the middle of its daily lows; a
+    -- price far above it may not hold
     local median
     local d = ns.historyDays and ns.historyDays(now.id)
     if type(d) == "table" then
       local list = {}
       for _, v in pairs(d) do if type(v) == "number" then list[#list + 1] = v end end
       table.sort(list)
-      if #list >= 3 then median = list[math.floor((#list + 1) / 2)] end
+      if #list >= 3 then
+        median = list[math.floor((#list + 1) / 2)]
+        local okV, v = pcall(ns.marketValue or function() end, now.id)
+        if okV and type(v) == "number" and v > 0 then median = v end
+      end
     end
     items[#items + 1] = { name = rowName(now) or ("item " .. now.id), n = p.n,
       made = math.floor(p.n * (now.makes or 1) + 0.5), verdict = verdict, was = b and b.low, now = now.low,

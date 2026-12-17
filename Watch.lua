@@ -146,12 +146,15 @@ function W.alertText(link, price, usual, need)
     need and (" Your crafting queue needs %s."):format(num(need)) or "")
 end
 
--- The usual price of an item (as Deals has it), or nil without 3 days of history.
+-- The usual price of an item (as Deals has it: its market value, else the middle of its daily lows), or nil without 3
+-- days of history.
 function W.usual(id)
   local D = ns.deals
   if not (D and D.usualOf and ns.historyDays) then return nil end
   local okU, u = pcall(D.usualOf, ns.historyDays(id), ns.today and ns.today() or nil)
-  return okU and u or nil
+  if not (okU and u) then return nil end
+  local okV, v = pcall(ns.marketValue or function() end, id)
+  return (okV and type(v) == "number" and v > 0) and v or u
 end
 
 -- What the crafting queue still needs from the auction house (EverlookDB Crafting): { [item ID] = how many }.
@@ -306,7 +309,7 @@ function W.settingsFor(app, EUI)
     set = function(v) local d = db(); if d then d.watchOff = (not v) or nil end end })
   app:Setting({ key = "watchpct", type = "number", label = "Alert under this share of the usual price (%)", min = 30, max = 95, step = 5,
     keywords = { "watch", "alert", "percent", "usual", "cheap", "median" },
-    desc = "80: an alert when a watched item is under 80% of its usual price (the middle of the last 30 days' daily lows).",
+    desc = "80: an alert when a watched item is under 80% of its usual price (its market value over the last two weeks).",
     get = function() return W.settings().pct end,
     set = function(v) local d = db(); if d then d.watchPct = tonumber(v) end end })
   app:Setting({ key = "watchqueue", type = "bool", label = "Also for materials my crafting queue still needs",
