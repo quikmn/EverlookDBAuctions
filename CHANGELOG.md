@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New: a market value for every item, the price it usually sells for. It comes from your price updates over the last two weeks, with recent days counting more, and a 1c listing or one odd day hardly moves it. Tooltips show it under the 30-day low. Deals, price alerts, Quick sell's "far under the usual" check, shopping list estimates and Shard flips go by it.
 - New: a short tour the first time you open the auction house. Three steps point at Quick sell, your prices and Deals; Skip tour or Esc closes it, and it shows once. Want it again? General settings or /eah tour.
 - Deals, Shard flips and Below vendor are now one Deals page, with filters along the top: All, Under usual price, Below vendor, Disenchant flips and Watch list. Everything they did is still there: Search now, Buy all profitable, Sell mats, Look again, and the full below-vendor list with Start buying.
 - The Deals view at the auction house has the same filters.

@@ -136,6 +136,7 @@ def main() -> int:
     failures += item_cache()
     failures += full_scan()
     failures += core_hardening()
+    failures += market_value()
     failures += realm_repair()
     failures += profit()
     failures += shared_prices()
@@ -3444,7 +3445,8 @@ def shared_prices():
           "nothing shared goes into the saved variables")
     tip = show(2589)
     check("AH  shared · 4,002 · 12m = 80c" in tip, f"the tooltip says whose and how old: {tip}")
-    check("30d low = 88c" in tip and "30d median = 93c" in tip, f"the 30-day lines use the shared daily lows too: {tip}")
+    # no market values anywhere yet: the market value is the newest (shared) scan's median
+    check("30d low = 88c" in tip and "Market value = 94c" in tip, f"the 30-day low uses the shared daily lows too: {tip}")
     row = ns.scanRowFor("2589:0")
     check(row is not None and row.low == 90 and row.shared and row.at == G.MOCK_TIME - 720, "a version's row from the shared scan")
     check(ns.scanRowFor("4000:7") is None, "a version the newer (shared) scan doesn't list isn't up")
@@ -4524,6 +4526,128 @@ def full_scan():
     return failures
 
 
+def market_value():
+    """The market value (TSM-style): per full scan the cheap end of the listings without bait and outliers, kept as the
+    last field of each row (layout 4) and averaged per day beside the day lows; ns.marketValue weighs the last 14 days,
+    newer days more. A 1c bait listing doesn't move it, a spike day is damped, rows and market values saved by older
+    versions still read, and Deals, Quick sell's bait rule and the tooltip use it."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("market value: " + what)
+
+    lua, ns, fire = scan_lua()
+    G = lua.globals()
+    tbl = lua.eval("function(...) return { ... } end")
+    sv = ns.scanValue
+
+    # --- one scan's value
+    prices = [4000, 4050, 4100, 4100, 4200, 4300, 4400, 4500, 5000, 6000, 9000]
+    base = sv(tbl(*prices), tbl(*[1] * len(prices)))
+    bait = sv(tbl(1, *prices), tbl(*[1] * (len(prices) + 1)))
+    check(base is not None and 4000 <= base <= 4200, f"the cheap end of the market: {base}")
+    check(bait == base, f"a 1c bait listing doesn't move the value: {bait} vs {base}")
+    two = sv(tbl(1, 2, *prices), tbl(*[1] * (len(prices) + 2)))
+    check(two == base, f"nor two of them: {two} vs {base}")
+    # commodities: every unit counts; one stack of 200 at 1s is the market, a stack of 2 at 1c beside it bait
+    com = sv(tbl(1, 100, 110, 400), tbl(2, 200, 100, 50))
+    check(com == 100, f"a big stack sets a commodity's value, a tiny cheap one doesn't: {com}")
+    # an expensive listing in the cheap set is an outlier: dropped
+    out = sv(tbl(100, 102, 400), tbl(1, 1, 1))
+    check(out is not None and out <= 102, f"one far above the others doesn't lift it: {out}")
+    check(sv(tbl(5000), tbl(1)) == 5000, "a single listing is its own value")
+    check(sv(tbl(), tbl()) is None and sv(None, None) is None, "no listings: none")
+    # the next price within 20% extends the set up to 30%: 10 units at 100..109, value in that range
+    ten = sv(tbl(*range(100, 110)), tbl(*[1] * 10))
+    check(ten is not None and 100 <= ten <= 102, f"the cheap 15-30%: {ten}")
+
+    # --- a full scan writes it into the rows and the day
+    G.LOADS_AFTER = 0
+    lua.execute("AUCTIONS[0] = { id = 1, count = 1, buyout = 1 }")   # item 1: 1 copper bait among 99 at 100-106 (x2)
+    G.SlashCmdList.EVERLOOKAUCTIONS("scan")
+    fire("REPLICATE_ITEM_LIST_UPDATE")
+    G.ADVANCE(30)
+    db = G.EverlookAuctionsDB
+    h = db.houses["Test-Alliance"]
+    day = G.MOCK_TIME // 86400
+    row = db.scans[1].rows["1:0"]
+    f = row.split(",")
+    check(len(f) == 14 and f[12] == "" and f[13].isdigit(), f"a row ends in an empty name and the value: {row}")
+    v = int(f[13])
+    check(100 <= v <= 106, f"the row's value ignores the bait: {v}")
+    check(ns.rowValue(row) == v and ns.scanRowFor("1:0").mv == v, "read back from the row")
+    check(h.days[1][day] == 1 and h.mkt[1][day] == v, f"day low is the bait, the day's value isn't: {h.mkt[1][day]}")
+    check(db.version == 4, f"layout 4: {db.version}")
+
+    # a second scan the same day averages in; the count survives packing at logout
+    ns.noteMkt(h, 1, v + 100, day)
+    check(h.mkt[1][day] == round((v + v + 100) / 2), f"two scans in a day: their average ({h.mkt[1][day]})")
+    ns.beforeSave()
+    avg = round((v + v + 100) / 2)
+    first = h.mktp.split(chr(10))[0] if isinstance(h.mktp, str) else ""
+    check(first == f"1={day}:{avg}:2", f"the newest day's scan count is packed: {first!r}")
+    ns.mktOf(h)
+    ns.noteMkt(h, 1, v + 100, day)
+    check(abs(h.mkt[1][day] - round((v + v + 100 + v + 100) / 3)) <= 1, f"a third scan after a reload weighs a third: {h.mkt[1][day]}")
+
+    # --- the market value: 14 days, newer ones count more; a spike day is damped
+    lua.execute(f"local h = EverlookAuctionsDB.houses['Test-Alliance']; h.mkt[1] = {{}};"
+                f" for d = {day - 10}, {day - 1} do h.mkt[1][d] = 1000 end; h.mkt[1][{day}] = 3000")
+    mv, n = ns.marketValue(1)
+    check(n == 11 and 1000 < mv < 1400, f"a spike today (3x) moves it only a little: {mv} over {n} days")
+    mv2, _ = ns.marketValue("1:0")
+    check(mv2 == mv, "the item ID or its plain version: the same")
+    lua.execute(f"local h = EverlookAuctionsDB.houses['Test-Alliance']; h.mkt[1][{day}] = 1000; h.mkt[1][{day - 20}] = 50000")
+    mv, n = ns.marketValue(1)
+    check(mv == 1000 and n == 10 + 1, f"days older than two weeks don't count: {mv}, {n}")
+    lua.execute(f"local h = EverlookAuctionsDB.houses['Test-Alliance']; h.mkt[1] = {{ [{day - 13}] = 1000, [{day}] = 2000 }}")
+    mv, n = ns.marketValue(1)
+    check(mv == round((1000 * 1 + 2000 * 14) / 15), f"newer days weigh more: {mv}")
+    # no market values: the newest scan's own value, else its median
+    lua.execute("EverlookAuctionsDB.houses['Test-Alliance'].mkt[1] = nil")
+    mv, n = ns.marketValue(1)
+    check(mv == v and n == 0, f"no days: the newest scan's value ({mv}, {n})")
+    check(ns.marketValue(424242) is None, "nothing known: nil")
+
+    # --- rows and market values saved by older versions
+    lua, ns, fire = scan_lua(f"""EverlookAuctionsDB.version = 3
+      EverlookAuctionsDB.houses = {{ ['Test-Alliance'] = {{ items = {{ [7] = {{ 50, 4, 2, MOCK_TIME }} }}, days = {{}},
+        mktp = "7={day - 2}:60,{day - 1}:70" }} }}
+      EverlookAuctionsDB.scans = {{ {{ realm = 'Test', side = 'Alliance', at = GetServerTime(), auctions = 3,
+        rows = {{ ['7:0'] = '50,55,60,4,2,0,0,0,0,0,2,', ['8:12'] = '20,20,20,1,1,0,0,0,0,0,1,,of the Bear' }} }} }}""")
+    G = lua.globals()
+    db = G.EverlookAuctionsDB
+    check(db.version == 4, f"an old file moves to layout 4: {db.version}")
+    r = ns.scanRowFor("7:0")
+    check(r is not None and r.low == 50 and r.med == 60 and r.mv is None, "an old row reads, without a value")
+    r = ns.scanRowFor("8:12")
+    check(r is not None and r.low == 20 and r.mv is None and ns.rowValue("20,20,20,1,1,0,0,0,0,0,1,,of the Bear") is None,
+          "an old row with a name: the name isn't a value")
+    mv, n = ns.marketValue(7)
+    check(n == 2 and mv == round((60 * 12 + 70 * 13) / 25), f"old days' market values count: {mv}, {n}")
+    check(ns.marketValue("8:12")[0] == 20, "a random-stat version without a value: its median")
+    check(ns.rowValue("1,1,1,1,1,0,0,0,0,0,1,,of the Owl,77") == 77 and ns.rowValue("1,1,1,1,1,0,0,0,0,0,1,,,") is None,
+          "a layout-4 row's value, or none")
+
+    # --- Quick sell's bait rule goes by the market value when it knows one
+    sell = lua.eval("function(src, ns) local f = assert(loadstring(src, 'Sell.lua')); return f('EverlookDBAuctions', ns) end")
+    sell(source_of("Sell.lua"), ns)
+    summ = ns.sellSummarize
+    check(summ is not None, "Sell.lua's summary is there")
+    if summ is not None:
+        rows = lua.eval("""function(mv) return { mv = mv, rows = {
+            { unit = 40, qty = 1, others = 1 }, { unit = 60, qty = 1, others = 1 }, { unit = 62, qty = 1, others = 1 },
+            { unit = 64, qty = 1, others = 1 }, { unit = 66, qty = 1, others = 1 } } } end""")
+        e = rows(None)
+        summ(e)
+        check(not e.lone, "40 among 60s: not far enough under the live median to skip")
+        e = rows(100)
+        summ(e)
+        check(e.lone and e.second == 60, f"under 60% of the market value (100): skipped as bait ({e.lone}, {e.second})")
+    return failures
+
+
 def core_hardening():
     """The core's sturdier parts: saved data checked a part at a time at load (a bad part reset alone and noted), each
     load step and event on its own guard, the layout version and its steps; a price of 0 or less is unknown at every
@@ -4571,7 +4695,7 @@ def core_hardening():
     errs = errors_of(db)
     check(any("Test-Alliance" in e and "unreadable entries dropped" in e for e in errs), f"the ledger says what went: {errs}")
     check(any("Bad-Horde" in e for e in errs) and any("NoItems-Horde prices" in e for e in errs), f"and which house: {errs}")
-    check(db.version == 3 and db.counters.resets >= 3, f"layout 3, resets counted: {db.version} {db.counters.resets}")
+    check(db.version == 4 and db.counters.resets >= 3, f"layout 4, resets counted: {db.version} {db.counters.resets}")
     check(ns.scanning() is False, "the core is up")
 
     # the whole saved variable is junk: a fresh start, noted
@@ -4615,7 +4739,7 @@ def core_hardening():
     # a newer version's file: kept, noted
     lua, ns, fire = scan_lua("EverlookAuctionsDB.version = 9")
     db = lua.globals().EverlookAuctionsDB
-    check(db.version == 3 and any("newer version" in e for e in errors_of(db)), "a newer layout: noted")
+    check(db.version == 4 and any("newer version" in e for e in errors_of(db)), "a newer layout: noted")
 
     # --- prices of 0 or less are unknown: a buyout under a copper each, a search, a live check
     lua, ns, fire = scan_lua()
@@ -6937,7 +7061,7 @@ def profit_paid_check():
     # listed far above its 30-day median: the asking price may not hold
     items = lua.eval("""{ { name = "Small Bronze Bomb", n = 75, made = 150, now = 1998, median = 230, profit = 200000, margin = 2.5 } }""")
     lines, _ = Pr.checkLines(items)
-    check("It sells for 19s 98c now, but its 30-day median is 2s 30c: that price may not hold." in lines[1], f"far above the median: {lines[1]}")
+    check("It sells for 19s 98c now, but it usually goes for 2s 30c: that price may not hold." in lines[1], f"far above the median: {lines[1]}")
     items = lua.eval("""{ { name = "Small Bronze Bomb", n = 75, made = 150, now = 300, median = 230, profit = 200000, margin = 2.5 } }""")
     lines, _ = Pr.checkLines(items)
     check("median" not in lines[1], f"close to the median: no warning: {lines[1]}")
@@ -10831,6 +10955,14 @@ def deals_list():
     usual, n, _st = D.usualOf(days(10, 20, 30, 40, 50), 100)
     check(usual == 30 and n == 5, f"usual: the middle daily low: {usual}, {n}")
     check(D.usualOf(days(10, 20), 100)[0] is None, "two days: no usual price")
+    # the usual price is the market value where one is known (3 days of history or more)
+    vrows = [lua.table(key="70:0", id=70, name="Bait Cloth", price=65, median=100, qty=5, auctions=5, stack=1, sell=0),
+             lua.table(key="71:0", id=71, name="Spiky Cloth", price=65, median=100, qty=5, auctions=5, stack=1, sell=0)]
+    vl, _ = D.build(lua.table_from({i + 1: r for i, r in enumerate(vrows)}),
+                    lua.table(today=100, days=lambda _id: steady, min=1, pct=60, unsure=True,
+                              value=lambda _id: 120 if _id == 70 else None))
+    got = sorted(d.key for d in vl.values())
+    check(got == ["70:0"], f"65c is under 60% of a 120c market value, not of a 100c usual: {got}")
     check(D.countText(0) is None and D.countText(1) == "1 deal" and D.countText(4) == "4 deals", "the quiet line")
 
     # Deal searches: names, formulas, mistakes refused

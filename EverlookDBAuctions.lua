@@ -6,7 +6,7 @@
 -- Prices are kept per realm and auction house (Alliance, Horde, or the neutral houses in Booty Bay, Gadgetzan and
 -- Everlook). Each full scan is also kept as a summary for EverlookDB.com: region, realm, which auction house, the
 -- server time, and per item version (item + random suffix) the lowest, 10th-percentile and median price per unit,
--- quantity, auctions, bid-only auctions, auctions with bids, time left and lowest bid. Sellers, bidders and other
+-- quantity, auctions, bid-only auctions, auctions with bids, time left, lowest bid and the scan's market value. Sellers, bidders and other
 -- players are never kept. The scans of the last 7 days are kept (up to 60, about 6 MB), so few are lost while the
 -- uploader or the site is down; all but the newest per house are packed into one compressed string each. Scans dropped
 -- to stay under that size are counted, and /eah status says so.
@@ -15,8 +15,9 @@
 
 local ADDON, ns = ...
 -- The saved data's layout (db.version). A load runs every step of MIGRATIONS above the saved number, in order, then
--- writes this one; data saved by a newer version is kept as it is (and noted). 2: up to v0.46.5.
-local VERSION = 3
+-- writes this one; data saved by a newer version is kept as it is (and noted). 2: up to v0.46.5, 3: v0.47.
+-- 4: scan rows end in ",name,market value" (the name empty for a plain item), see addRow.
+local VERSION = 4
 local SCAN_COOLDOWN = 15 * 60   -- the server allows one full scan about every 15 minutes
 -- Automatic updates leave every other window free: other addons (Cheap Upgrades, Auctionator...) need the same full
 -- scan, and the server allows one per 15 minutes for everyone, so ours runs every 30 and theirs fit in between.
@@ -55,7 +56,7 @@ local MAX_SCANS = 60
 -- (6 MB: about 10 packed scans beside the newest per house; the whole saved file stays under about 8 MB, which the
 -- game reads at every login and writes at every reload)
 local MAX_SCAN_BYTES = 6 * 1024 * 1024
-local ROW_BYTES = 76            -- what one row of a scan still kept as a table takes in the saved file (measured)
+local ROW_BYTES = 82            -- what one row of a scan still kept as a table takes in the saved file (measured)
 local UNSAVED_AFTER = 30 * 60   -- scans not yet on disk this long: the bar quietly says they are saved at logout
 local STALE = 24 * 3600         -- older prices are shown grey
 -- Zones whose auction house is the neutral one (Classic UiMapIDs): Stranglethorn Vale, Tanaris, Winterspring
@@ -283,8 +284,9 @@ end
 --     tried   = time of the last full-scan request (for the cooldown),
 --     items   = { [itemID] = { unit buyout (copper, lowest), quantity up, auctions (nil from searches), time } },
 --     days    = { [itemID] = { [day number] = lowest unit buyout that day } },
---     mkt     = { [itemID] = { [day number] = the day's market value (10th percentile of its last full scan) } },
---               saved packed as mktp = "id=day:copper,..." lines, read back on first use
+--     mkt     = { [itemID] = { [day number] = the day's market value (the average of its full scans' values, see
+--               scanValue) } }, saved packed as mktp = "id=day:copper,...,day:copper:scans" lines (the count of
+--               scans only on an item's newest day, while more may come), read back on first use
 --   }
 --   db.scans = { oldest first: { region, realm, side, at (server time), ..., and either rows = { ["id:suffix"] = row }
 --     (the newest per house, with deals) or, packed, z = base64 zlib text (zm = "zlib-b64") or packed = text, and nrows;
@@ -348,28 +350,37 @@ end
 
 local function pruneDays(h) pruneSeries(h.days) end
 
--- The day's market value per item (h.mkt, beside the day lows in h.days): the 10th-percentile price per unit of the
--- day's last full scan, over every listed unit of the item. A bait listing or a single mistake sets the day low but
--- not this, so the 30-day median doesn't follow it. Only full scans write it (a search sees the cheapest only).
--- Saved packed into one text per house (h.mktp: "id=day:copper,day:copper" lines), read back on first use.
+-- The day's market value per item (h.mkt, beside the day lows in h.days): the average of the market values of the
+-- day's full scans (scanValue: the cheap end of the listings without bait and outliers), over every listed unit of
+-- the item. A bait listing or a single mistake sets the day low but not this, so the market value (ns.marketValue)
+-- and the 30-day median don't follow it. Only full scans write it (a search sees the cheapest only).
+-- Saved packed into one text per house (h.mktp: "id=day:copper,day:copper" lines), read back on first use. An item's
+-- newest day carries how many scans it averages ("day:copper:scans", from 2 on) so a later scan that day adds in with
+-- the right weight; versions before v0.48 read past that third number. The counts live beside the house's table in
+-- mktCounts and are never saved as a table (one entry per item would bloat the saved file).
+local mktCounts = setmetatable({}, { __mode = "k" })   -- [h.mkt] = { [itemID] = { day, scans } }
+
 local function unpackSeries(text)
-  local out = {}
-  if type(text) ~= "string" then return out end
+  local out, counts = {}, {}
+  if type(text) ~= "string" then return out, counts end
   for id, list in text:gmatch("(%d+)=([^\n]*)") do
     local d
-    for day, p in list:gmatch("(%d+):(%d+)") do
-      day, p = tonumber(day), price(tonumber(p))
+    id = tonumber(id)
+    for day, p, n in list:gmatch("(%d+):(%d+):?(%d*)") do
+      day, p, n = tonumber(day), price(tonumber(p)), tonumber(n)
       if day and p then
         d = d or {}
         d[day] = p
+        if n and n > 1 then counts[id] = { day, n } end
       end
     end
-    if d then out[tonumber(id)] = d end
+    if d then out[id] = d end
   end
-  return out
+  return out, counts
 end
 
-local function packSeries(t)
+local function packSeries(t, counts)
+  counts = counts or mktCounts[t] or {}
   local ids = {}
   for id, d in pairs(t) do if type(id) == "number" and type(d) == "table" then ids[#ids + 1] = id end end
   table.sort(ids)
@@ -380,7 +391,13 @@ local function packSeries(t)
     table.sort(days)
     if #days > 0 then
       local parts = {}
-      for k, day in ipairs(days) do parts[k] = day .. ":" .. math.floor(t[id][day]) end
+      local c = counts[id]
+      for k, day in ipairs(days) do
+        parts[k] = day .. ":" .. math.floor(t[id][day])
+        if k == #days and type(c) == "table" and c[1] == day and (c[2] or 1) > 1 then
+          parts[k] = parts[k] .. ":" .. math.floor(c[2])
+        end
+      end
       lines[#lines + 1] = id .. "=" .. table.concat(parts, ",")
     end
   end
@@ -391,21 +408,105 @@ ns.packSeries, ns.unpackSeries = packSeries, unpackSeries
 local function mktOf(h)
   if type(h) ~= "table" then return nil end
   if type(h.mkt) ~= "table" then
-    h.mkt = type(h.mktp) == "string" and guard("market values", unpackSeries, h.mktp) or {}
+    local t, counts
+    if type(h.mktp) == "string" then t, counts = guard("market values", unpackSeries, h.mktp) end
+    h.mkt = type(t) == "table" and t or {}
+    mktCounts[h.mkt] = type(counts) == "table" and counts or {}
     h.mktp = nil
   end
   return h.mkt
 end
 ns.mktOf = mktOf
 
+-- A full scan's market value for an item adds into its day: the day's value is the average of the day's scans.
 local function noteMkt(h, id, unit, day)
   unit = price(unit)
   if not unit then return end
   local t = mktOf(h)
+  local counts = mktCounts[t]
+  if not counts then counts = {}; mktCounts[t] = counts end
   local d = t[id]
   if type(d) ~= "table" then d = {}; t[id] = d end
-  d[day] = unit   -- the day's last full scan
+  local c = counts[id]
+  local n = (c and c[1] == day and c[2]) or (price(d[day]) and 1) or 0
+  if n > 0 then
+    d[day] = math.floor((d[day] * n + unit) / (n + 1) + 0.5)
+  else
+    d[day] = unit
+  end
+  counts[id] = { day, n + 1 }
 end
+ns.noteMkt = noteMkt
+
+-- The market value of one full scan from its listings (units[k] = price per unit, counts[k] = units at that price),
+-- after TSM's: the cheap end of the market, what a seller can count on, steady against one odd listing.
+--   1. bait out: the cheapest listings are left out while they are few units (2, or 5% of all), under 60% of the
+--      median and with at least twice as many units above them (Quick sell's rule: a 1c troll listing never counts)
+--   2. the cheapest 15% of the units (at least one listing), then on up to 30% while each next price is at most 20%
+--      over the one before
+--   3. units more than 1.5 times off the average of that set (above or below) go; the rest's average is the value
+--      (all of them gone: the set's middle price)
+-- Every unit counts (a stack of 20 is 20). nil without a price.
+local MV_FIRST, MV_MORE, MV_STEP, MV_OFF = 0.15, 0.30, 1.2, 1.5
+local BAIT_UNITS, BAIT_SHARE, BAIT_UNDER = 2, 0.05, 0.6
+local function scanValue(units, counts)
+  local n = type(units) == "table" and #units or 0
+  if n == 0 then return nil end
+  local list = {}
+  for k = 1, n do
+    local p, c = price(units[k]), tonumber(counts and counts[k]) or 1
+    if p and c and c >= 1 then list[#list + 1] = { p, c } end
+  end
+  if #list == 0 then return nil end
+  table.sort(list, function(a, b) return a[1] < b[1] end)
+  local total = 0
+  for _, e in ipairs(list) do total = total + e[2] end
+  local med, acc = list[#list][1], 0
+  for _, e in ipairs(list) do
+    acc = acc + e[2]
+    if acc >= total / 2 then med = e[1]; break end
+  end
+  -- 1. bait
+  local first, bait = 1, 0
+  local limit = math.max(BAIT_UNITS, math.floor(total * BAIT_SHARE))
+  for i, e in ipairs(list) do
+    local b = bait + e[2]
+    if e[1] < med * BAIT_UNDER and b <= limit and total - b >= math.max(2, 2 * b) then
+      bait, first = b, i + 1
+    else
+      break
+    end
+  end
+  local left = total - bait
+  -- 2. the set
+  local set, got, prev = {}, 0, nil
+  for i = first, #list do
+    local e = list[i]
+    if got < left * MV_FIRST or (got < left * MV_MORE and prev and e[1] <= prev * MV_STEP) then
+      set[#set + 1] = e
+      got, prev = got + e[2], e[1]
+    else
+      break
+    end
+  end
+  -- 3. outliers
+  local sum = 0
+  for _, e in ipairs(set) do sum = sum + e[1] * e[2] end
+  local mean = sum / got
+  local keptSum, kept = 0, 0
+  for _, e in ipairs(set) do
+    if e[1] <= mean * MV_OFF and e[1] * MV_OFF >= mean then keptSum, kept = keptSum + e[1] * e[2], kept + e[2] end
+  end
+  if kept == 0 then
+    acc = 0
+    for _, e in ipairs(set) do
+      acc = acc + e[2]
+      if acc >= got / 2 then return e[1] end
+    end
+  end
+  return price(math.floor(keptSum / kept + 0.5))
+end
+ns.scanValue = scanValue
 
 ---------------------------------------------------------------------------------------------------------------------
 -- The bar along the bottom of the auction house, beside the money: which house, how many items are priced, how old
@@ -1199,16 +1300,15 @@ local function refuseUnreadable(h, total, unreadable)
 end
 ns.refuseUnreadable = refuseUnreadable
 
--- The 10th-percentile price per unit over every version of an item (the day's market value): one version's own, else
--- worked out over all their units.
-local function itemP10(it)
-  if not it.vs[2] then return it.p10 end
+-- The scan's market value of an item over every version of it (scanValue): one version's own, else worked out over
+-- all their units.
+local function itemValue(it)
+  if not it.vs[2] then return it.mv end
   local units, counts = {}, {}
   for _, v in ipairs(it.vs) do
     for k = 1, #v.units do units[#units + 1] = v.units[k]; counts[#counts + 1] = v.counts[k] end
   end
-  local _, p10 = summarize({ units = units, counts = counts })
-  return p10
+  return scanValue(units, counts)
 end
 
 local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
@@ -1224,10 +1324,13 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
   local function addRow(key)
     local v = vars[key]
     local low, p10, med = summarize(v)
-    -- low,p10,median,quantity,auctions,bid-only,with bids,short,medium,long,very long,lowest bid[,suffix name]
+    local okV, mv = pcall(scanValue, v.units, v.counts)
+    mv = okV and mv or nil
+    -- low,p10,median,quantity,auctions,bid-only,with bids,short,medium,long,very long,lowest bid,suffix name,market
+    -- value (layout 4: the name is empty for a plain item; rows saved before have 12 or 13 fields, see rowValue)
     local row = table.concat({ low or "", p10 or "", med or "", v.qty, v.n, v.bidOnly, v.withBids,
-      v.tl[1], v.tl[2], v.tl[3], v.tl[4], v.minBid or "" }, ",")
-    if v.suffix ~= 0 and v.name then row = row .. "," .. v.name end
+      v.tl[1], v.tl[2], v.tl[3], v.tl[4], v.minBid or "",
+      (v.suffix ~= 0 and v.name and (v.name:gsub(",", ""))) or "", mv or "" }, ",")
     rows[key] = row
     if v.ench then
       ench[key] = ns.packEnchants(v.ench)
@@ -1242,7 +1345,7 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
     if low and (not it[1] or low < it[1]) then it[1] = low end
     it[2] = it[2] + v.qty
     it[3] = it[3] + v.n
-    if p10 then it.vs[#it.vs + 1] = v; it.p10 = p10 end
+    if p10 then it.vs[#it.vs + 1] = v; it.mv = mv end
   end
   local mine = scan
 
@@ -1294,9 +1397,9 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
     for id, it in pairs(items) do
       h.items[id] = { it[1], it[2], it[3], now }
       if it[1] then noteDay(h, id, it[1], day) end
-      if it.p10 then
-        local okP, p10 = pcall(itemP10, it)
-        if okP then noteMkt(h, id, p10, day) end
+      if it.vs[1] then
+        local okV, mv = pcall(itemValue, it)
+        if okV then noteMkt(h, id, mv, day) end
       end
       if noteQty and it[2] then noteQty(h, id, it[2], day) end
     end
@@ -1775,7 +1878,7 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- Tooltips
 
--- Which tooltip lines to show (db.tip, set in the options): auction price, 30-day low and median, vendor price,
+-- Which tooltip lines to show (db.tip, set in the options): auction price, 30-day low and market value, vendor price,
 -- and with Shift held, the price of a full stack.
 local function tipOn(key)
   local t = db and db.tip
@@ -1869,7 +1972,7 @@ local function tipMultiplier(id, tooltip)
   return IsShiftKeyDown() and tipOn("stack") and stackSize(id) or 1
 end
 
--- The auction house lines and their 30-day low and median, for the tooltip's item id.
+-- The auction house lines and their 30-day low and market value, for the tooltip's item id.
 local function auctionLines(t, id, tooltip)
   if not db then return end
   local stack = tipMultiplier(id, tooltip)
@@ -1924,14 +2027,17 @@ local function auctionLines(t, id, tooltip)
       for _, p in pairs(d) do list[#list + 1] = p end
       table.sort(list)
       if #list > 0 then
-        -- one price per line, so every price sits in the right-hand column. The low is the real lowest; the median is
-        -- of the days' market values (ns.marketDays), so one cheap listing every day doesn't drag it down.
-        local m = {}
-        for _, p in pairs(ns.marketDays(id, side) or d) do m[#m + 1] = p end
-        table.sort(m)
-        local low, med = list[1], m[math.floor((#m + 1) / 2)]
+        -- one price per line, so every price sits in the right-hand column. The low is the real lowest; the market
+        -- value is what it usually goes for (ns.marketValue: two weeks of full scans, bait and spikes damped). Without
+        -- full scans (prices from searches only): the middle of the day lows, as before.
+        local low = list[1]
         t:Detail(HISTORY_DAYS .. "d low" .. suffix, Tip.Money(each(low)))
-        if #m > 2 and med then t:Detail(HISTORY_DAYS .. "d median" .. suffix, Tip.Money(each(med))) end
+        local mv = ns.marketValue(id, side)
+        if mv then
+          t:Detail("Market value" .. suffix, Tip.Money(each(mv)))
+        elseif #list > 2 then
+          t:Detail(HISTORY_DAYS .. "d median" .. suffix, Tip.Money(each(list[math.floor((#list + 1) / 2)])))
+        end
       end
     end
   end
@@ -2603,6 +2709,9 @@ ns.checkSaved = function() return checkSaved() end
 -- Steps from one layout of the saved data to the next, by the number they lead to. Each runs once (db.version says
 -- how far a file got); a step that fails is noted and tried again at the next load, and the steps after it wait.
 local MIGRATIONS = {
+  -- 4 (v0.48): scan rows gain the scan's market value as their last field (",name,value"); older rows read as
+  -- before, without one. Nothing to convert.
+  [4] = function() end,
   -- 3 (v0.47): the error ledger and the counters start; and the one-off repair of v0.10.0-v0.12.0's prices (once
   -- db.fixedLiveUnit2, which every file of v0.13.0 and later already has).
   [3] = function()
@@ -2982,8 +3091,18 @@ ns.houseData = function(side) return db and db.houses[keyFor(side)] end
 -- The Price Feed (SharedPrices.lua): other players' newest scan, from the EverlookDB App. It is never written into
 -- db; each lookup below takes whichever is newer, our own or the shared one, per item and per item version.
 
--- The newest full scan's row for "id:suffix": { low, p10, med, qty, n, at } (at is server time), or nil. A row from
--- the shared scan has shared = true.
+-- A scan row's market value (its 14th and last field, layout 4), or nil: rows saved before (12 fields, 13 with a
+-- suffix name) have none. Takes the row text.
+local function rowValue(text)
+  if type(text) ~= "string" then return nil end
+  local n = select(2, text:gsub(",", ","))
+  if n < 13 then return nil end
+  return price(tonumber(text:match(",(%d*)$")))
+end
+ns.rowValue = rowValue
+
+-- The newest full scan's row for "id:suffix": { low, p10, med, qty, n, mv, at } (at is server time; mv the scan's
+-- market value, nil in rows from before v0.48), or nil. A row from the shared scan has shared = true.
 function ns.scanRowFor(key, side)
   if not db then return nil end
   local hk = keyFor(side)
@@ -2998,7 +3117,7 @@ function ns.scanRowFor(key, side)
       if row then
         local f = { strsplit(",", row) }
         mine = { low = price(tonumber(f[1])), p10 = price(tonumber(f[2])), med = price(tonumber(f[3])), qty = tonumber(f[4]),
-          n = tonumber(f[5]), at = sc.at }
+          n = tonumber(f[5]), mv = rowValue(row), at = sc.at }
       end
       break
     end
@@ -3044,6 +3163,62 @@ function ns.marketDays(id, side)
   for day, p in pairs(theirs or {}) do if day >= oldest and price(p) then out[day] = p end end
   for day, p in pairs(type(m) == "table" and m or {}) do if day >= oldest and price(p) then out[day] = p end end
   return next(out) and out or lows
+end
+
+-- The days' market values of an item (last 30 days, full scans only, no day lows): ours, and the Price Feed's for the
+-- days we have none of. { [day number] = copper } or nil.
+function ns.valueDays(id, side)
+  local hk = keyFor(side)
+  local h = db and db.houses[hk]
+  local mkt = h and mktOf(h)
+  local m = mkt and mkt[id]
+  local theirs = ns.shared and ns.shared.mktDays and ns.shared.mktDays(hk, id)
+  if not theirs then return type(m) == "table" and next(m) and m or nil end
+  local oldest = today() - HISTORY_DAYS
+  local out = {}
+  for day, p in pairs(theirs) do if day >= oldest and price(p) then out[day] = p end end
+  for day, p in pairs(type(m) == "table" and m or {}) do if price(p) then out[day] = p end end
+  return next(out) and out or nil
+end
+
+-- The market value of an item: the days' market values (ns.valueDays) of the last MV_DAYS days, averaged with the
+-- newer days counting more (today 14, yesterday 13, ... two weeks ago 1), so one odd day moves it only a little.
+-- Without any: the newest scan's market value of it, else that scan's median. `what` is an item ID or "id:suffix":
+-- a random-stat version ("of the Bear", suffix not 0) takes its own value from the newest scan first, as its
+-- versions sell for very different prices. Returns copper and how many days it rests on (0: the newest scan alone),
+-- or nil.
+local MV_DAYS = 14
+ns.MV_DAYS = MV_DAYS
+function ns.marketValue(what, side)
+  if not db then return nil end
+  local id, suffix
+  if type(what) == "number" then
+    id, suffix = what, 0
+  else
+    id, suffix = tostring(what or ""):match("^(%d+):?(%-?%d*)$")
+    id, suffix = tonumber(id), tonumber(suffix) or 0
+  end
+  if not id then return nil end
+  if suffix ~= 0 then
+    local row = ns.scanRowFor(id .. ":" .. suffix, side)
+    local p = row and (row.mv or row.med)
+    if p then return p, 0 end
+  end
+  local days = ns.valueDays(id, side)
+  local now = today()
+  local sum, weights, n = 0, 0, 0
+  for day, p in pairs(days or {}) do
+    local age = now - day
+    if age >= 0 and age < MV_DAYS and price(p) then
+      local w = MV_DAYS - age
+      sum, weights, n = sum + p * w, weights + w, n + 1
+    end
+  end
+  if weights > 0 then return math.floor(sum / weights + 0.5), n end
+  local row = ns.scanRowFor(id .. ":0", side)
+  local p = row and (row.mv or row.med)
+  if p then return p, 0 end
+  return nil
 end
 
 -- Lowest price per day for an item (last 30 days), oldest first: { { day, price }, ... }.
