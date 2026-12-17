@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.48.0 (2026-12-17)
 
 - How fast does it sell? Item tooltips and Quick sell show a short line like "Sells ~40/day · 70% of posts sell" for your auction house, from the auctions EverlookDB players posted there in the last 30 days. It needs the Price Feed and the EverlookDB App, and shows once enough players have sold the item.
 - New: a market value for every item, the price it usually sells for. It comes from your price updates over the last two weeks, with recent days counting more, and a 1c listing or one odd day hardly moves it. Tooltips show it under the 30-day low. Deals, price alerts, Quick sell's "far under the usual" check, shopping list estimates and Shard flips go by it.
