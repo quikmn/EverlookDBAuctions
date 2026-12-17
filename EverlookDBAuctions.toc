@@ -17,6 +17,7 @@ MailClassify.lua
 EverlookDBAuctions.lua
 Health.lua
 SharedPrices.lua
+SaleRate.lua
 Skin.lua
 AHWidth.lua
 ItemTip.lua
