@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- How fast does it sell? Item tooltips and Quick sell show a short line like "Sells ~40/day · 70% of posts sell" for your auction house, from the auctions EverlookDB players posted there in the last 30 days. It needs the Price Feed and the EverlookDB App, and shows once enough players have sold the item.
+
 ## v0.47.1 (2026-12-16)
 
 - Quick sell posts again. Since the last update, Post could say "No word from the auction house" and nothing went up.

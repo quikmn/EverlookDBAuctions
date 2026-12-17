@@ -166,6 +166,7 @@ def main() -> int:
     failures += deals_buy()
     failures += gold()
     failures += results_alerts_market()
+    failures += sale_rate()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from inventory import inventory
     failures += inventory(source_of, VENDOR_SETUP)
@@ -12092,6 +12093,43 @@ def hostage_ui():
     return failures
 
 
+
+
+def sale_rate():
+    """How fast an item sells (SaleRate.lua, from the Price Feed's SaleRates.lua): read per realm and side, checked,
+    and said in a few words."""
+    failures = []
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute('''EverlookDB_SaleRates = { v = 1, updated = 1, days = 30, houses = {
+      ["EU-6946-Alliance"] = { realm = "Test", realmID = 6946, side = "Alliance", items = {
+        [2589] = "40.2,0.7,7200,120,30", [2592] = "1.26,0.5,,,12", [2593] = "0.2,0.333,600,5,10", [2594] = "0.01,0,,,10",
+        [2595] = "x,1,1,1,1", [2596] = "1,1.5,1,1,10", [2597] = "1,0.5,1,1,0" } },
+      ["EU-1-Pirates"] = { realm = "Test", side = "Pirates", items = { [2589] = "1,1,1,1,10" } } } }''')
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(source_of("SaleRate.lua"), "SaleRate.lua", "EverlookDBAuctions", ns)
+    R = ns.saleRate
+
+    def check(cond, what):
+        if not cond:
+            failures.append("sale rate: " + what)
+
+    check(R.line("Test-Alliance", 2589) == "Sells ~40/day · 70% of posts sell", f"fast: {R.line('Test-Alliance', 2589)}")
+    check(R.line("Test-Alliance", 2592) == "Sells ~1.3/day · 50% of posts sell", f"no time or price: {R.line('Test-Alliance', 2592)}")
+    check(R.line("Test-Alliance", 2593) == "Sells ~1.4/week · 33% of posts sell", f"slow: {R.line('Test-Alliance', 2593)}")
+    check(R.line("Test-Alliance", 2594) == "Rarely sells · 0% of posts sell", f"rare: {R.line('Test-Alliance', 2594)}")
+    r = R.get("Test-Alliance", 2589)
+    check(r is not None and r.secs == 7200 and r.price == 120 and r.n == 30, "the numbers")
+    for bad in (2595, 2596, 2597, 9999):
+        check(R.line("Test-Alliance", bad) is None, f"bad or missing row {bad}")
+    check(R.line("Test-Horde", 2589) is None, "another side")
+    check(R.line("Test-Pirates", 2589) is None, "a side that isn't one")
+    check(R.line(None, 2589) is None, "no house")
+    # no file, or a broken one: nothing, no error
+    lua.execute("EverlookDB_SaleRates = 'broken'")
+    R.reset()
+    check(R.line("Test-Alliance", 2589) is None, "a broken file is none")
+    return failures
 
 if __name__ == "__main__":
     sys.exit(main())
