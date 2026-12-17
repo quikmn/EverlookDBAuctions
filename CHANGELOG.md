@@ -1,5 +1,11 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Posting, cancelling and buying now always tell you how it went. If the auction house stops answering, the addon says so and suggests Blizzard's own tabs until it's fixed.
+- After a game update, the addon checks at your first auction house visit that everything it needs is still there, and tells you if something is missing.
+- /eah status lists recent problems, and /eah problems gives you them in one line to copy into a bug report.
+
 ## v0.47.1 (2026-12-16)
 
 - Quick sell posts again. Since the last update, Post could say "No word from the auction house" and nothing went up.

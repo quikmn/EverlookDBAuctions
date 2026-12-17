@@ -437,18 +437,43 @@ local function gateEnd()
   if a and ns.ahq and ns.ahq.actEnd then ns.ahq.actEnd(a) end
 end
 local dropped   -- below
+-- Whether the auction house takes an action now; false (and says why) when it can't. Only looks: the call goes out
+-- first, and the gate (with its listeners and panel updates) is taken after it (gateBegin).
+local function gateCheck()
+  local Q = ns.ahq
+  if not (Q and Q.actFree) then return true end
+  local free, why = Q.actFree()
+  if free then return true end
+  setStatus(Q.actText(why), T.mute)
+  render()
+  return false
+end
+-- Takes the gate for an action of `kind` whose call just went out.
 local function gateBegin(kind)
   gateEnd()
   local Q = ns.ahq
   if not (Q and Q.actBegin) then return true end
-  local a, why = Q.actBegin(kind, { onDropped = function() if dropped then dropped() end end })
-  if not a then
-    setStatus(Q.actText(why), T.mute)
-    render()
-    return false
-  end
-  gateAct = a
+  gateAct = Q.actBegin(kind, { onDropped = function() if dropped then dropped() end end, sent = true })
   return true
+end
+
+-- The action log (AHQuery.lua): every price request and purchase says how it ended. When they keep getting no
+-- answer the status line says so (and chat, once): logEnd goes after the status line the outcome sets.
+local logRec
+local function logStart(kind, what, okCall, ret)
+  local Q = ns.ahq
+  if logRec and Q and Q.logEnd then pcall(Q.logEnd, logRec, "stopped") end
+  logRec = nil
+  if not (Q and Q.logStart) then return end
+  local okL, e = pcall(Q.logStart, kind, what, { ok = okCall and true or false, ret = ret })
+  if okL then logRec = e end
+end
+local function logEnd(how, why, rec)
+  rec = rec or logRec
+  local Q = ns.ahq
+  if not (rec and Q and Q.logEnd) then return end
+  local okL, warn = pcall(Q.logEnd, rec, how, why)
+  if okL and warn then setStatus(warn, T.bad) end
 end
 
 function cancelQuote()
@@ -478,13 +503,18 @@ function requestQuote()
   end
   cancelQuote()
   if not AH().StartCommoditiesPurchase then c.quoteFailed = true; return end
-  if not gateBegin("quote") then return end
+  if not gateCheck() then return end
   -- the game can block this without a click; it then says so while the call runs, naming the call or just "UNKNOWN()"
   quoteCall, quoteBlocked = true, false
-  local okCall = pcall(AH().StartCommoditiesPurchase, c.e.id, c.plan.got)
+  local okCall, err = pcall(AH().StartCommoditiesPurchase, c.e.id, c.plan.got)
   quoteCall = false
-  if quoteBlocked then gateEnd(); c.quoteFailed = true; render(); return end
-  if not okCall then gateEnd(); c.quoteFailed = true; return end
+  if quoteBlocked then
+    logStart("quote", c.e.name, false, "blocked by the game")
+    c.quoteFailed = true; render(); return
+  end
+  logStart("quote", c.e.name, okCall, err)
+  if not okCall then c.quoteFailed = true; return end
+  gateBegin("quote")
   -- what the plan said this amount costs: the quote is checked against it, and against your max
   local ask = { qty = c.plan.got, cost = c.plan.cost }
   c.quoting, c.quoteFailed = ask, nil
@@ -498,11 +528,13 @@ function requestQuote()
       if okR and isReady == false and (c.requotes or 0) < MAX_REQUOTES then
         c.requotes = (c.requotes or 0) + 1
         c.waitReady = true
+        logEnd("dropped", "busy: asked again")
         render()
         return
       end
       c.quoteFailed = true
       setStatus("The auction house didn't send a price. Press Get the price to ask again.", T.mute)
+      logEnd("noanswer")
       render()
     end
   end)
@@ -525,10 +557,12 @@ local function buyNow()
     end
     if GetMoney() < quote.total then render(); return end
     if not AH().ConfirmCommoditiesPurchase then return end
-    if not gateBegin("confirm") then return end
-    c.quote = nil
+    if not gateCheck() then return end
     local okCall, err = pcall(AH().ConfirmCommoditiesPurchase, c.e.id, quote.qty)
-    if not okCall then gateEnd(); setStatus("Couldn't buy: " .. tostring(err), T.bad); render(); return end
+    c.quote = nil
+    logStart("buy", c.e.name, okCall, err)
+    if not okCall then setStatus("Couldn't buy: " .. tostring(err), T.bad); render(); return end
+    gateBegin("confirm")
     c.pending, c.buying = "commodity", { qty = quote.qty, cost = quote.total }
   else
     local t = c.plan.take[1]
@@ -536,20 +570,23 @@ local function buyNow()
     if not (row and row.auctionID and row.unit) then return end
     if GetMoney() < row.unit then render(); return end
     if not AH().PlaceBid then return end
-    if not gateBegin("bid") then return end
+    if not gateCheck() then return end
     local okCall, err = pcall(AH().PlaceBid, row.auctionID, row.unit)
-    if not okCall then gateEnd(); setStatus("Couldn't buy: " .. tostring(err), T.bad); render(); return end
+    logStart("buy", c.e.name, okCall, err)
+    if not okCall then setStatus("Couldn't buy: " .. tostring(err), T.bad); render(); return end
+    gateBegin("bid")
     c.pending, c.buying = row.auctionID, { qty = 1, cost = row.unit, row = row }
   end
   r.step = "buying"
   setStatus(nil)
-  local mine = c.pending
+  local mine, rec = c.pending, logRec
   after(BUY_WAIT, function()
     if c.pending == mine then
       gateEnd()
-      c.pending, c.late, c.lateBuying = nil, mine, c.buying
+      c.pending, c.late, c.lateBuying, c.lateRec = nil, mine, c.buying, rec
       c.buying = nil
       setStatus("No word from the auction house about that purchase yet: check your mailbox before buying it again. Looking at the auctions again.", T.bad)
+      logEnd("noanswer", nil, rec)
       search()
     end
   end)
@@ -562,7 +599,8 @@ local function bought(b)
   local c = r and r.cur
   if not c or not b then return end
   gateEnd()
-  c.pending, c.buying, c.late, c.lateBuying = nil, nil, nil, nil
+  logEnd("ok", nil, (not c.pending and c.lateRec) or nil)
+  c.pending, c.buying, c.late, c.lateBuying, c.lateRec = nil, nil, nil, nil, nil
   c.n, c.cost = c.n + b.qty, c.cost + b.cost
   r.tally.spentNow = (r.tally.spentNow or 0) + b.cost
   noteBought(r.list, c.e.q, b.qty, c.have)
@@ -593,13 +631,15 @@ function finishItem()
   nextItem()
 end
 
-local function failed(text)
+local function failed(text, why)
   local c = run and run.cur
   if not c then return end
   gateEnd()
+  local rec = (not c.pending and c.lateRec) or nil
   c.pending, c.buying = nil, nil
-  if c.late then c.late, c.lateBuying = nil, nil end
+  if c.late then c.late, c.lateBuying, c.lateRec = nil, nil, nil end
   setStatus(text, T.bad)
+  logEnd("refused", why, rec)
   C_Timer.After(0.5, function() if run and run.cur == c then search() end end)
   render()
 end
@@ -718,6 +758,7 @@ function events.COMMODITY_PRICE_UPDATED(unit, total)
   local c = run and run.cur
   if not (c and c.quoting) then return end
   gateEnd()   -- the server answered: the quote is held, nothing is out
+  logEnd("ok")
   total = okv(total)
   local ask = c.quoting
   c.quoting = nil
@@ -763,6 +804,7 @@ function events.COMMODITY_PRICE_UNAVAILABLE()
   gateEnd()
   c.requotes = c.requotes + 1
   setStatus("That many aren't for sale any more (some sold meanwhile). Looking at the auctions again.", T.bad)
+  logEnd("refused", "not that many for sale")
   if c.requotes >= MAX_REQUOTES then c.quoteFailed = true; render(); return end
   search()
 end
@@ -794,7 +836,7 @@ function events.AUCTION_HOUSE_SHOW_ERROR(err)
   if row then row.qty = 0 end   -- gone or refused: not offered again
   local why = _G.AuctionHouseUtil and AuctionHouseUtil.GetErrorText and try(AuctionHouseUtil.GetErrorText, err)
   failed("The auction house refused it" .. ((why and why ~= "") and (": " .. why) or "") ..
-    ". Nothing was paid. Looking at the auctions again.")
+    ". Nothing was paid. Looking at the auctions again.", why)
 end
 
 function events.PLAYER_MONEY() if run then render() end end
@@ -808,13 +850,15 @@ dropped = function()
     gateEnd()
     c.quoteFailed = true
     setStatus("The auction house was too busy to answer. Press Get the price again.", T.mute)
+    logEnd("dropped")
     render()
   elseif c.pending then
     -- most likely not taken; its word still counts if it comes (the late slot)
     gateEnd()
-    c.late, c.lateBuying = c.pending, c.buying
+    c.late, c.lateBuying, c.lateRec = c.pending, c.buying, logRec
     c.pending, c.buying = nil, nil
     setStatus("The auction house was too busy and may not have taken that: check your mailbox before buying it again. Looking at the auctions again.", T.bad)
+    logEnd("dropped")
     search()
   end
 end
