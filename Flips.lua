@@ -5,7 +5,7 @@
 --              weapons and armor through the addon's search queue (AHQuery.lua), and its prices replace the scan's.
 --   Odds       what each item disenchants into: ns.deOdds (players' disenchants), else ns.deFallback (measured in
 --              vanilla, estimates). Items nobody has measured are left out.
---   Mat prices the usual price of each material: the middle of its last 30 days' daily lows (as median30 and Deals),
+--   Mat prices the usual price of each material: with 3 days of daily lows or more its market value (as Deals),
 --              else the scan's lowest price; a lesser essence at most a third of its greater one. A material without
 --              any price counts nothing and makes the row unsure.
 --   Profit     what the materials sell for after the auction house's cut (5%, 15% at a neutral house) minus the
@@ -206,12 +206,13 @@ function F.build(rows, o)
   return out, hidden
 end
 
--- A material's price for flips: the usual price (the middle of the last 30 days' daily lows, 3 days or more), else
+-- A material's price for flips: the usual price (with 3 days of daily lows or more: the market value where known,
+-- else their middle; usualFor(mat) may give the usual-price function per material), else
 -- the scan's lowest; a lesser essence at most a third of its greater one (unless the Disenchanting setting is off).
 -- days(id) -> { [day] = copper }; low(id) -> copper or nil; today: day number; usualOf: Deals' D.usualOf.
-function F.matPriceWith(id, days, low, today, usualOf, lesser, cap)
+function F.matPriceWith(id, days, low, today, usualOf, lesser, cap, usualFor)
   local function one(mat)
-    local usual, n, steady = usualOf(days(mat), today)
+    local usual, n, steady = (usualFor and usualFor(mat) or usualOf)(days(mat), today)
     if usual then return { price = usual, days = n, steady = steady } end
     local l = low(mat)
     if type(l) == "number" and l > 0 then return { price = l, days = 0, steady = 0 } end
@@ -386,10 +387,21 @@ function F.matPrice(id)
   local usualOf = ns.deals and ns.deals.usualOf
   if not usualOf then return nil end
   local d = db()
+  -- with 3 days of history or more, the usual price is the material's market value (ns.marketValue) where known
+  local mvUsual = function(mat)
+    return function(days, today)
+      local u, n, steady = usualOf(days, today)
+      if u and ns.marketValue then
+        local okV, v = pcall(ns.marketValue, mat)
+        if okV and type(v) == "number" and v > 0 then u = v end
+      end
+      return u, n, steady
+    end
+  end
   return F.matPriceWith(id,
     function(mat) return ns.historyDays and ns.historyDays(mat) end,
     function(mat) local it = ns.itemFor and ns.itemFor(mat); return it and it[1] end,
-    ns.today and ns.today() or nil, usualOf, ns.DE_LESSER, not (d and d.de and d.de.essenceCap == false))
+    ns.today and ns.today() or nil, usualOf, ns.DE_LESSER, not (d and d.de and d.de.essenceCap == false), mvUsual)
 end
 
 function F.options()

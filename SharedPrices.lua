@@ -4,8 +4,9 @@
 -- empty (written = 0, no houses); the EverlookDB App fills it with the scans of the player's auction houses. It sets the
 -- global EverlookDBAuctionsShared = { version = 1, written = <unix time>, houses = { [server key] = {
 --   region, realm, realmID, side, at (server time of the scan), auctions, firstDay (day number of lows' first value),
---   rows = { ["id:suffix"] = row text, the same as our own scans' rows },
---   lows = { [itemID] = "28,,30": the lowest price per day from firstDay on, all versions together } } } }.
+--   rows = { ["id:suffix"] = row text, the same as our own scans' rows (the market value last, when the site has it) },
+--   lows = { [itemID] = "28,,30": the lowest price per day from firstDay on, all versions together },
+--   mkt = { [itemID] = "29,,31": each day's market value from firstDay on, the same way (optional) } } } }.
 -- The game loads it at login and /reload (the TOC's OptionalDeps loads it first), so it is as fresh as that.
 --
 -- Everything in it is checked before use (it is a file on disk anyone could edit): wrong types, odd keys and rows
@@ -119,14 +120,16 @@ function S.item(hk, id)
   return { it[1], it[2], it[3], S.localAt(h), shared = true }
 end
 
--- One item version's row: { low, p10, med, qty, n, at (server time), shared = true }; false when the shared scan
--- doesn't list it; nil when there is no shared scan.
+-- One item version's row: { low, p10, med, qty, n, mv, at (server time), shared = true } (mv: the scan's market
+-- value, the row's last field since layout 4; nil in older rows); false when the shared scan doesn't list it; nil when
+-- there is no shared scan.
 function S.row(hk, key)
   local h = S.house(hk)
   if not h then return nil end
   local low, p10, med, qty, n = readRow(h.rows[key])
   if not qty then return false end
-  return { low = low, p10 = p10, med = med, qty = qty, n = n, at = h.at, shared = true }
+  local mv = ns.rowValue and ns.rowValue(h.rows[key]) or nil
+  return { low = low, p10 = p10, med = med, qty = qty, n = n, mv = mv, at = h.at, shared = true }
 end
 
 -- A day series of the feed ("28,,30" from firstDay on) as { [day number] = price }, or nil; cached per item.
@@ -152,8 +155,8 @@ function S.days(hk, id)
   return h and series(h, h.lows, "dayCache", id)
 end
 
--- The shared days' market values of an item (the feed's `mkt`, same form as `lows`: each day's 10th-percentile price
--- per unit over the item's full scans), or nil while the feed has none (EverlookDB.com doesn't send them yet).
+-- The shared days' market values of an item (the feed's `mkt`, same form as `lows`: each day's market value over the
+-- item's full scans, the average of the scans' values), or nil while the feed has none.
 function S.mktDays(hk, id)
   local h = S.house(hk)
   return h and series(h, h.mkt, "mktCache", id)
