@@ -1314,6 +1314,9 @@ local function updatePost()
   if okR and line then
     text = text .. "\n" .. UI.hex(tone == "ok" and T.good or tone == "danger" and T.bad or T.dim) .. line .. "|r"
   end
+  -- how fast it sells here for EverlookDB players (SaleRate.lua), when the Price Feed has it
+  local okS, rate = pcall(function() return ns.saleRate and ns.saleRate.line(ns.house and ns.house(), g.id) end)
+  if okS and rate then text = text .. "\n" .. UI.hex(T.dim) .. rate .. "|r" end
   f.sub:SetText(text)
   f.qty:SetText(tostring(S.qty or 1))
   showCopper(priceStep() == 1)

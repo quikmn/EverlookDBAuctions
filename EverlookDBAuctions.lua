@@ -2003,6 +2003,11 @@ local function auctionLines(t, id, tooltip)
         time(), GetServerTime and GetServerTime() or time())
       if left then
         t:Line(left, price and Tip.Money(each(price)) or word, { note = note, stale = not fresh })
+        -- how fast it sells here, from EverlookDB players' auctions (SaleRate.lua, the Price Feed's SaleRates.lua)
+        if ns.saleRate then
+          local okS, sl = pcall(ns.saleRate.line, key, id)
+          if okS and sl then t:Detail(sl, nil, { always = true }) end
+        end
         -- with Shift only: the Price Feed may have newer prices than this game session read (FeedNudge.lua)
         if not hinted and it and it.shared and IsShiftKeyDown() and ns.feedNudge then
           local okS, age = pcall(ns.feedNudge.stale)
