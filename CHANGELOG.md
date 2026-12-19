@@ -9,6 +9,10 @@
 - Level a profession has a Buy materials button: it buys what your crafting queue still needs, checking the prices first, just like Crafting profit.
 - Raid kit has a Buy this kit button at the auction house. Gear upgrades buys the upgrades one by one there too.
 - Prefer Blizzard's auction house as it comes? Turn off "Show this window inside the auction house" in General settings.
+- Deals, Disenchant flips and Crafting profit only trust an item's "usual price" once it rests on 3 days of prices. A brand-new item's one hopeful listing no longer makes cheap gear look like a bargain.
+- Devout Gloves and the other impossible disenchant records are now really left out, and Disenchant flips reads your Enchanting skill however the game reports it.
+- Materials from vendors with only a few in stock (like Coarse Blasting Powder) no longer count as cheap vendor buys.
+- Vendor prices now also include what players saw in vendor windows.
 
 ## v0.53.0 (2026-12-19)
 

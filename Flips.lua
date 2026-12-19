@@ -427,8 +427,8 @@ function F.matPrice(id)
     return function(days, today)
       local u, n, steady = usualOf(days, today)
       if u and ns.marketValue then
-        local okV, v = pcall(ns.marketValue, mat)
-        if okV and type(v) == "number" and v > 0 then u = v end
+        local okV, v, vdays = pcall(ns.marketValue, mat)
+        if okV and type(v) == "number" and v > 0 and (tonumber(vdays) or 0) >= 3 then u = v end
       end
       return u, n, steady
     end
