@@ -465,6 +465,7 @@ local function browseJob(job, id, opts, cb, send)
     local full = call("HasFullBrowseResults") == true
     if not full and pages < Q.limits.browsePages and readN < Q.limits.browseRows and stall < 2 then
       pages = pages + 1
+      if opts.onProgress then pcall(opts.onProgress, #entries) end
       own("RequestMoreBrowseResults")
       return false
     end
@@ -485,7 +486,7 @@ end
 -- why = "noanswer" | "stuck" | "closed" }).
 -- opts: owner, front, background, confirmEmpty (ask once more before believing "none"), onRetry; all (keep every
 -- row, not only item `id`'s) and filters / classes (the quality and item class filters to send, as Blizzard's own
--- filter menu does: Shard flips' Search now).
+-- filter menu does: Shard flips' Search now); onProgress(rows so far) as each further page is asked for.
 function Q.browse(text, id, opts, cb)
   opts = opts or {}
   local job = { kind = "browse", owner = opts.owner, background = opts.background, onRetry = opts.onRetry, text = text,

@@ -5977,10 +5977,14 @@ def disenchanting():
     check("Strange Dust  2 (50%) = 10s" in text and "Lesser Magic Essence  1 (50%) = 7s 50c" in text,
           f"measured: counts and worths: {text}")
     # an average outside the bracket's range: "~" and the average
-    ns.DE_ITEM_ODDS[727] = lua.eval("{ 500, 10940, 100, 2.5 }")
+    ns.DE_ITEM_ODDS[727] = lua.eval("{ 500, 10940, 100, 2.2 }")
     ns.DE_KINDS[5] = lua.eval('{ 4, 2, 16, 20, "m", { 10940, 100, 1, 2, 1.5 } }')
     text = show(727, G.SWORD)
-    check("Strange Dust  ~2.5 (100%) = 25s" in text, f"an average outside the range: {text}")
+    check("Strange Dust  ~2.2 (100%) = 22s" in text, f"an average outside the range: {text}")
+    # far outside it: an impossible record, the bracket's odds instead
+    ns.DE_ITEM_ODDS[727] = lua.eval("{ 500, 10940, 100, 5.9 }")
+    text = show(727, G.SWORD)
+    check("Strange Dust  1-2 (100%)" in text, f"an impossible average: the bracket's: {text}")
     ns.DE_KINDS[5] = lua.eval('{ 4, 2, 16, 20, "m", { 10940, 100, 2, 3, 2.5 } }')
     text = show(727, G.SWORD)
     check("Strange Dust  2-3 (100%) = 25s" in text, f"inside it: the range: {text}")
@@ -6037,6 +6041,9 @@ def disenchanting():
     check("Your disenchants" in show(727, G.SWORD), "DisenchantValue 0.3.0 (merged): ours again")
     lua.execute("DisenchantValue = nil")
 
+    # an impossible old record (5.9 shards from blue gloves): the bracket's odds instead
+    check(ns.dePlausible(lua.eval("{ 4, 3, 56, 60, 'm', { 14344, 100, 1, 1, 1 } }"), 14344, 5.93) is False, "5.9 shards from a blue: impossible")
+    check(ns.dePlausible(lua.eval("{ 4, 3, 56, 60, 'm', { 14344, 100, 1, 1, 1 } }"), 14344, 1.07) is True, "1.07: fine")
     # a rough estimate: a new rare bracket with Disenchantry's odds
     ns.DE_KINDS[336] = lua.eval('{ 4, 3, 16, 20, "d", { 10940, 75, 3, 4 }, { 10939, 20, 2, 3 }, { 10978, 5, 2, 2 } }')
     check(ns.disenchantValue(900) is None, "rough: a material without a price, no value")

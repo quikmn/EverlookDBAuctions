@@ -2528,7 +2528,7 @@ function ns.raise(f)
     for _, c in ipairs({ frame:GetChildren() }) do
       if c ~= f and c:IsShown() then
         top = math.max(top, c:GetFrameLevel())
-        if depth < 3 then walk(c, depth + 1) end
+        if depth < 8 then walk(c, depth + 1) end   -- a result row's favorite star sits 6 deep
       end
     end
   end

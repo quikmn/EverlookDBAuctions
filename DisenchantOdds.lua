@@ -72,6 +72,18 @@ local function rangeOf(k, mat, avg)
 end
 ns.deRangeOf = rangeOf
 
+-- Can a disenchant of this bracket give that many of the material on average? Its own row's max (with a little
+-- room); a material the bracket has no whole-number row for can't be told, so it passes. Some old records are
+-- impossible (Devout Gloves: 5.9 Large Brilliant Shards, when blue gear gives one): those are never used.
+local function plausible(k, mat, avg)
+  for i = 6, #(k or {}) do
+    local r = k[i]
+    if r[1] == mat and r[4] == math.floor(r[4]) then return avg <= r[4] + 0.25 end
+  end
+  return true
+end
+ns.dePlausible = plausible
+
 -- "1-2", "1", or "~2.5" when only an average is known.
 function ns.deCountText(m)
   local lo, hi = m[3], m[4]
@@ -94,6 +106,7 @@ local function rows(mats, k)
   for mat, m in pairs(mats) do
     local id, p, c = num(tonumber(mat)), type(m) == "table" and num(m.p), type(m) == "table" and num(m.c)
     if id and p and c and p > 0 and p <= 1 and c > 0 and c < 100 then
+      if not plausible(k, id, c) then return nil end
       local lo, hi = rangeOf(k, id, c)
       out[#out + 1] = { id, p * 100, lo, hi, c }
     end
@@ -175,10 +188,11 @@ function ns.deFallback(id)
   if own then
     local out = {}
     for i = 2, #own - 2, 3 do
+      if not plausible(k, own[i], own[i + 2]) then out = nil; break end
       local lo, hi = rangeOf(k, own[i], own[i + 2])
       out[#out + 1] = { own[i], own[i + 1], lo, hi, own[i + 2] }
     end
-    if #out > 0 then return out, "measured", own[1] end
+    if out and #out > 0 then return out, "measured", own[1] end
   end
   if k[5] == "m" or k[5] == "e" or k[5] == "d" then
     local out = {}

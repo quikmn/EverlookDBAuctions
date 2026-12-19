@@ -351,7 +351,35 @@ function F.settings()
 end
 
 -- This character's Enchanting skill, or nil when it has none (or the game doesn't say).
+-- Returns the rank, false when this character has no Enchanting, nil when the game won't say.
 function F.enchantingSkill()
+  local function num(v) v = ns.ok and ns.ok(v) or v; return type(v) == "number" and v or nil end
+  -- the skill list (WoW Forever: C_SkillInfo, as EverlookDB Bar reads it); Enchanting is skill 333
+  local S = C_SkillInfo
+  if S and S.GetNumSkillLines and S.GetSkillLineInfo then
+    local d = S.GetSkillLineInfoByID and try(S.GetSkillLineInfoByID, 333)
+    if type(d) == "table" and (num(d.rank) or 0) > 0 then return num(d.rank) end
+    local total = num(try(S.GetNumSkillLines)) or 0
+    for i = 1, total do
+      d = try(S.GetSkillLineInfo, i)
+      if type(d) == "table" and num(d.skillID) == 333 and num(d.rank) then return num(d.rank) end
+    end
+    if total > 0 then return false end
+  end
+  -- the professions API: Enchanting is skill line 333
+  if type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
+    local profs = { try(GetProfessions) }
+    local any = false
+    for i = 1, 2 do
+      local idx = profs[i]
+      if idx then
+        any = true
+        local _, _, rank, _, _, _, line = try(GetProfessionInfo, idx)
+        if tonumber(line) == 333 then return tonumber(rank) end
+      end
+    end
+    if any or type(GetNumSkillLines) ~= "function" then return false end
+  end
   if type(GetNumSkillLines) ~= "function" or type(GetSkillLineInfo) ~= "function" then return nil end
   local want = { enchanting = true }
   local spell = type(GetSpellInfo) == "function" and try(GetSpellInfo, 7411)
@@ -360,7 +388,7 @@ function F.enchantingSkill()
     local name, header, _, rank = try(GetSkillLineInfo, i)
     if type(name) == "string" and not header and want[name:lower()] then return tonumber(rank) end
   end
-  return nil
+  return (try(GetNumSkillLines) or 0) > 0 and false or nil
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -379,6 +407,13 @@ local function matsOf(id)
   if not mats and ns.deFallback then
     mats, source = ns.deFallback(id)
     if source == "unmeasured" then return nil end
+  end
+  -- nobody measured them (an estimate): a flip counts each material at the low end of its range, never the middle
+  -- (an ilvl 61 epic's "1-2 Nexus Crystal" is one crystal until players' disenchants say more)
+  if mats and (source == "estimate" or source == "rough") then
+    local low = {}
+    for i, m in ipairs(mats) do low[i] = { m[1], m[2], m[3], m[4], m[3] } end
+    mats = low
   end
   return mats, source
 end
@@ -476,9 +511,9 @@ function F.sourceText()
   local bits = {}
   if F.scanAt then
     local at = F.scanShared and ns.shared and ns.shared.localAt and ns.shared.localAt({ at = F.scanAt }) or F.scanAt
-    bits[#bits + 1] = ("From %s %s."):format(F.scanShared and "other players' scan" or "your full scan", ns.ago and ns.ago(at) or "")
+    bits[#bits + 1] = ("Prices from %s (%s)."):format(ns.ago and ns.ago(at) or "", F.scanShared and "other players' scan" or "your scan")
   end
-  if F.live then bits[#bits + 1] = ("Search now %s: %d items."):format(ns.ago and ns.ago(F.live.at) or "", F.live.n or 0) end
+  if F.live then bits[#bits + 1] = ("Updated %s: %d items."):format(ns.ago and ns.ago(F.live.at) or "", F.live.n or 0) end
   return table.concat(bits, "  ")
 end
 
@@ -501,7 +536,7 @@ end
 function F.searchNow()
   if F.search.state == "searching" then return false end
   if not ahOpen() then
-    F.search = { state = "away", text = "Search now works with the auction house open." }
+    F.search = { state = "away", text = "Open the auction house to update prices." }
     F.changed()
     return false
   end
@@ -512,11 +547,26 @@ function F.searchNow()
   end
   ns.ahq.cancel("flips")
   local filters, classes = browseFilters()
-  F.search = { state = "searching", text = "Searching the auction house for green, blue and purple gear..." }
+  local s = { state = "searching", text = "Searching the auction house for green, blue and purple gear..." }
+  F.search = s
   F.changed()
-  ns.ahq.browse("", nil, { owner = "flips", front = true, all = true, filters = filters, classes = classes }, function(answer)
+  -- never stuck on "searching": the search queue gives up long before this
+  C_Timer.After(90, function()
+    if F.search == s then
+      ns.ahq.cancel("flips")
+      F.search = { state = "error", text = "The auction house stopped answering. Click Update prices to try again." }
+      F.changed()
+    end
+  end)
+  ns.ahq.browse("", nil, { owner = "flips", front = true, all = true, filters = filters, classes = classes,
+    onProgress = function(n)
+      if F.search ~= s then return end
+      s.text = ("Searching the auction house: %d items so far..."):format(n)
+      F.changed()
+    end }, function(answer)
+    if F.search ~= s then return end
     if not answer.ok then
-      F.search = { state = "error", text = "The auction house didn't answer. Click Search now to ask again." }
+      F.search = { state = "error", text = "The auction house didn't answer. Click Update prices to try again." }
       F.changed()
       return
     end
@@ -524,9 +574,9 @@ function F.searchNow()
     local n = 0
     for _ in pairs(rows) do n = n + 1 end
     F.live = { rows = rows, at = time(), n = n }
-    F.search = { state = "done", text = ("Searched just now: %d items%s%s."):format(n,
+    F.search = { state = "done", text = (not answer.full or loading > 0) and ("Updated: %d items%s%s."):format(n,
       answer.full and "" or " (the auction house sent part of them)",
-      loading > 0 and (", %d still loading"):format(loading) or "") }
+      loading > 0 and (", %d still loading"):format(loading) or "") or nil }
     F.compute()
   end)
   return true
@@ -628,7 +678,7 @@ end
 function F.statusText()
   F.refreshIfDirty()
   local n = #F.list
-  local bits = { F.sourceText() }
+  local bits = {}
   if F.busy then bits[#bits + 1] = "Working it out..."
   elseif n > 0 then
     local total = 0
@@ -642,9 +692,11 @@ function F.statusText()
   if (h.quality or 0) > 0 then left[#left + 1] = ("%d of other qualities"):format(h.quality) end
   if #left > 0 then bits[#bits + 1] = "Left out: " .. table.concat(left, ", ") .. "." end
   local s = table.concat(bits, "  ")
-  if F.settings().skill and not F.enchantingSkill() then s = s .. "\nThis character has no Enchanting: every item level is shown." end
-  if F.search.text then s = s .. "\n" .. F.search.text end
-  s = s .. "\nBought some? Disenchant them (the Disenchanting page shows what your bags give), then Sell mats."
+  -- the second line: what is happening now, else where the prices are from
+  local sk = F.settings().skill and F.enchantingSkill()
+  local note = F.search.state ~= "done" and F.search.text or nil
+  if not note and sk == false then note = "This character has no Enchanting, so gear of every level is shown." end
+  s = s .. "\n|cff8d94a3" .. (note or F.search.text or F.sourceText()) .. "|r"
   return s
 end
 
@@ -654,19 +706,19 @@ function F.buttons()
     { label = "Buy all profitable", width = 170, style = "accent", onClick = function() F.buyAll() end,
       desc = "Saves these as the shopping list \"Shard flips\" (each with a most-to-pay that keeps your smallest profit) and goes through it at the auction house, one item at a time. Every purchase is your click on Buy.",
       keywords = { "buy", "all", "flip", "shard" } },
-    { label = "Search now", width = 110, onClick = function() F.searchNow() end,
-      desc = "One search of the open auction house for green, blue and purple weapons and armor; its prices replace the scan's.",
+    { label = "Update prices", width = 120, onClick = function() F.searchNow() end,
+      desc = "Searches the open auction house now for green, blue and purple weapons and armor, so the flips use this minute's prices instead of the last scan's.",
       keywords = { "search", "live", "refresh", "scan" } },
     { label = "Sell mats", width = 100, onClick = function() F.sellMats() end,
       desc = "Quick sell's Sell all at the auction house, with a sell rule for disenchanting materials (added once).",
       keywords = { "sell", "mats", "materials", "shards", "dust", "essence" } },
-    { label = "Disenchanting", width = 120, onClick = function() if ns.hub then ns.hub.open("disenchant") end end,
-      desc = "What your bags disenchant into, and every disenchant you did.", keywords = { "disenchant", "bags" } },
     refresh = function(row)
       local b = row.buttons
       b[1]:SetUsable(#F.list > 0)
       b[1]:SetText(#F.list > 0 and ("Buy all profitable (%d)"):format(#F.list) or "Buy all profitable")
-      b[2]:SetUsable(F.search.state ~= "searching")
+      local busy = F.search.state == "searching"
+      b[2]:SetUsable(not busy)
+      b[2]:SetText(busy and "Searching..." or "Update prices")
     end,
   }
 end
@@ -688,6 +740,9 @@ function F.rowTooltip(f, row)
     local chance = ns.deChanceText and ns.deChanceText(p.chance) or (p.chance .. "%")
     GameTooltip:AddDoubleLine(("%s %s (%s)"):format(ns.deMatName and ns.deMatName(p.id) or p.id, count, chance),
       p.price and (money(p.price) .. " each") or "no price", 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+  end
+  if f.source == "estimate" or f.source == "rough" then
+    GameTooltip:AddLine("Nobody has measured these odds yet: each material counts at the low end of its range.", 0.55, 0.58, 0.64, true)
   end
   GameTooltip:AddDoubleLine("Materials after the AH cut", money(f.net), 0.8, 0.8, 0.8, 1, 1, 1)
   GameTooltip:AddDoubleLine("Price", money(f.price), 0.8, 0.8, 0.8, 1, 1, 1)

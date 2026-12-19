@@ -1,5 +1,12 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Disenchant flips are honest about what gear gives. A few old disenchant records were impossible (Devout Gloves "giving" 5.9 Large Brilliant Shards, when blue gear gives one). Those are never used now, and the item counts its bracket's odds. Where nobody has measured the odds yet, like 1-2 Nexus Crystals from level 61+ purple gear, a flip counts the low end, so it no longer promises profit from the lucky case.
+- Disenchant flips knows your Enchanting skill on WoW Forever. It used to say "this character has no Enchanting" and show gear of every level. Item tooltips also tell you again when you can disenchant something yourself.
+- The Disenchant flips box is shorter: a line with the flips and their profit, a line with where the prices are from or what is happening. Search now is now Update prices, and it shows "Searching..." and how many items have come in so far. It never stays stuck. The Disenchanting button is gone; it's in the menu on the left.
+- Quest items no longer lets the auction house's own list show through (the stray star and faint prices behind it), and its price column fits big prices.
+
 ## v0.52.0 (2026-12-19)
 
 - Crafting profit is more honest about what you make. When the cheapest listing is far above what an item usually sells for, the row counts the usual price and says "usual price", so one hopeful 999g auction no longer shows as a 745g profit.
