@@ -1,5 +1,10 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Crafting profit now finds vendor flips: recipes whose materials cost less than a vendor pays for what you make. When a vendor pays more than the auction house brings after the cut, or nobody sells it there, the row sells to the vendor. Its price shows in green with "vendor", and the tooltip compares both.
+- Materials a vendor sells (spices, flour, thread) now count at the vendor price when that is cheaper, so cooking and other recipes with vendor goods get a real cost. The shopping list leaves them for the vendor.
+
 ## v0.48.0 (2026-12-17)
 
 - How fast does it sell? Item tooltips and Quick sell show a short line like "Sells ~40/day · 70% of posts sell" for your auction house, from the auctions EverlookDB players posted there in the last 30 days. It needs the Price Feed and the EverlookDB App, and shows once enough players have sold the item.

@@ -309,7 +309,9 @@ local function compute(scope)
   local sources = W.sources()
   local recipes, who = Pr.merge(sources)
   local ctx = Pr.context({ recipes = recipes, price = marketPrice, cut = ns.ahCut and ns.ahCut() or 0.05,
-    craftMats = not s.noCraft, info = Pr.info, paid = W.paid() })
+    craftMats = not s.noCraft, info = Pr.info, paid = W.paid(),
+    vendor = function(id) return ns.vendorPrice and (ns.vendorPrice.of(id)) end,
+    sellTo = function(id) return ns.vendor and ns.vendor.sellOf and (ns.vendor.sellOf(id)) end })
   scope = scope or W.scope()
   local list
   if scope ~= "known" then
@@ -407,7 +409,7 @@ local function rowTooltip(self)
       right = ("|cff%spaid %s each|r |cff8d94a3(%s)|r"):format(hex(PAID), ns.money(math.floor(m.paid.unit + 0.5)),
         ns.ago and ns.ago(m.paid.t) or "")
     elseif m.each then
-      right = (m.how == "craft" and "craft it, %s each" or "market %s each"):format(ns.money(math.floor(m.each + 0.5)))
+      right = (m.how == "craft" and "craft it, %s each" or m.how == "vendor" and "vendor %s each" or "market %s each"):format(ns.money(math.floor(m.each + 0.5)))
         .. (m.paidIn and (" |cff" .. hex(PAID) .. "(from what you paid)|r") or "")
     else
       right = "|cffff6060no AH price|r"
@@ -455,6 +457,13 @@ local function rowTooltip(self)
     if st.item and W.inAH then
       GameTooltip:AddLine("Right-click: find the recipe in Buy.", 0.55, 0.55, 0.55, true)
     end
+  end
+  if r.toVendor then
+    GameTooltip:AddLine(("Sell it to a vendor: %s for one craft%s."):format(ns.money(r.vendorSale),
+      r.low and (", the AH brings " .. ns.money(math.floor(r.low * r.makes * (1 - (ns.ahCut and ns.ahCut() or 0.05)) + 0.5)) .. " after the cut") or ", nobody sells it on the AH"),
+      0.38, 0.81, 0.53, true)
+  elseif r.vendorSale and r.vendorSale > 0 then
+    GameTooltip:AddLine("A vendor pays " .. ns.money(r.vendorSale) .. " for one craft.", 0.55, 0.58, 0.64, true)
   end
   if r.approx then
     GameTooltip:AddLine("A material has no AH price, so the cost is too low and the real profit lower.", 1, 0.4, 0.4, true)
@@ -559,7 +568,9 @@ local function paintRow(row, r)
       .. Pr.startText(st) .. "|r")
   else
     local who = whoTag(r.who)
-    row.tag:SetText(r.paid and ("|cff" .. hex(PAID) .. "paid|r" .. (who ~= "" and ("  " .. who) or "")) or who)
+    local tag = r.paid and ("|cff" .. hex(PAID) .. "paid|r" .. (who ~= "" and ("  " .. who) or "")) or who
+    if r.toVendor then tag = "|cff" .. hex(T.ok) .. "vendor|r" .. (tag ~= "" and ("  " .. tag) or "") end
+    row.tag:SetText(tag)
   end
   row.name:SetText(rowName(r) or ("item " .. r.id))
   row.name:SetTextColor(qualityColor(r.id))
@@ -569,7 +580,8 @@ local function paintRow(row, r)
   local old = r.oldest and stale(r.oldest)
   setMoney(row.cost, r.cost, { prefix = r.approx and "≈ " or nil },
     r.approx and T.danger or (r.paid and PAID) or (old and T.muted or T.text))
-  setMoney(row.sale, r.sale, nil, stale(r.lowAt) and T.muted or T.text)
+  -- sold to a vendor (it pays more than the AH): green, and "vendor" in the tag
+  setMoney(row.sale, r.sale, nil, r.toVendor and T.ok or (stale(r.lowAt) and T.muted or T.text))
   setMoney(row.profit, r.profit, { prefix = r.approx and "≈ " or nil, sign = not r.approx }, r.profit > 0 and T.ok or T.danger)
   -- no margin for a row with an unpriced material: its cost is too low, so the percentage would mean nothing
   row.margin:SetText((r.margin and not r.approx) and (("%+d%%"):format(math.floor(r.margin * 100 + 0.5))) or "")
@@ -1299,7 +1311,7 @@ function W.render(keep)
     notes[#notes + 1] = ("|cff%sBlue cost: what you paid in the last %d days.|r"):format(hex(PAID), Pr.PAID_DAYS)
   end
   if counts.noSale > 0 then
-    notes[#notes + 1] = ("%d %s left out: no AH price for what %s."):format(counts.noSale,
+    notes[#notes + 1] = ("%d %s left out: no AH or vendor price for what %s."):format(counts.noSale,
       counts.noSale == 1 and "recipe" or "recipes", counts.noSale == 1 and "it makes" or "they make")
   end
   f.note:SetText(#notes > 0 and table.concat(notes, "  ") or W.inAH
@@ -1416,7 +1428,7 @@ function W.makeList()
   local items, leftOut = {}, {}
   for _, m in ipairs(need) do
     if m.buy > 0 then
-      local vendorOnly = not priceOf(m.id) and ns.ITEMDATA and ns.ITEMDATA[m.id] and (ns.ITEMDATA[m.id][1] or 0) % 2 == 1
+      local vendorOnly = m.vendor or not priceOf(m.id) and ns.ITEMDATA and ns.ITEMDATA[m.id] and (ns.ITEMDATA[m.id][1] or 0) % 2 == 1
       if vendorOnly then leftOut[#leftOut + 1] = itemName(m.id) or ("item " .. m.id)
       else items[#items + 1] = { m.id, m.buy } end
     end
