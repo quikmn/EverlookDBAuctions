@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.53.0 (2026-12-19)
 
 - Check prices answers with a clear table. For each queued recipe it shows what the materials cost now, what it sells for, the profit and a coloured verdict: Good, Thin or Not worth it. Short notes underneath say what changed, and a total covers several recipes. It also says what learning a recipe you don't know yet costs, and after how many crafts that pays back.
 - Check prices and Buy materials work for recipes you don't know yet. Queue one from Easy to get or All recipes and check it, instead of getting "queue some crafts first".
