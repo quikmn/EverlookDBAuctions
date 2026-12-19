@@ -49,12 +49,14 @@ end
 function V.of(id)
   id = tonumber(id)
   local list = id and listPrice(id)
+  -- no vendor without a stock limit sells it (the data's list): one seen at a vendor was a few in limited stock,
+  -- not a price to count on (Coarse Blasting Powder at 44c)
+  if not list then return nil end
   local d = cdb()
-  local seen = id and d.vendorPaid[id]
+  local seen = d.vendorPaid[id]
   if type(seen) == "table" and seen.each and seen.t and clock() - seen.t < KEEP then
     return seen.each, "seen", list
   end
-  if not list then return nil end
   local r = V.ratio()
   if r and r ~= 1 then return math.floor(list * r + 0.5), "about", list end
   return list, "list", list
@@ -69,15 +71,18 @@ function V.read(visit)
   for i = 1, n do
     local okI, id = pcall(GetMerchantItemID, i)
     id = okI and num(id)
-    local price, stack, extended
+    local price, stack, extended, avail
     if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
       local ok, info = pcall(C_MerchantFrame.GetItemInfo, i)
-      if ok and type(info) == "table" then price, stack, extended = num(info.price), num(info.stackCount), info.hasExtendedCost end
+      if ok and type(info) == "table" then
+        price, stack, extended, avail = num(info.price), num(info.stackCount), info.hasExtendedCost, num(info.numAvailable)
+      end
     elseif GetMerchantItemInfo then
-      local ok, _, _, p, q, _, _, _, ext = pcall(GetMerchantItemInfo, i)
-      if ok then price, stack, extended = num(p), num(q), ext end
+      local ok, _, _, p, q, n, _, _, ext = pcall(GetMerchantItemInfo, i)
+      if ok then price, stack, extended, avail = num(p), num(q), ext, num(n) end
     end
-    if id and price and price > 0 and not extended then
+    -- a few in limited stock (numAvailable 0 or more; -1 is no limit) is no price to count on
+    if id and price and price > 0 and not extended and not (avail and avail >= 0) then
       local each = price / math.max(stack or 1, 1)
       local old = d.vendorPaid[id]
       if type(old) ~= "table" or not old.t or now - old.t >= KEEP or each <= old.each then

@@ -42,10 +42,10 @@ F.QUALITIES = {
 
 local function db() return ns.db and ns.db() or nil end
 local function money(c) return ns.money and ns.money(c) or tostring(c) end
+-- fn's results (all of them: GetProfessionInfo's skill line is its 7th), or nothing when it threw
 local function try(fn, ...)
   if type(fn) ~= "function" then return nil end
-  local okCall, a, b, c, d = pcall(fn, ...)
-  if okCall then return a, b, c, d end
+  return (function(okCall, ...) if okCall then return ... end end)(pcall(fn, ...))
 end
 
 ---------------------------------------------------------------------------------------------------------------------

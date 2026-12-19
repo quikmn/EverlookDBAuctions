@@ -3,3 +3,4 @@
 .release/
 curseforge/live/
 __pycache__/
+tests/sim/report.md

@@ -304,11 +304,13 @@ local function marketPrice(id)
 end
 W.marketPrice = marketPrice
 
--- What an item usually sells for: its market value (two weeks of scans), else the middle of 3+ daily lows; nil when
--- not known (then the lowest listing is all there is).
+-- What an item usually sells for: its market value (two weeks of scans) when it rests on 3 days or more, else the
+-- middle of 3+ daily lows; nil when not known (then the lowest listing is all there is). A market value of one or
+-- two days is mostly today's listings, the very hopeful one it should stand in for (Earthen Silk Shoulders: 5g
+-- listed, a 5g "market value" from today's scan, 1g 50s on the days before).
 function W.usualPrice(id)
-  local okV, v = pcall(ns.marketValue or function() end, id)
-  if okV and type(v) == "number" and v > 0 then return v end
+  local okV, v, days = pcall(ns.marketValue or function() end, id)
+  if okV and type(v) == "number" and v > 0 and (tonumber(days) or 0) >= 3 then return v end
   local d = ns.historyDays and ns.historyDays(id)
   if type(d) ~= "table" then return nil end
   local list = {}

@@ -431,6 +431,18 @@ def vendor_price():
     each, how, lst = V.of(104)
     check(each == 900 and how == "about", f"not seen yet: the list price with your discount ({each}, {how})")
     check(V.of(999) is None, "an item no vendor sells: nothing")
+    # a vendor with a few in limited stock (Coarse Blasting Powder): not written down, and an older record of an
+    # item no unlimited vendor sells (the data has no list price) is not a price (found by the virtual game, tests/sim)
+    lua.execute("""
+      _merchant = { { id = 4364, price = 44, stack = 1, avail = 3 }, { id = 101, price = 440, stack = 1, avail = -1 } }
+      C_MerchantFrame = { GetItemInfo = function(i) local m = _merchant[i]
+        return { price = m.price, stackCount = m.stack, hasExtendedCost = false, numAvailable = m.avail } end }
+    """)
+    V.read(False)
+    check(lua.eval("EverlookAuctionsCharDB.vendorPaid[4364]") is None, "limited stock: not written down")
+    check(V.of(101)[0] == 440, f"unlimited stock: written down ({V.of(101)[0]})")
+    lua.execute("EverlookAuctionsCharDB.vendorPaid[4364] = { each = 44, t = 1800000000 }")
+    check(V.of(4364) is None, "seen once at a limited vendor, no list price: no vendor price")
     return failures
 
 
@@ -6044,6 +6056,12 @@ def disenchanting():
     # an impossible old record (5.9 shards from blue gloves): the bracket's odds instead
     check(ns.dePlausible(lua.eval("{ 4, 3, 56, 60, 'm', { 14344, 100, 1, 1, 1 } }"), 14344, 5.93) is False, "5.9 shards from a blue: impossible")
     check(ns.dePlausible(lua.eval("{ 4, 3, 56, 60, 'm', { 14344, 100, 1, 1, 1 } }"), 14344, 1.07) is True, "1.07: fine")
+    # a measured bracket's row is an average (Devout Gloves' bracket: 1.07 shards), not a whole-number range
+    k = lua.eval("{ 4, 3, 56, 60, 'm', { 14344, 100, 1.07, 1.07, 1.07 } }")
+    check(ns.dePlausible(k, 14344, 5.93) is False, "5.93 shards where the bracket averages 1.07: impossible")
+    check(ns.dePlausible(k, 14344, 1.5) is True, "1.5 where the bracket averages 1.07: fine")
+    check(ns.dePlausible(lua.eval("{ 4, 2, 51, 55, 'm', { 11176, 75, 2.5, 2.5, 2.5 } }"), 11176, 4.2) is True,
+          "4.2 dust where the bracket averages 2.5: fine")
     # a rough estimate: a new rare bracket with Disenchantry's odds
     ns.DE_KINDS[336] = lua.eval('{ 4, 3, 16, 20, "d", { 10940, 75, 3, 4 }, { 10939, 20, 2, 3 }, { 10978, 5, 2, 2 } }')
     check(ns.disenchantValue(900) is None, "rough: a material without a price, no value")
@@ -7366,6 +7384,13 @@ def profit_paid_check():
             fire(h, f_, "ADDON_ACTION_BLOCKED", "EverlookDBAuctions")
     check(W.check is None and W.status and "blocked" in W.status[1], f"a block stops it: {W.status and W.status[1]}")
     check(len(G.QUEUE) == 2, "the queue is as it was")
+
+    # the usual price: a market value of one or two days is today's listings, not the usual (found by tests/sim)
+    ns.historyDays = lua.eval("function() return { [1] = 14652, [2] = 14999, [3] = 12500, [4] = 51156 } end")
+    ns.marketValue = lua.eval("function() return 51156, 1 end")
+    check(W.usualPrice(5) == 14652, f"one day's market value: the daily lows' middle instead ({W.usualPrice(5)})")
+    ns.marketValue = lua.eval("function() return 20000, 5 end")
+    check(W.usualPrice(5) == 20000, f"five days' market value: that ({W.usualPrice(5)})")
     return failures
 
 
@@ -9906,6 +9931,19 @@ def shard_flips():
     # the sell rule's search: every material by its exact name
     q = F.matsQuery()
     check('name is "Large Brilliant Shard"' in q and " or " in q, "the materials' sell rule")
+
+    # the Enchanting skill on a client where only the professions API answers (GetProfessionInfo's 7th value is
+    # the skill line: found by the virtual game, tests/sim)
+    lua.execute("""
+      C_SkillInfo, GetNumSkillLines, GetSkillLineInfo = nil, nil, nil
+      GetProfessions = function() return 3, 4, nil, nil, 2, 1 end
+      local P = { { "First Aid", 1, 47, 75, 0, 0, 129 }, { "Cooking", 1, 300, 300, 0, 0, 185 },
+        { "Tailoring", 1, 260, 300, 0, 0, 197 }, { "Enchanting", 1, 297, 300, 0, 0, 333 } }
+      GetProfessionInfo = function(i) return unpack(P[i]) end
+    """)
+    check(F.enchantingSkill() == 297, f"professions API only: Enchanting 297 ({F.enchantingSkill()})")
+    lua.execute("GetProfessions = function() return 3, nil end")
+    check(F.enchantingSkill() is False, "professions API only, no Enchanting: false")
     return failures
 
 

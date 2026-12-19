@@ -73,12 +73,14 @@ end
 ns.deRangeOf = rangeOf
 
 -- Can a disenchant of this bracket give that many of the material on average? Its own row's max (with a little
--- room); a material the bracket has no whole-number row for can't be told, so it passes. Some old records are
--- impossible (Devout Gloves: 5.9 Large Brilliant Shards, when blue gear gives one): those are never used.
+-- room); a measured bracket's row is an average (1.07 Large Brilliant Shards), so at most twice that (or one more);
+-- a material the bracket has no row for can't be told, so it passes. Some old records are impossible (Devout
+-- Gloves: 5.9 Large Brilliant Shards, when its bracket gives 1.07 on average): those are never used.
 local function plausible(k, mat, avg)
   for i = 6, #(k or {}) do
     local r = k[i]
     if r[1] == mat and r[4] == math.floor(r[4]) then return avg <= r[4] + 0.25 end
+    if r[1] == mat then return avg <= math.max(r[4] * 2, r[4] + 1) + 0.25 end
   end
   return true
 end
