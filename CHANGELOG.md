@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.51.2 (2026-12-19)
 
 - The price check before Buy materials now reads every listing of each material, also items sold one at a time, and works out the real price for the whole amount you need, not just the cheapest one.
 
