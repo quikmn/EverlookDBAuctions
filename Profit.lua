@@ -3,8 +3,9 @@
 --   what it sells for on the auction house after the cut, and the profit. A material costs the cheaper of its lowest
 --   AH price and crafting it yourself from a recipe you know (bars, bolts), worked out the same way all the way down;
 --   a loop (a transmute and its way back) is cut, never followed twice. A material with neither price is left out of
---   the cost and the row is marked approximate (its real profit is lower). Nothing is guessed: no vendor or made-up
---   fallback prices.
+--   the cost and the row is marked approximate (its real profit is lower). A material a vendor sells for less costs
+--   the vendor's price, and a result a vendor pays more for than the AH brings is sold to the vendor (vendor flips:
+--   materials x, the vendor pays x + y). Nothing else is guessed: no made-up fallback prices.
 --   Shopping: the picked recipes and how many crafts of each become what to buy, with the materials cheaper to craft
 --   broken down into their own materials, minus what is in your bags and bank.
 --   Also the list's sorting and filters, money split into gold/silver/copper cells for its columns, the money boxes'
@@ -19,7 +20,8 @@ Pr.MAX_DEPTH = 8        -- how deep materials are broken down (bolts into cloth;
 -- A context for one pass: ctx = { recipes = { [itemID made] = { mats = { { id, need } }, makes, rid, name } },
 -- price = fn(id) -> copper each, when seen (nil when unknown), cut = 0.05, craftMats = true (false: buy everything),
 -- info = fn(id) -> skill, profession (optional), paid = { [id] = { unit, q, c, t } } (what you paid lately, from
--- Pr.paidPrices: a material you bought costs that, not the market price) }.
+-- Pr.paidPrices: a material you bought costs that, not the market price), vendor = fn(id) -> what a vendor sells it
+-- for (copper each, nil when none does), sellTo = fn(id) -> what a vendor pays for one (nil or 0: nothing) }.
 function Pr.context(opts)
   local ctx = {}
   for k, v in pairs(opts or {}) do ctx[k] = v end
@@ -71,6 +73,9 @@ function costOf(ctx, id, depth)
   end
   local buy, at = ctx.price(id)
   local best = buy and { cost = buy, how = "buy", oldest = at, missing = {} } or nil
+  -- a vendor sells it for less (spices, flour, thread): that's what it costs; vendor prices don't age
+  local v = ctx.vendor and ctx.vendor(id)
+  if v and v > 0 and (not best or v < best.cost) then best = { cost = v, how = "vendor", missing = {} } end
   local r = ctx.craftMats ~= false and ctx.recipes[id]
   local cut = false
   if r then
@@ -98,7 +103,8 @@ function Pr.unitCost(ctx, id) return (costOf(ctx, id, 0)) end
 
 -- One recipe's row: { id (made), rid, name, makes, cost (copper per craft), unpriced, missing, approx, low (AH price
 -- each of what it makes), lowAt, sale (what one craft's yield brings after the cut), profit, margin (profit / cost),
--- oldest (the oldest price used), skill, profession, paid (true when a material's cost is what you paid), mats =
+-- oldest (the oldest price used), vendorSale (what a vendor pays for one craft's yield), toVendor (true when that
+-- beats the AH, and sale is it), skill, profession, paid (true when a material's cost is what you paid), mats =
 -- { { id, need, each, how, paid = { unit, q, c, t } (bought lately), paidIn (made from such), market (AH price each) } } }.
 function Pr.row(ctx, out, r)
   ctx.busy[out] = true   -- a loop back to what is being made is cut
@@ -122,9 +128,17 @@ function Pr.row(ctx, out, r)
   row.low, row.lowAt = ctx.price(out)
   if row.low then
     row.sale = math.floor(row.low * row.makes * (1 - ctx.cut) + 0.5)
+  end
+  -- what a vendor pays for the yield: when that is more than the AH brings (or nobody sells it there), that's the sale
+  local vs = ctx.sellTo and ctx.sellTo(out)
+  if vs and vs > 0 then
+    row.vendorSale = math.floor(vs * row.makes + 0.5)
+    if not row.sale or row.vendorSale > row.sale then row.sale, row.toVendor = row.vendorSale, true end
+  end
+  if row.sale then
     row.profit = row.sale - row.cost
     row.margin = row.cost > 0 and row.profit / row.cost or nil
-    row.oldest = older(row.oldest, row.lowAt)
+    if not row.toVendor then row.oldest = older(row.oldest, row.lowAt) end
   end
   if ctx.info then row.skill, row.profession = ctx.info(out) end
   return row
@@ -322,7 +336,8 @@ end
 
 -- What to buy for the picks: materials cheaper to craft are broken down into their own materials; what you have
 -- (haveOf, bags and bank) is used first, intermediates included. Returns { { id, need, have, buy } } in first-seen
--- order. Counts are whole items (a recipe that makes 2 at a time needs half the crafts, rounded up).
+-- order (vendor = true: cheaper at a vendor). Counts are whole items (a recipe that makes 2 at a time needs half the
+-- crafts, rounded up).
 function Pr.shopping(ctx, picks, haveOf)
   local left, need, order = {}, {}, {}
   local function have(id)
@@ -361,7 +376,8 @@ function Pr.shopping(ctx, picks, haveOf)
   for _, id in ipairs(order) do
     local units = math.ceil(need[id] - 1e-9)
     local h = have(id)
-    rows[#rows + 1] = { id = id, need = units, have = h, buy = math.max(0, units - h) }
+    rows[#rows + 1] = { id = id, need = units, have = h, buy = math.max(0, units - h),
+      vendor = Pr.unitCost(ctx, id).how == "vendor" or nil }
   end
   return rows
 end

@@ -6251,6 +6251,26 @@ def profit():
     failures += profit_columns(lua, Pr, ctxOf, seq)
     failures += profit_api()
     failures += profit_window()
+
+    # Vendor flips: spice 10c at a vendor (no AH price), meat 30c on the AH; the dish sells for 50c on the AH, a vendor
+    # pays 60c, so it goes to the vendor (no cut): profit 60 - 40 = 20. Another dish nobody sells on the AH: the vendor.
+    r = lua.eval("""function(Pr)
+      local P = { [500] = 30, [510] = 50 }
+      local ctx = Pr.context({
+        recipes = { [510] = { mats = { { 500, 1 }, { 501, 1 } }, makes = 1, rid = 9, name = "Dish" },
+                    [511] = { mats = { { 501, 2 } }, makes = 2, rid = 10, name = "Snack" } },
+        price = function(id) return P[id], 1000 end, cut = 0.05,
+        vendor = function(id) return ({ [501] = 10, [500] = 80 })[id] end,
+        sellTo = function(id) return ({ [510] = 60, [511] = 15 })[id] end })
+      local a, b = Pr.row(ctx, 510, ctx.recipes[510]), Pr.row(ctx, 511, ctx.recipes[511])
+      local shop = Pr.shopping(ctx, { { row = a, crafts = 2 } }, function() return 0 end)
+      local vend = {}
+      for _, m in ipairs(shop) do vend[m.id] = m.vendor or false end
+      return { a.cost, a.sale, a.toVendor, a.profit, b.sale, b.toVendor, b.profit, a.mats[2].how, vend[500], vend[501] }
+    end""")(Pr)
+    got = seq(r)
+    check(got == [40, 60, True, 20, 30, True, 10, "vendor", False, True], "vendor flips: " + repr(got))
+
     return failures
 
 
