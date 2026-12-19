@@ -260,7 +260,7 @@ end
 local function lower(s) return tostring(s or ""):lower() end
 
 -- Every recipe that passes the filter, best profit first. filter = { from, to (skill), min (copper), q (words in the
--- name, any case; nameOf(row) gives it when row.name is nil), minMargin (whole percent), maxCost (copper), who
+-- name, any case; "vendor": only the rows that sell to a vendor, toVendor; nameOf(row) gives it when row.name is nil), minMargin (whole percent), maxCost (copper), who
 -- ({ [item] = { crafter } } from Pr.merge), canMake (fn(crafter, recipe) -> true when that crafter has the materials
 -- now: only those crafters are kept, and a row nobody can make now is left out) }. A recipe whose skill isn't known
 -- passes only while the skill range is the whole 1-300. A row with an unpriced material has no real margin, so a
@@ -294,7 +294,8 @@ function Pr.list(ctx, filter)
       and (not minMargin or (row.margin and not row.approx and row.margin * 100 >= minMargin - 1e-9))
       and (not filter.onAH or (row.start and row.start.ah))
       and (not learnMax or (row.start and row.start.cost and row.start.cost <= learnMax))
-      and (q == "" or lower(row.name or (filter.nameOf and filter.nameOf(row))):find(q, 1, true)) then
+      and (q == "" or (q == "vendor" and row.toVendor)
+        or (q ~= "vendor" and lower(row.name or (filter.nameOf and filter.nameOf(row))):find(q, 1, true))) then
       local who = filter.who and filter.who[id]
       local keep = true
       if filter.canMake then

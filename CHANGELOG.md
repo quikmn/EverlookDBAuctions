@@ -1,5 +1,10 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Raid kit is yours to change: the x on a row takes it off, a click on its count changes how many, and the box under the list adds any item (type its name or Shift-click it). Each raid keeps its own kit for your class and spec, and Reset to suggested starts over.
+- Type vendor in Crafting profit's search to see only recipes that sell to a vendor for more than their materials cost.
+
 ## v0.49.1 (2026-12-19)
 
 - Below vendor no longer lists items whose vendor price WoW Forever lowered, like Essence of Anarchy and Golem Heart (2g 50s before, 50s now). The addon remembered the old price; it now checks it against the game and updates it.

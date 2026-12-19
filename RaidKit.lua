@@ -14,6 +14,8 @@
 --            for a bad moment, one a pull) the rest.
 --   Rows     tick what you have; a click searches the item in Search (Back comes here); Copy shopping list gives the
 --            unticked rows as text the Shopping lists' paste reads.
+--   Yours    the x on a row takes it off, a click on its count changes it, the box under the list adds any item (its
+--            name, or Shift-click it); saved per raid, class and spec (RK.edits), Reset to suggested drops them.
 -- Nothing here buys, opens by itself or reads the combat log.
 local ADDON, ns = ...
 local EUI = LibStub and LibStub("EverlookUI-1", true)
@@ -510,13 +512,153 @@ function RK.price(id)
   return it and it[1] and it[1] > 0 and it[1] or nil
 end
 
--- The kit for the inputs now.
+---------------------------------------------------------------------------------------------------------------------
+-- Your own kits: per raid, class and spec, what you took off, the counts you changed and the items you added (saved in
+-- db.raidKit.kits[key] = { removed = { [id] = true }, counts = { [id] = n }, added = { { id, n } } }).
+
+function RK.kitKey(i) return ("%s:%s:%s"):format(tostring(i.raid), tostring(i.class), tostring(i.spec)) end
+
+-- The edits for the inputs i (nil when there are none and make is false).
+function RK.edits(i, make)
+  local s = RK.settings()
+  s.kits = s.kits or {}
+  local key = RK.kitKey(i)
+  local e = s.kits[key]
+  if not e and make then
+    e = { removed = {}, counts = {}, added = {} }
+    s.kits[key] = e
+  end
+  if e then e.removed, e.counts, e.added = e.removed or {}, e.counts or {}, e.added or {} end
+  return e
+end
+
+-- How many changes a kit has: items taken off, counts changed, items added.
+function RK.changes(e)
+  if not e then return 0 end
+  local n = 0
+  for _ in pairs(e.removed or {}) do n = n + 1 end
+  for _ in pairs(e.counts or {}) do n = n + 1 end
+  return n + #(e.added or {})
+end
+
+-- The suggested plan with your edits on it: removed rows go, changed counts apply, added items join the main list
+-- (row.mine = true). Sets plan.changes.
+function RK.applyEdits(plan, e)
+  plan.changes = RK.changes(e)
+  if not e then return plan end
+  local have = {}
+  for _, sec in ipairs({ "main", "extras" }) do
+    local keep = {}
+    for _, r in ipairs(plan[sec]) do
+      if not e.removed[r.id] then
+        local n = tonumber(e.counts[r.id])
+        if n then r.n, r.edited = n, true end
+        keep[#keep + 1] = r
+        have[r.id] = true
+      end
+    end
+    plan[sec] = keep
+  end
+  for _, a in ipairs(e.added) do
+    local id, n = tonumber(a[1]), tonumber(a[2]) or 1
+    if id and not have[id] and not e.removed[id] then
+      have[id] = true
+      plan.main[#plan.main + 1] = { id = id, n = n, kind = "added", slot = "Yours", why = "Added by you", mine = true }
+    end
+  end
+  return plan
+end
+
+local function addedIndex(e, id)
+  for k, a in ipairs(e.added) do if tonumber(a[1]) == id then return k end end
+end
+
+-- Take an item off the kit for the inputs i.
+function RK.removeItem(i, id)
+  id = tonumber(id)
+  local e = RK.edits(i, true)
+  local k = addedIndex(e, id)
+  if k then table.remove(e.added, k) else e.removed[id] = true end
+  e.counts[id] = nil
+end
+
+-- A new count for an item of the kit; 0 or less takes it off.
+function RK.setCount(i, id, n)
+  id, n = tonumber(id), math.floor(tonumber(n) or 0)
+  if n <= 0 then return RK.removeItem(i, id) end
+  local e = RK.edits(i, true)
+  local k = addedIndex(e, id)
+  if k then e.added[k][2] = n else e.counts[id] = n end
+end
+
+-- How many of an item to start with: a catalog buff counted for the hours and deaths, a potion one a pull, else 1.
+function RK.defaultCount(id, i)
+  local it = RK.item(id)
+  if not it then return 1 end
+  if it.cd == POTION_CD or it.cd == RUNE_CD then return math.max(1, tonumber(i.pulls) or RK.DEFAULTS.pulls) end
+  if it.dur and it.dur > 0 then
+    local n = RK.count(it, tonumber(i.hours) or RK.DEFAULTS.hours, tonumber(i.deaths) or RK.DEFAULTS.deaths)
+    return math.max(1, n or 1)
+  end
+  return 1
+end
+
+-- Add an item to the kit for the inputs i (back on, when you had taken it off). Returns the count it got.
+function RK.addItem(i, id, n)
+  id = tonumber(id)
+  if not id then return nil end
+  local e = RK.edits(i, true)
+  if e.removed[id] then
+    e.removed[id] = nil
+    if n then e.counts[id] = n end
+    return n
+  end
+  local k = addedIndex(e, id)
+  n = n or RK.defaultCount(id, i)
+  if k then e.added[k][2] = n else e.added[#e.added + 1] = { id, n } end
+  return n
+end
+
+-- Back to the suggested kit for the inputs i.
+function RK.resetEdits(i)
+  local s = RK.settings()
+  if s.kits then s.kits[RK.kitKey(i)] = nil end
+end
+
+-- Items whose name has `text` (any case): names starting with it first, then the rest; at most `max`. names is a
+-- list of { id, name }.
+function RK.matchNames(names, text, max)
+  local q = tostring(text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if q == "" then return {} end
+  local starts, has, seen = {}, {}, {}
+  for _, e in ipairs(names) do
+    local id, n = e[1], e[2]
+    if id and n and not seen[id] then
+      local l = n:lower()
+      local at = l:find(q, 1, true)
+      if at then
+        seen[id] = true
+        if at == 1 then starts[#starts + 1] = e else has[#has + 1] = e end
+      end
+    end
+  end
+  local by = function(a, b) if #a[2] ~= #b[2] then return #a[2] < #b[2] end return a[2] < b[2] end
+  table.sort(starts, by)
+  table.sort(has, by)
+  local out = {}
+  for _, l in ipairs({ starts, has }) do
+    for _, e in ipairs(l) do if #out < (max or 8) then out[#out + 1] = e end end
+  end
+  return out
+end
+
+-- The kit for the inputs now, with your edits.
 function RK.current()
   local i = RK.inputs()
   local sub = mainHandSub(i.class)
   i.thin = RK.thinFrom(itemFor, scanned())
   i.fits = function(it) return RK.fitsWeapon(it, sub) end
-  return RK.plan(i), i
+  return RK.applyEdits(RK.plan(i), RK.edits(i)), i
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -654,13 +796,83 @@ local function buildRow(list)
   r.n = text(r, T.fontTitle, T.text, "RIGHT")
   r.n:SetPoint("RIGHT", -136, 0)
   r.n:SetWidth(44)
+  -- the count: click to change it (a number box in its place; Enter keeps it, Esc puts it back, 0 takes it off)
+  r.nBtn = CreateFrame("Button", nil, r)
+  r.nBtn:SetSize(50, 26)
+  r.nBtn:SetPoint("RIGHT", -132, 0)
+  r.nBtn.hl = EUI.Util.Round(r.nBtn, 4, "BACKGROUND", 1)
+  r.nBtn.hl:SetAllPoints(r.nBtn)
+  r.nBtn.hl:SetVertexColor(rgba(T.surfaceHi or T.surface))
+  r.nBtn.hl:Hide()
+  r.nBtn:SetScript("OnClick", function() RK.editCount(r) end)
+  r.nBtn:SetScript("OnEnter", function(self)
+    self.hl:Show()
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine("How many")
+    GameTooltip:AddLine("Click to change it for this kit. 0 takes it off.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  r.nBtn:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
+  r.nBox = EUI.EditBox(r, 46, 24)
+  r.nBox:SetPoint("RIGHT", -134, 0)
+  r.nBox:SetJustifyH("CENTER")
+  r.nBox:SetNumeric(true)
+  r.nBox:SetMaxLetters(3)
+  r.nBox:Hide()
+  r.nBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  r.nBox:SetScript("OnEscapePressed", function(self) self.edbCancel = true; self:ClearFocus() end)
+  r.nBox:HookScript("OnEditFocusLost", function(self)
+    local cancel = self.edbCancel
+    self.edbCancel = nil
+    self:Hide()
+    r.n:Show()
+    local row = r.edbRow
+    local v = tonumber(self:GetText())
+    if not cancel and row and v and v ~= row.n then RK.setCount(RK.inputs(), row.id, v) end
+    RK.render()
+  end)
+  -- take it off this kit
+  r.del = CreateFrame("Button", nil, r)
+  r.del:SetSize(20, 20)
+  r.del:SetPoint("RIGHT", -186, 0)
+  r.del.icon = r.del:CreateTexture(nil, "OVERLAY")
+  r.del.icon:SetSize(10, 10)
+  r.del.icon:SetPoint("CENTER")
+  if not EUI.SetIcon(r.del.icon, "close") then
+    r.del.icon:Hide()
+    r.del.x = text(r.del, T.font, T.muted, "CENTER")
+    r.del.x:SetPoint("CENTER")
+    r.del.x:SetText("x")
+  end
+  r.del.icon:SetVertexColor(rgba(T.muted))
+  r.del:SetAlpha(0.5)
+  r.del:SetScript("OnClick", function()
+    local row = r.edbRow
+    if not row then return end
+    RK.removeItem(RK.inputs(), row.id)
+    GameTooltip:Hide()
+    RK.render()
+  end)
+  r.del:SetScript("OnEnter", function(self)
+    self:SetAlpha(1)
+    self.icon:SetVertexColor(rgba(T.danger or T.text))
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine("Take it off this kit")
+    GameTooltip:AddLine("Saved for this raid and spec. Add it back with the box under the list, or Reset to suggested.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  r.del:SetScript("OnLeave", function(self)
+    self:SetAlpha(0.5)
+    self.icon:SetVertexColor(rgba(T.muted))
+    GameTooltip:Hide()
+  end)
   r.name = text(r, T.font, T.text)
   r.name:SetPoint("TOPLEFT", 66, -5)
-  r.name:SetPoint("RIGHT", r.n, "LEFT", -8, 0)
+  r.name:SetPoint("RIGHT", r.del, "LEFT", -6, 0)
   r.name:SetWordWrap(false)
   r.why = text(r, T.fontSmall, T.muted)
   r.why:SetPoint("BOTTOMLEFT", 66, 6)
-  r.why:SetPoint("RIGHT", r.n, "LEFT", -8, 0)
+  r.why:SetPoint("RIGHT", r.del, "LEFT", -6, 0)
   r.why:SetWordWrap(false)
   r.head = text(r, T.font - 1, T.gold or T.accent)
   r.head:SetPoint("BOTTOMLEFT", 4, 5)
@@ -683,13 +895,27 @@ local function buildRow(list)
   return r
 end
 
+function RK.hex(c) return ("%02x%02x%02x"):format(math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5)) end
+
+-- A row's count becomes a number box (the row's click on the count).
+function RK.editCount(r)
+  local row = r.edbRow
+  if not row then return end
+  r.n:Hide()
+  r.nBox:SetText(tostring(row.n))
+  r.nBox:Show()
+  r.nBox:SetFocus()
+  r.nBox:HighlightText()
+end
+
 local function fillRow(r, row, ticked)
   r.edbRow = row.id and row or nil
   local isHead = row.head ~= nil
   r.head:SetShown(isHead)
   r.headNote:SetShown(isHead)
   r.bg:SetShown(not isHead)
-  for _, w in ipairs({ r.tick, r.icon, r.cost, r.each, r.n, r.name, r.why }) do w:SetShown(not isHead) end
+  for _, w in ipairs({ r.tick, r.icon, r.cost, r.each, r.n, r.name, r.why, r.nBtn, r.del }) do w:SetShown(not isHead) end
+  if r.nBox:HasFocus() then r.n:Hide() elseif r.nBox:IsShown() then r.nBox:Hide() end
   r:SetHeight(isHead and HEAD_H or ROW_H)
   r:EnableMouse(not isHead)
   if isHead then
@@ -703,12 +929,12 @@ local function fillRow(r, row, ticked)
   local name = nameOf(row.id) or ("item " .. row.id)
   local got = ticked[row.id]
   r.name:SetText((got and "|cff8d94a3" or (c and c.hex or "")) .. name .. "|r")
-  r.why:SetText(got and "Ticked: you have it" or row.why or "")
+  r.why:SetText(got and "Ticked: you have it" or (row.mine and ("|cff" .. RK.hex(T.accent) .. (row.why or "") .. "|r")) or row.why or "")
   local icon = (info and info[8]) or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(row.id)) or 134400
   r.icon:SetTexture(icon)
   r.icon:SetDesaturated(got and true or false)
   r.tick.mark:SetShown(got and true or false)
-  r.n:SetText(("|cff8d94a3x|r%d"):format(row.n))
+  r.n:SetText(("|cff8d94a3x|r%s%d%s"):format(row.edited and ("|cff" .. RK.hex(T.accent)) or "", row.n, row.edited and "|r" or ""))
   local p = RK.price(row.id)
   r.cost:SetText(p and ((got and "|cff8d94a3" or "") .. money(p * row.n) .. (got and "|r" or "")) or "|cff8d94a3no price|r")
   r.each:SetText(p and (money(p) .. " each") or "")
@@ -836,7 +1062,7 @@ function RK.build(holder)
   V.scroll = EUI.ScrollPage(holder)
   V.scroll:ClearAllPoints()
   V.scroll:SetPoint("TOPLEFT", PAD, -146)
-  V.scroll:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -(PAD + 12), 50)
+  V.scroll:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -(PAD + 12), 86)
   V.rows = {}
   V.empty = text(holder, T.font, T.muted, "CENTER")
   V.empty:SetPoint("TOP", 0, -190)
@@ -855,7 +1081,158 @@ function RK.build(holder)
   V.note:SetWordWrap(false)
   V.copyBtn = EUI.Button(holder, "Copy shopping list", function() openCopy() end, 160, "accent")
   V.copyBtn:SetPoint("BOTTOMRIGHT", -PAD, 14)
+
+  -- under the list: add an item (type its name, or Shift-click it in your bags or chat), and your kit's changes
+  local add = EUI.EditBox(holder, 230, 24)
+  add:SetPoint("BOTTOMLEFT", PAD, 52)
+  add:SetTextInsets(8, 8, 0, 0)
+  add.hint = text(add, T.font - 1, T.muted)
+  add.hint:SetPoint("LEFT", 8, 0)
+  add.hint:SetText("Add an item: type or Shift-click it")
+  V.addBox = add
+  V.addBtn = EUI.Button(holder, "Add", function() RK.addTyped() end, 56)
+  V.addBtn:SetHeight(24)
+  V.addBtn:SetPoint("LEFT", add, "RIGHT", 6, 0)
+  V.reset = EUI.ConfirmButton(holder, "Reset to suggested", function()
+    RK.resetEdits(RK.inputs())
+    RK.render()
+  end, 140, "plain")
+  V.reset:SetHeight(24)
+  V.reset:SetPoint("BOTTOMRIGHT", -PAD, 52)
+  V.changes = text(holder, T.fontSmall, T.muted, "RIGHT")
+  V.changes:SetPoint("RIGHT", V.reset, "LEFT", -10, 0)
+  V.changes:SetPoint("LEFT", V.addBtn, "RIGHT", 10, 0)
+  V.changes:SetWordWrap(false)
+
+  -- the suggestions over the box: up to 6 names, a click adds one
+  local sug = CreateFrame("Frame", nil, holder)
+  sug:SetFrameStrata("DIALOG")
+  sug:SetPoint("BOTTOMLEFT", add, "TOPLEFT", 0, 2)
+  sug:SetWidth(290)
+  sug.bg, sug.edge = EUI.Util.RoundBox(sug, 4, T.card or T.surface, T.border)
+  sug:Hide()
+  sug.rows = {}
+  V.suggest = sug
+  for k = 1, 6 do
+    local b = CreateFrame("Button", nil, sug)
+    b:SetHeight(22)
+    b:SetPoint("TOPLEFT", 4, -4 - (k - 1) * 22)
+    b:SetPoint("RIGHT", sug, "RIGHT", -4, 0)
+    b.hl = b:CreateTexture(nil, "BACKGROUND")
+    b.hl:SetAllPoints(b)
+    b.hl:SetColorTexture(1, 1, 1, 0.08)
+    b.hl:Hide()
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(16, 16)
+    b.icon:SetPoint("LEFT", 4, 0)
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.label = text(b, T.font - 1, T.text)
+    b.label:SetPoint("LEFT", 26, 0)
+    b.label:SetPoint("RIGHT", -4, 0)
+    b.label:SetWordWrap(false)
+    b:SetScript("OnEnter", function(self) self.hl:Show() end)
+    b:SetScript("OnLeave", function(self) self.hl:Hide() end)
+    b:SetScript("OnClick", function(self) RK.addPicked(self.edbID) end)
+    sug.rows[k] = b
+  end
+
+  add:SetScript("OnTextChanged", function(self, user)
+    local t = self:GetText() or ""
+    self.hint:SetShown(t == "")
+    if user then RK.showSuggestions(t) end
+  end)
+  add:SetScript("OnEditFocusGained", function(self)
+    if self.border then self.border:SetColor(rgba(T.accent)) end
+    V.names = nil   -- read the names again: new items may have loaded
+  end)
+  add:SetScript("OnEditFocusLost", function(self)
+    if self.border then self.border:SetColor(rgba(T.border)) end
+    -- a click on a suggestion lands after the box lets go
+    C_Timer.After(0.2, function() if not add:HasFocus() then sug:Hide() end end)
+  end)
+  add:SetScript("OnEnterPressed", function() RK.addTyped() end)
+  add:SetScript("OnEscapePressed", function(self)
+    if sug:IsShown() then sug:Hide() return end
+    self:SetText("")
+    self:ClearFocus()
+  end)
 end
+
+-- Every item name we know: the catalog's and the items the addon has seen ({ id, name }).
+function RK.knownNames()
+  if V.names then return V.names end
+  local out, seen = {}, {}
+  local function put(id, n)
+    id = tonumber(id)
+    if id and type(n) == "string" and n ~= "" and not seen[id] then seen[id] = true; out[#out + 1] = { id, n } end
+  end
+  for id in pairs(data().items) do put(id, nameOf(id)) end
+  local d = db()
+  for id, c in pairs(d and d.itemInfo or {}) do
+    if type(c) == "table" then put(id, c[1])
+    elseif type(c) == "string" then put(id, c:match("%^([^%^]*)$")) end
+  end
+  V.names = out
+  return out
+end
+
+function RK.showSuggestions(t)
+  local sug = V.suggest
+  if not sug then return end
+  local list = RK.matchNames(RK.knownNames(), t, #sug.rows)
+  V.matches = list
+  for k, b in ipairs(sug.rows) do
+    local e = list[k]
+    if e then
+      b.edbID = e[1]
+      b.label:SetText(e[2])
+      local info = ns.itemInfo and ns.itemInfo(e[1])
+      local q = info and info[2]
+      local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+      if c and c.r then b.label:SetTextColor(c.r, c.g, c.b) else b.label:SetTextColor(rgba(T.text)) end
+      b.icon:SetTexture((info and info[8]) or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(e[1])) or 134400)
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+  sug:SetHeight(8 + #list * 22)
+  sug:SetShown(#list > 0)
+end
+
+-- Add an item by id to the kit shown, then clear the box.
+function RK.addPicked(id)
+  id = tonumber(id)
+  if not id then return end
+  RK.addItem(RK.inputs(), id)
+  if V.addBox then V.addBox:SetText(""); V.addBox:ClearFocus() end
+  if V.suggest then V.suggest:Hide() end
+  RK.render()
+end
+
+-- Enter or Add: an item id, else the first name that matches.
+function RK.addTyped()
+  local t = V.addBox and V.addBox:GetText() or ""
+  local id = tonumber(t:match("^%s*(%d+)%s*$") or t:match("item:(%d+)"))
+  if not id then
+    local m = RK.matchNames(RK.knownNames(), t, 1)[1]
+    id = m and m[1]
+  end
+  if id then RK.addPicked(id) return end
+  if V.addBox and t ~= "" and V.note then
+    V.note:SetText("|cffff6060No item by that name.|r Try fewer letters, or Shift-click the item in your bags.")
+  end
+end
+
+-- Shift-click of an item while the add box has the focus: that item goes on the kit.
+local function linked(link)
+  if not (V.addBox and V.addBox:HasFocus()) then return end
+  local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+  if id then RK.addPicked(id) end
+end
+RK.linked = linked
+if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", linked) end
+if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", linked) end
 
 -- The rows to draw: headings and items.
 function RK.lines(plan, ticked, priceOf)
@@ -927,6 +1304,9 @@ function RK.render()
   for _, r in ipairs(plan.main) do if not ticked[r.id] then any = true end end
   for _, r in ipairs(plan.extras) do if not ticked[r.id] then any = true end end
   V.copyBtn:SetUsable(any)
+  local nc = plan.changes or 0
+  V.changes:SetText(nc > 0 and ("Your %s kit: %d %s"):format(raid and raid.name or "raid", nc, plural(nc, "change")) or "")
+  V.reset:SetShown(nc > 0)
 end
 
 function RK.show() RK.render() end
@@ -937,6 +1317,9 @@ end
 -- Escape on the page: the copy box closes first, then Back (true: the key was used).
 function RK.escape()
   if V.copy and V.copy:IsShown() then V.copy:Close(); return true end
+  if V.suggest and V.suggest:IsShown() then V.suggest:Hide(); return true end
+  if V.addBox and V.addBox:HasFocus() then V.addBox:SetText(""); V.addBox:ClearFocus(); return true end
+  if EUI.DisarmConfirm and EUI.DisarmConfirm(V.holder) then return true end
   if RK.backTo then RK.back(); return true end
   return false
 end

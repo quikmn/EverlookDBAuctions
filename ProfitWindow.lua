@@ -827,7 +827,7 @@ local function makeFrame()
   f.search:SetMaxLetters(40)
   f.search.hint = text(f.search, T.font, T.muted)
   f.search.hint:SetPoint("LEFT", 8, 0)
-  f.search.hint:SetText("Search recipes")
+  f.search.hint:SetText("Search recipes, or: vendor")
   f.search:SetScript("OnTextChanged", function(self, user)
     local q = self:GetText() or ""
     self.hint:SetShown(q == "")

@@ -6280,6 +6280,19 @@ def profit():
     end""")(Pr)
     got = seq(r)
     check(got == [40, 60, True, 20, 30, True, 10, "vendor", False, True], "vendor flips: " + repr(got))
+    q = lua.eval("""function(Pr)
+      local P = { [500] = 30, [510] = 50, [512] = 500 }
+      local ctx = Pr.context({
+        recipes = { [510] = { mats = { { 500, 1 }, { 501, 1 } }, makes = 1, rid = 9, name = "Dish" },
+                    [512] = { mats = { { 500, 1 } }, makes = 1, rid = 11, name = "Vendor Stew" } },
+        price = function(id) return P[id], 1000 end, cut = 0.05,
+        vendor = function(id) return ({ [501] = 10 })[id] end,
+        sellTo = function(id) return ({ [510] = 60, [512] = 1 })[id] end })
+      local rows = Pr.list(ctx, { q = "vendor" })
+      local names = Pr.list(ctx, { q = "stew" })
+      return #rows, rows[1] and rows[1].id, #names, names[1] and names[1].id
+    end""")(Pr)
+    check(list(q) == [1, 510, 1, 512], "search vendor: only rows that sell to a vendor; other words still match names: " + repr(q))
 
     return failures
 
@@ -10111,6 +10124,60 @@ def raid_kit():
         check(esc is True and G.HUB_APP.current == "gear", f"then goes back to where you came from ({back}, {esc}, {G.HUB_APP.current})")
     except Exception as e:   # noqa: BLE001
         failures.append(f"raid kit: the page failed: {e}")
+
+    # your own kits: take off, change a count, add, per raid, reset
+    try:
+        MOCK.raidKit.raid = 838
+        i = RK.inputs()
+        base, _ = RK.current()
+        ids = [r.id for r in rows(base.main)]
+        gone, other = ids[0], ids[1]
+        RK.removeItem(i, gone)
+        RK.setCount(i, other, 7)
+        RK.addItem(i, 999001, 3)
+        p, _ = RK.current()
+        got = {r.id: r for r in rows(p.main)}
+        check(gone not in got and gone not in [r.id for r in rows(p.extras)], "a removed item stays off when the kit is worked out again")
+        check(got.get(other) is not None and got[other].n == 7 and got[other].edited, "a changed count sticks")
+        check(got.get(999001) is not None and got[999001].n == 3 and got[999001].mine, "an added item joins the main list, marked yours")
+        check(p.changes == 3, f"three changes: {p.changes}")
+        RK.setCount(i, 999001, 0)
+        p, _ = RK.current()
+        check(999001 not in [r.id for r in rows(p.main)] and p.changes == 2, "a count of 0 takes an added item off")
+        RK.addItem(i, gone)
+        p, _ = RK.current()
+        check(gone in [r.id for r in rows(p.main)], "adding a removed item puts it back")
+        RK.removeItem(i, gone)
+        txt = RK.copyText("Raid kit", p, lua.eval("function(id) return 'Item ' .. id end"), lua.table())
+        check(("7 Item %d #%d" % (other, other)) in txt, "the copied list has your count")
+        # another raid has its own kit
+        MOCK.raidKit.raid = 2981
+        p2, i2 = RK.current()
+        check(p2.changes == 0 and RK.kitKey(i2) != RK.kitKey(i), "another raid starts from the suggested kit")
+        MOCK.raidKit.raid = 838
+        check(RK.current()[0].changes == 2, "and Onyxia's Lair keeps its changes")
+        RK.resetEdits(RK.inputs())
+        p, _ = RK.current()
+        check(p.changes == 0 and gone in [r.id for r in rows(p.main)], "Reset to suggested drops your changes")
+        # names: starts first, at most max
+        names = lua.eval("{ { 1, 'Elixir of the Mongoose' }, { 2, 'Greater Arcane Elixir' }, { 3, 'Elixir of Fortitude' } }")
+        m = [x[2] for x in rows(RK.matchNames(names, "elixir", 8))]
+        check(m[:2] == ["Elixir of Fortitude", "Elixir of the Mongoose"] and m[2] == "Greater Arcane Elixir", f"name matches: {m}")
+        check(RK.defaultCount(13457, i) >= 1, "an added catalog item gets a count")
+        # the page: the x takes a row off, the reset shows
+        RK.render()
+        V = RK.view
+        first = [r for r in V.rows.values() if r.shown and r.edbRow is not None][0]
+        fid = first.edbRow.id
+        first["del"].scripts.OnClick(first["del"])
+        check(RK.edits(RK.inputs())["removed"][fid] is True, "the x on a row takes it off")
+        check("1 change" in (V.changes.text or "") and V.reset.shown, f"the changes line: {V.changes.text}")
+        before = RK.changes(RK.edits(RK.inputs()))
+        RK.linked("|cffffffff|Hitem:13444::::|h[Major Mana Potion]|h|r")
+        check(RK.changes(RK.edits(RK.inputs())) == before, "a Shift-click while the add box isn't in use adds nothing")
+        RK.resetEdits(RK.inputs())
+    except Exception as e:   # noqa: BLE001
+        failures.append(f"raid kit: your own kits failed: {e}")
     check("COMBAT_LOG_EVENT_UNFILTERED" not in source_of("RaidKit.lua"), "no combat log")
     check("RaidKit.lua" in source_of("EverlookDBAuctions.toc") and "RaidKitData.lua" in source_of("EverlookDBAuctions.toc"), "in the TOC")
     return failures
