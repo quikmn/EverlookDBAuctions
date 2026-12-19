@@ -2450,23 +2450,11 @@ ns.sellCore = {
 }
 
 ---------------------------------------------------------------------------------------------------------------------
--- The tab under the auction house, after Blizzard's tabs
+-- Where Quick sell shows: the main window's Quick sell page (Hub.lua), at the auction house (the window sits inside
+-- it, AHDock.lua). Without the main window: over the auction house's own area, as before.
 
-local function blizzardTabs(selectCurrent)
-  local ah = _G.AuctionHouseFrame
-  for _, t in ipairs(ah and ah.Tabs or {}) do
-    if selectCurrent and ah.selectedTab and t.GetID and t:GetID() == ah.selectedTab then
-      pcall(PanelTemplates_SelectTab, t)
-    else
-      pcall(PanelTemplates_DeselectTab, t)
-    end
-  end
-end
-
-ns.blizzardTabs = blizzardTabs
-
--- The window's title while one of our tabs is open ("Quick sell", "Shopping"), and Blizzard's own back when it closes
--- (its tab click doesn't set the title again when its view didn't change underneath ours).
+-- The window's title while Quick sell (or Sell all) is open over the auction house without the main window, and
+-- Blizzard's own back when it closes.
 function ns.ahTitle(text, color)
   local ah = _G.AuctionHouseFrame
   if not ah then return end
@@ -2477,32 +2465,45 @@ function ns.ahTitle(text, color)
   end
 end
 
+-- Hides Quick sell when it is over the auction house on its own (the page's view is the page's to show and hide).
 local function closeSelling()
-  if not S.frame or not S.frame:IsShown() then return end
+  if not S.frame or not S.frame:IsShown() or S.inHub then return end
   S.frame:Hide()
-  if S.tab then pcall(PanelTemplates_DeselectTab, S.tab) end
-  blizzardTabs(true)
   ns.ahTitle(nil)
 end
 ns.closeSelling = closeSelling
 
+-- Into the Quick sell page: the view fills it. False away from the auction house (the page says to open it).
+local function dockIn(holder)
+  local f = makeFrame()
+  if not f or not holder then return false end
+  if ns.hub and ns.hub.dock then ns.hub.dock(f, holder, 0, 0) else f:SetParent(holder); f:ClearAllPoints(); f:SetPoint("TOPLEFT") end
+  f:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+  S.inHub = holder
+  f:Show()
+  return true
+end
+local function undock(holder)
+  if S.inHub ~= holder then return end
+  S.inHub = nil
+  if S.frame then S.frame:Hide() end
+end
+ns.quickSell = { dock = dockIn, undock = undock }
+
 local function openSelling()
+  if ns.hub and ns.hub.open and ns.hub.open("quicksell") then return end
   local f = makeFrame()
   if not f then return end
   if ns.closeSearch then ns.closeSearch() end
-  if ns.closeOthers then ns.closeOthers("selling") end
-  blizzardTabs(false)
-  if S.tab then pcall(PanelTemplates_SelectTab, S.tab) end
-  ns.raise(f)
+  if ns.raise then ns.raise(f) end
   f:Show()
   ns.ahTitle("Quick sell", ns.T.places.sell)
-  ns.noteTab("sell")
   if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_TAB) end
 end
 ns.openSelling = openSelling
 
--- Quick sell with an item picked (the Crafting tab's right-click on a recipe): true when it is in your bags and the
--- auction house takes it.
+-- Quick sell with an item picked (the Crafting profit page's right-click on a recipe): true when it is in your bags
+-- and the auction house takes it.
 function ns.sellItemID(id)
   if not (_G.AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return false end
   openSelling()
@@ -2537,160 +2538,6 @@ function ns.raise(f)
   f:SetFrameLevel(math.min(top + 20, 9000))
 end
 
--- Our tabs sit after every other tab in the auction house's tab row: Blizzard's and other addons' (Cheap Upgrades puts
--- its tabs after the last one in AuctionHouseFrame.Tabs, so ours leave that list, or both would claim the same spot).
--- Placed by where the other tabs are on screen, so it works whichever addon made its tabs first.
-local function bottomRowRight(ah, ours)
-  local bottom, best, bestRight = ah:GetBottom(), nil, nil
-  if not bottom then return nil end
-  local function consider(f)
-    if ours[f] or not f.IsShown or not f:IsShown() or not (f.IsObjectType and f:IsObjectType("Button")) then return end
-    local top, right = f:GetTop(), f:GetRight()
-    -- a tab hangs under the window: its top is at the window's bottom edge
-    if top and right and math.abs(top - bottom) <= 12 and (not bestRight or right > bestRight) then best, bestRight = f, right end
-  end
-  local function walk(f, depth)
-    for _, c in ipairs({ f:GetChildren() }) do
-      consider(c)
-      if depth < 3 then walk(c, depth + 1) end
-    end
-  end
-  walk(ah, 1)
-  return best, bestRight
-end
-
-function ns.layoutTabs()
-  local ah = _G.AuctionHouseFrame
-  local list = ns.tabOrder
-  if not ah or not list or not list[1] or not ah:IsShown() then return end
-  local ours = ns.ourTabs or {}
-  local blizz = ah.AuctionsTab or (ah.Tabs and ah.Tabs[#ah.Tabs])
-  local after, right = bottomRowRight(ah, ours)
-  local first = list[1]
-  first:ClearAllPoints()
-  if after and right and blizz and blizz:GetTop() then
-    -- by position, not by anchoring to another addon's frame (it might anchor to ours: a loop)
-    local scale = first:GetEffectiveScale() / ah:GetEffectiveScale()
-    first:SetPoint("TOPLEFT", ah, "BOTTOMLEFT", (right - ah:GetLeft()) / scale + (first.templated and -15 or 4),
-      (blizz:GetTop() - ah:GetBottom()) / scale)
-  elseif blizz then
-    first:SetPoint("LEFT", blizz, "RIGHT", first.templated and -15 or 4, 0)
-  end
-  for i = 2, #list do
-    list[i]:ClearAllPoints()
-    list[i]:SetPoint("LEFT", list[i - 1], "RIGHT", list[i].templated and -15 or 4, 0)
-  end
-end
-
--- Lay out again when the auction house opens (other addons add their tabs then too).
-local layoutHooked
-local function hookLayout(ah)
-  if layoutHooked then return end
-  layoutHooked = true
-  ah:HookScript("OnShow", function()
-    C_Timer.After(0, ns.layoutTabs)
-    C_Timer.After(0.5, ns.layoutTabs)
-    C_Timer.After(2, ns.layoutTabs)
-  end)
-end
-
--- A tab in the auction house's tab row (see layoutTabs), selected in its place's colour. Shared with Shopping.lua.
-function ns.makeTab(name, text, onClick, onBlizzard, place)
-  local ah = _G.AuctionHouseFrame
-  if not ah then return nil end
-  local tabsList = ah.Tabs or {}
-  local last = ns.lastTab or tabsList[#tabsList] or ah.AuctionsTab
-  if not last then return nil end
-  local okTab, tab = pcall(CreateFrame, "Button", name, ah, "PanelTabButtonTemplate")
-  local templated = okTab and tab ~= nil
-  if not templated then tab = UI.button(ah, text, 90, 26) end
-  tab:SetID(100)
-  if place then UI.place(tab, place) end
-  tab:SetText(text)
-  if templated then
-    -- sized like Blizzard's own auction house tabs (their padding and smallest width), also when the template sizes
-    -- it again on show or a screen size change, so the name never runs to the tab's edges
-    local function size(self) pcall(PanelTemplates_TabResize, self, 20, nil, 70) end
-    size(tab)
-    tab:HookScript("OnShow", size)
-    tab:HookScript("OnEvent", size)
-  end
-  tab.templated = templated
-  tab:SetPoint("LEFT", last, "RIGHT", templated and -15 or 4, 0)
-  tab:SetScript("OnClick", onClick)
-  if templated then pcall(PanelTemplates_DeselectTab, tab) end
-  ns.lastTab = tab
-  -- Blizzard's tabs (and anything that switches its view) close ours. The tab template adds every new tab, ours too,
-  -- to ah.Tabs, so only tabs that aren't ours get the hook: hooking our own made each click open and close at once.
-  ns.ourTabs = ns.ourTabs or {}
-  ns.ourTabs[tab] = true
-  ns.tabOrder = ns.tabOrder or {}
-  ns.tabOrder[#ns.tabOrder + 1] = tab
-  for i = #tabsList, 1, -1 do
-    if tabsList[i] == tab then table.remove(tabsList, i) end   -- out of the list other addons place their tabs after
-  end
-  for _, t in ipairs(tabsList) do
-    if not ns.ourTabs[t] then t:HookScript("OnClick", onBlizzard) end
-  end
-  hookLayout(ah)
-  ns.layoutTabs()
-  if ah.SetDisplayMode then hooksecurefunc(ah, "SetDisplayMode", onBlizzard) end
-  if ns.applySkin then ns.applySkin() end
-  return tab
-end
-
--- Which tab the auction house opens on (db.openOn): "browse" (Blizzard's own choice, its Browse tab), "sell" (Quick
--- sell) or "last" (the default: the tab used last, kept in db.lastTab as "sell", "shopping" or Blizzard's tab ID).
--- Only the core tabs are remembered (Buy, Sell, Auctions, Quick sell, Shopping): Gear upgrades and other addons'
--- tabs open only when clicked, never on their own when the auction house opens.
-local CORE_TABS = { sell = true, shopping = true, [1] = true, [2] = true, [3] = true }
-function ns.isCoreTab(tab) return tab ~= nil and CORE_TABS[tab] == true end
-function ns.noteTab(tab)
-  local db = ns.db()
-  if db and ns.isCoreTab(tab) then db.lastTab = tab end
-end
-
-local blizzHooked = {}
-local function hookBlizzardTabs()
-  local ah = _G.AuctionHouseFrame
-  for _, t in ipairs(ah and ah.Tabs or {}) do
-    if not blizzHooked[t] and not (ns.ourTabs and ns.ourTabs[t]) and t.GetID then
-      blizzHooked[t] = true
-      t:HookScript("OnClick", function(self) ns.noteTab(self:GetID()) end)
-    end
-  end
-end
-
-local function makeTab()
-  if S.tab then return end
-  S.tab = ns.makeTab("EverlookAuctionsSellingTab", "Quick sell", openSelling, closeSelling, "sell")
-end
-
--- Opens the tab db.openOn asks for; called once our tabs are made (Shopping.lua, after the auction house opens).
-function ns.openStartTab()
-  local db, ah = ns.db(), _G.AuctionHouseFrame
-  hookBlizzardTabs()
-  if not db or not ah or not ah:IsShown() then return end
-  -- a tab remembered by an older version that isn't a core one ("upgrades") is forgotten: the AH opens on Buy
-  if db.lastTab ~= nil and not ns.isCoreTab(db.lastTab) then db.lastTab = nil end
-  local want = db.openOn or "last"
-  local tab = want == "sell" and "sell" or want == "last" and db.lastTab or nil
-  if tab == "sell" then
-    makeTab()
-    openSelling()
-  elseif tab == "shopping" then
-    if ns.openShopping then ns.openShopping() end
-  elseif type(tab) == "number" and tab ~= 1 then
-    -- Blizzard's Sell or Auctions tab: clicked as the player would (Browse is where Blizzard opens anyway)
-    for _, t in ipairs(ah.Tabs or {}) do
-      if not (ns.ourTabs and ns.ourTabs[t]) and t.GetID and t:GetID() == tab and t:IsShown() then
-        pcall(t.Click, t)
-        break
-      end
-    end
-  end
-end
-
 ---------------------------------------------------------------------------------------------------------------------
 -- Events and commands
 
@@ -2700,7 +2547,6 @@ function events.AUCTION_HOUSE_SHOW()
   -- the auction house UI is made on this same event (sometimes a frame later)
   C_Timer.After(0.2, function()
     hookSellFrames()
-    makeTab()
     makeFrame()
   end)
 end
@@ -2710,7 +2556,6 @@ function events.AUCTION_HOUSE_CLOSED()
   -- (Blizzard doesn't select its tab again when its view is still the same one)
   closeSelling()
   if S.frame then S.frame:Hide() end
-  if S.tab then pcall(PanelTemplates_DeselectTab, S.tab) end
   -- live prices are only shown while fresh: the next visit asks again
   wipe(Live.cache)
   wipe(Live.byId)
@@ -2950,7 +2795,6 @@ local prevSlash, prevHelp = ns.slash, ns.help
 function ns.slash(msg)
   if msg == "sell" or msg == "selling" or msg == "quicksell" or msg == "quick sell" then
     if _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() then
-      makeTab()
       openSelling()
     else
       ns.say("open the auction house first.")
@@ -2985,6 +2829,6 @@ end
 
 function ns.help()
   if prevHelp then prevHelp() end
-  print("  /eah sell  open the Quick sell tab (auction house open)")
+  print("  /eah sell  open Quick sell (auction house open)")
   print(("  /eah undercut 1s, 50c, 5%% or 0  how far under the cheapest auction to price (now %s)"):format(undercutText()))
 end

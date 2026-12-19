@@ -5,8 +5,11 @@
 --   /eah (bare), the minimap button (MinimapButton.lua), Everlook Bar's launcher, a key binding (Bindings.xml) and
 --   the "Open in EverlookDB Auctions" link on the auction house's price bar all open this one window.
 -- The pages are the addon's existing views, moved in: the AH log (Purchases.lua), Crafting profit (ProfitWindow.lua),
--- Advanced search (Search.lua) and Gear upgrades (UpgradesTab.lua) draw into the page instead of a window of their
--- own. The auction house keeps its own tabs (Quick sell, Shopping, Upgrades, Advanced search).
+-- Advanced search (Search.lua), Gear upgrades (UpgradesTab.lua), Quick sell (Sell.lua), Shopping lists (Shopping.lua)
+-- and Quest items (Quests.lua) draw into the page instead of a window or tab of their own.
+-- The menu is grouped (H.MENU): Home; AUCTION HOUSE (Buy, Sell, Quick sell, My auctions: they need the auction house
+-- and say so away from it); PLAN & PROFIT; MY GOLD; then the settings. At the auction house this same window sits
+-- inside it with the same menu and pages (AHDock.lua), so a page's state is the same in both places.
 -- It opens on the page used last, but never on Gear upgrades by itself (that page reads the whole scan).
 -- Nothing here opens by itself, takes focus or closes another window; the window moves and Escape closes it.
 local ADDON, ns = ...
@@ -16,17 +19,54 @@ local U = EUI and EUI.Util
 local H = {}
 ns.hub = H
 
--- The addon's own pages, in sidebar order; the settings pages follow under "Settings".
+-- The addon's own pages (the ones this file adds; Deals, Gold, Disenchanting and Characters add their own).
 H.PAGES = {
   { id = "home", title = "Home", icon = "home" },
+  { id = "buy", title = "Buy", icon = "bag" },
+  { id = "sell", title = "Sell", icon = "share" },
+  { id = "quicksell", title = "Quick sell", icon = "external" },
+  { id = "auctions", title = "My auctions", icon = "flag" },
   { id = "search", title = "Advanced search", icon = "search" },
+  { id = "shopping", title = "Shopping lists", icon = "list" },
   { id = "log", title = "AH log", icon = "coins" },
   { id = "crafts", title = "Crafting profit", icon = "hammer" },
   { id = "gear", title = "Gear upgrades", icon = "sword" },
   { id = "raidkit", title = "Raid kit", icon = "shield" },
+  { id = "quests", title = "Quest items", icon = "scroll" },
   { id = "favor", title = "Merchant's Favor", icon = "star" },
   { id = "skillup", title = "Level a profession", icon = "flask" },
 }
+
+-- The menu, in both places (here and inside the auction house): the groups and their pages in order. The settings
+-- pages follow under SETTINGS (Options.lua's groups name these).
+H.GROUPS = { { id = "main" }, { id = "ah", title = "Auction house" }, { id = "plan", title = "Plan & profit" },
+  { id = "gold", title = "My gold" }, { id = "settings", title = "Settings" } }
+H.MENU = {
+  { "main", { "home" } },
+  { "ah", { "buy", "sell", "quicksell", "auctions" } },
+  { "plan", { "search", "deals", "shopping", "crafts", "skillup", "gear", "raidkit", "quests", "disenchant", "favor" } },
+  { "gold", { "log", "gold", "where" } },
+}
+
+-- Puts the pages in H.MENU's groups and order; any other page (the settings) keeps its place after them.
+function H.arrange(a)
+  if not (a and a.sections and a.order) then return end
+  local order, seen = {}, {}
+  for _, g in ipairs(H.MENU) do
+    for _, id in ipairs(g[2]) do
+      local s = a.sections[id]
+      if s and not seen[id] then
+        s.group = g[1]
+        order[#order + 1] = id
+        seen[id] = true
+      end
+    end
+  end
+  for _, id in ipairs(a.order) do
+    if not seen[id] then order[#order + 1] = id; seen[id] = true end
+  end
+  a.order = order
+end
 H.FAVOR_CURRENCY = 3402   -- Merchant's Favor (WoW Forever)
 
 local function rgba(c) return c[1], c[2], c[3], c[4] or 1 end
@@ -193,13 +233,16 @@ end
 
 local function app() return ns.app end
 
--- Opens the window on a page (default: the page used last, never Gear upgrades). True when it opened.
+-- Opens the window on a page (default: the page used last, never Gear upgrades). True when it opened. While the
+-- auction house is open the window opens inside it (AHDock.lua).
 function H.open(page)
   local a = app()
   if not a or not a.sections or not H.ready then return false end
   -- Shard flips is the Deals page's Disenchant flips filter now
   if page == "flips" and ns.deals and ns.deals.openPage and a.sections.deals then ns.deals.openPage("flips"); return true end
   if page and not a.sections[page] then page = nil end
+  local D = ns.ahDock
+  if D and D.wants() and D.open(page) then return true end
   a:Open(page)
   return true
 end
@@ -210,21 +253,13 @@ function H.isOpen(page)
   if not a or not a:IsShown() then return false end
   return page == nil or a.current == page
 end
--- Open, or close when that page is already up.
+-- Open, or close when that page is already up. In the auction house, the window leaves it (Blizzard's own auction
+-- house for this visit) and comes back.
 function H.toggle(page)
+  local D = ns.ahDock
+  if not page and D and (D.isDocked() or D.wants()) and D.toggle() then return end
   if H.isOpen(page) then H.close(); return end
   H.open(page)
-end
--- The page matching what the auction house shows now (its price bar's "Open in EverlookDB Auctions"): Gear upgrades,
--- Crafting profit or Advanced search, else nil (the page used last).
-function H.ahPage()
-  local V = ns.upgradesView
-  if V and V.inAH then return "gear" end
-  local P = ns.profitWindow
-  if P and P.inAH then return "crafts" end
-  local q = rawget(_G, "EverlookAuctionsQueryResults")
-  if q and q:IsVisible() then return "search" end
-  return nil
 end
 
 -- The key binding (Bindings.xml)
@@ -366,7 +401,7 @@ function H.searchPrices(words, backTo)
   H.open("search")
 end
 
-H.HOME_SUB = "Everything EverlookDB Auctions keeps for you. At the auction house: the Quick sell, Shopping, Upgrades and Advanced search tabs."
+H.HOME_SUB = "Everything EverlookDB Auctions keeps for you. At the auction house this window sits inside it, with the same pages."
 
 -- Home's line about the Deals: "4 deals in the newest scan: Silk Cloth first (38% of usual). See the Deals page.", or nil.
 function H.dealsLine()
@@ -628,6 +663,43 @@ function H.profButtons(list)
   return out
 end
 
+-- Buy materials (at the auction house): what the crafting queue still needs, bought with Crafting profit's check,
+-- then buy. The planner's "Queue next steps" puts the route's steps in that queue. Returns the state and how many
+-- items the queue needs from the auction house: "none" (no EverlookDB Crafting with a queue), "empty" (nothing to
+-- buy), "away" (the auction house is closed) or "ready".
+function H.skillBuyState()
+  local api = rawget(_G, "EverlookCraftAPI")
+  if not (api and (api.version or 0) >= 8 and api.queueMissing) then return "none", 0 end
+  local n = 0
+  for _, m in ipairs(try(api.queueMissing) or {}) do
+    if type(m) == "table" and not m.vendor and (tonumber(m[2]) or 0) > 0 then n = n + 1 end
+  end
+  if n == 0 then return "empty", 0 end
+  if not (ns.ahDock and ns.ahDock.ahOpen()) then return "away", n end
+  return "ready", n
+end
+
+H.SKILL_BUY = {
+  empty = "Plan a route, then Queue next steps in the planner: Buy materials buys what the queue needs.",
+  away = "Your crafting queue needs %d %s from the auction house. Open it to buy them.",
+  ready = "Your crafting queue needs %d %s from the auction house. Buy materials checks their prices first, then buys.",
+}
+function H.skillBuyLine(state, n)
+  local t = H.SKILL_BUY[state]
+  if not t then return nil end
+  return t:format(n or 0, n == 1 and "item" or "items")
+end
+
+-- Crafting profit's own flow, on its page: the check first, then its Buy materials buys.
+function H.buySkillMaterials()
+  if H.skillBuyState() ~= "ready" then return false end
+  local W = ns.profitWindow
+  if not (W and W.buyMaterials) then return false end
+  H.open("crafts")
+  W.buyMaterials()
+  return true
+end
+
 local skill = { buttons = {} }
 local SKILL_COLS, SKILL_W, SKILL_H = 3, 196, 44
 local function buildSkill(holder)
@@ -638,12 +710,28 @@ local function buildSkill(holder)
   skill.note:SetPoint("RIGHT", holder, "RIGHT", -PAD, 0)
   skill.note:SetWordWrap(true)
   skill.holder = holder
+  -- the page's one gold button, bottom right, with what it would buy beside it
+  skill.buy = EUI.Button(holder, "Buy materials", function() H.buySkillMaterials() end, 150, "accent")
+  skill.buy:SetPoint("BOTTOMRIGHT", -PAD, 14)
+  skill.buyNote = text(holder, T.font - 1, T.muted)
+  skill.buyNote:SetPoint("RIGHT", skill.buy, "LEFT", -12, 0)
+  skill.buyNote:SetPoint("LEFT", holder, "LEFT", PAD, 0)
+  skill.buyNote:SetWordWrap(true)
+end
+
+local function fillSkillBuy()
+  local state, n = H.skillBuyState()
+  local line = H.skillBuyLine(state, n)
+  skill.buy:SetShown(state ~= "none")
+  if skill.buy.SetUsable then skill.buy:SetUsable(state == "ready") end
+  skill.buyNote:SetText(line or "")
 end
 
 local function fillSkill()
   local api = rawget(_G, "EverlookCraftAPI")
   local list = api and (api.version or 0) >= 9 and api.professions and H.profButtons(try(api.professions)) or nil
   for _, b in ipairs(skill.buttons) do b:Hide() end
+  fillSkillBuy()
   if not list then
     skill.note:SetText(api and "Update EverlookDB Crafting to plan from here."
       or "The planner is in EverlookDB Crafting. Get it on CurseForge or with the EverlookDB App.")
@@ -756,6 +844,87 @@ end
 local function hideCrafts() if ns.profitWindow and ns.profitWindow.undock then ns.profitWindow.undock() end end
 
 ---------------------------------------------------------------------------------------------------------------------
+-- The auction house's own pages: Buy, Sell and My auctions are Blizzard's views (AHDock.lua shows them beside the
+-- menu), Quick sell is the addon's (Sell.lua). Away from the auction house each says so, calmly.
+
+H.AWAY = "Open the auction house to use this."
+H.AH_PAGES = {
+  buy = { icon = "bag", title = "Buy", sub = "Blizzard's Buy, with Advanced search and the Deals on its search row." },
+  sell = { icon = "share", title = "Sell", sub = "Blizzard's Sell, with your undercut filled in." },
+  quicksell = { icon = "external", title = "Quick sell", sub = "Sell anything from your bags, priced just under the cheapest auction." },
+  auctions = { icon = "flag", title = "My auctions", sub = "Your auctions up for sale, to cancel or post again." },
+}
+-- The note a page of the auction house shows: away from it, or (at it, with the window outside) where its view is.
+function H.ahNote(id, atAH)
+  if not atAH then return H.AWAY end
+  local d = H.AH_PAGES[id]
+  return ("Blizzard's %s is open in the auction house."):format(d and d.title or "view")
+end
+
+local ahp = {}
+H.ahView = ahp   -- each page's parts (its note), for the tests
+local function buildAH(id, holder)
+  local d = H.AH_PAGES[id]
+  local p = {}
+  p.head = H.head(holder, d.icon, d.title, d.sub)
+  p.note = text(holder, T.fontTitle, T.text, "CENTER")
+  p.note:SetPoint("CENTER", 0, 30)
+  p.note:SetPoint("LEFT", PAD, 0)
+  p.note:SetPoint("RIGHT", -PAD, 0)
+  p.line = text(holder, T.font, T.muted, "CENTER")
+  p.line:SetPoint("TOP", p.note, "BOTTOM", 0, -10)
+  p.line:SetPoint("LEFT", PAD, 0)
+  p.line:SetPoint("RIGHT", -PAD, 0)
+  p.line:SetWordWrap(true)
+  -- Quick sell's own view docks in here (Sell.lua)
+  p.body = CreateFrame("Frame", nil, holder)
+  p.body:SetAllPoints(holder)
+  ahp[id] = p
+end
+
+-- What the page shows now: nil when its view is up (at the auction house), else the note.
+local function showAH(id)
+  local p = ahp[id]
+  if not p then return end
+  local D = ns.ahDock
+  local at = D and D.ahOpen() or false
+  local up = false
+  if at then
+    if id == "quicksell" then
+      up = ns.quickSell and ns.quickSell.dock and ns.quickSell.dock(p.body) or false
+    elseif D then
+      up = D.showBlizzard(id) and D.isDocked()
+    end
+  end
+  local away = not up
+  for _, w in ipairs({ p.head.icon, p.head.title, p.head.sub, p.note, p.line }) do w:SetShown(away) end
+  if away then
+    p.note:SetText(H.ahNote(id, at))
+    p.line:SetText(at and "" or H.AH_PAGES[id].sub)
+  end
+end
+
+local function hideAH(id)
+  if id == "quicksell" then
+    local p = ahp[id]
+    if ns.quickSell and ns.quickSell.undock and p then ns.quickSell.undock(p.body) end
+  elseif ns.ahDock then
+    ns.ahDock.blizzardOff()
+  end
+end
+
+-- Shopping lists and Quest items: their views, in the page (the same views at the auction house and away from it).
+local function viewPage(mod)
+  return function(holder)
+    local M = ns[mod]
+    if M and M.dock then M.dock(holder) end
+  end, function(holder)
+    local M = ns[mod]
+    if M and M.undock then M.undock(holder) end
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- Adding the pages to the window (Options.lua made it on ADDON_LOADED, before this file's turn)
 
 function H.addPages(a)
@@ -769,6 +938,9 @@ function H.addPages(a)
     a:Section(id, p.title, build, o)
   end
   page("home", buildHome, function() fillHome() end)
+  for _, id in ipairs({ "buy", "sell", "quicksell", "auctions" }) do
+    page(id, function(holder) buildAH(id, holder) end, function() showAH(id) end, function() hideAH(id) end)
+  end
   page("search", buildSearch, showSearch, hideSearch, { escape = escapeSearch })
   -- Deals (Deals.lua): bargains in the newest scan, with Shard flips (Flips.lua) as one of its filters
   local d0 = db()
@@ -777,8 +949,9 @@ function H.addPages(a)
   page("log", function() end, showLog, hideLog)
   -- Gold (Gold.lua): gold per day on all characters, income and costs per week, best sellers, flips
   if ns.gold and ns.gold.page then ns.gold.page(a, EUI) end
-  -- Shopping lists (Shopping.lua): paste and save lists anywhere
-  if ns.shopping and ns.shopping.page then ns.shopping.page(a, EUI) end
+  -- Shopping lists (Shopping.lua): its lists view, the same at the auction house and away from it
+  local shopShow, shopHide = viewPage("shopping")
+  page("shopping", function() end, shopShow, shopHide, { escape = function() return ns.shopping and ns.shopping.escape and ns.shopping.escape() end })
   page("crafts", buildCrafts, showCrafts, hideCrafts)
   page("gear", buildGear, showGear, hideGear)
   -- Raid kit (RaidKit.lua): a raid night's consumables and their cost
@@ -786,10 +959,15 @@ function H.addPages(a)
   if RK then page("raidkit", RK.build, RK.show, RK.hide, { escape = function() return RK.escape() end }) end
   page("favor", buildFavor, function() fillFavor() end)
   page("skillup", buildSkill, function() fillSkill() end)
+  -- Quest items (Quests.lua): what the quests in your log need from the auction house
+  local questShow, questHide = viewPage("quests")
+  page("quests", function() end, questShow, questHide)
   -- Disenchanting (DisenchantLog.lua): a page of cards like the settings pages, listed with the addon's own pages
   if ns.deLog and ns.deLog.page then ns.deLog.page(a, EUI) end
   -- Characters (Where.lua): what your characters have, and their gold
   if ns.where and ns.where.page then ns.where.page(a, EUI) end
+  -- the menu's groups and order (H.MENU), the same here and inside the auction house
+  H.arrange(a)
   -- open on the page used last (never Gear upgrades by itself)
   local d = db()
   local known = {}
@@ -803,10 +981,12 @@ function H.addPages(a)
   H.ready = true
 end
 
--- Remembers the page (spec.onPage, Options.lua).
+-- Remembers the page (spec.onPage, Options.lua): inside the auction house as the page it opens on next time
+-- (AHDock.lua), else as the window's page.
 function H.onPage(_, id)
+  if ns.ahDock and ns.ahDock.onPage(id) then return end
   local d = db()
-  if d then d.hubPage = id end
+  if d and not (ns.ahDock and ns.ahDock.AH_ONLY[id]) then d.hubPage = id end
 end
 
 local ev = CreateFrame("Frame")

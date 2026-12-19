@@ -1081,6 +1081,11 @@ function RK.build(holder)
   V.note:SetWordWrap(false)
   V.copyBtn = EUI.Button(holder, "Copy shopping list", function() openCopy() end, 160, "accent")
   V.copyBtn:SetPoint("BOTTOMRIGHT", -PAD, 14)
+  -- at the auction house the gold button buys the kit (Buy this list, item by item) and Copy is a plain one
+  V.buyBtn = EUI.Button(holder, "Buy this kit", function() RK.buy() end, 120, "accent")
+  V.buyBtn:SetPoint("BOTTOMRIGHT", -PAD, 14)
+  V.copyPlain = EUI.Button(holder, "Copy shopping list", function() openCopy() end, 150)
+  V.copyPlain:SetPoint("RIGHT", V.buyBtn, "LEFT", -8, 0)
 
   -- under the list: add an item (type its name, or Shift-click it in your bags or chat), and your kit's changes
   local add = EUI.EditBox(holder, 230, 24)
@@ -1303,13 +1308,55 @@ function RK.render()
   local any = false
   for _, r in ipairs(plan.main) do if not ticked[r.id] then any = true end end
   for _, r in ipairs(plan.extras) do if not ticked[r.id] then any = true end end
-  V.copyBtn:SetUsable(any)
+  local atAH = RK.ahOpen()
+  V.copyBtn:SetShown(not atAH)
+  V.buyBtn:SetShown(atAH)
+  V.copyPlain:SetShown(atAH)
+  for _, b in ipairs({ V.copyBtn, V.buyBtn, V.copyPlain }) do b:SetUsable(any) end
+  local room = atAH and (120 + 8 + 150 + 30) or 190
+  V.total:SetPoint("RIGHT", V.holder, "RIGHT", -room, 0)
+  V.note:SetPoint("RIGHT", V.holder, "RIGHT", -room, 0)
   local nc = plan.changes or 0
   V.changes:SetText(nc > 0 and ("Your %s kit: %d %s"):format(raid and raid.name or "raid", nc, plural(nc, "change")) or "")
   V.reset:SetShown(nc > 0)
 end
 
 function RK.show() RK.render() end
+
+function RK.ahOpen() return _G.AuctionHouseFrame ~= nil and AuctionHouseFrame:IsShown() and true or false end
+
+-- What is left to buy (every row not ticked, the extras too) as { { item, count } } for a shopping list.
+function RK.buyItems(plan, ticked)
+  local out, at = {}, {}
+  for _, rows in ipairs({ plan and plan.main or {}, plan and plan.extras or {} }) do
+    for _, r in ipairs(rows) do
+      if (r.n or 0) > 0 and not (ticked and ticked[r.id]) then
+        if at[r.id] then out[at[r.id]][2] = out[at[r.id]][2] + r.n
+        else out[#out + 1] = { r.id, r.n }; at[r.id] = #out end
+      end
+    end
+  end
+  return out
+end
+
+-- Buy this kit (at the auction house): the kit saved as the shopping list "Raid kit: <raid>" and bought with Buy this
+-- list, one item at a time (nothing is bought without your click on its Buy). True when buying started.
+function RK.buy()
+  if not (RK.ahOpen() and ns.buyList and ns.buyList.begin and ns.recipeList and ns.recipeList.saveCounts) then return false end
+  local d = ns.db and ns.db()
+  if not d then return false end
+  local plan, i = RK.current()
+  local raid = RK.raid(i.raid)
+  d.lists = d.lists or {}
+  local l, why, idx = ns.recipeList.saveCounts(d.lists, "Raid kit: " .. (raid and raid.name or "raid"), RK.buyItems(plan, RK.ticked()), nameOf)
+  if not l then
+    if V.note then V.note:SetText(why == "loading" and "Item names are still loading. Try again in a moment." or "Nothing to buy: everything is ticked.") end
+    return false
+  end
+  d.listSel = idx
+  if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
+  return ns.buyList.begin(l) and true or false
+end
 function RK.hide()
   if V.copy and V.copy:IsShown() then V.copy:Close() end
 end

@@ -71,6 +71,7 @@ ProfitWindow.lua
 QuestNeeds.lua
 Quests.lua
 Hub.lua
+AHDock.lua
 Where.lua
 Gold.lua
 MinimapButton.lua

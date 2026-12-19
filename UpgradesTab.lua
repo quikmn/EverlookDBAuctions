@@ -1,7 +1,6 @@
--- EverlookDB Auctions: the Upgrades tab. A bottom tab at the auction house (beside Quick sell and Shopping), and the
--- same view in a window of its own away from it (/eah up). It opens only when clicked or with /eah up: never on its
--- own when the auction house opens (Sell.lua remembers only the core tabs). From the last full scan (our own or the
--- shared one):
+-- EverlookDB Auctions: Gear upgrades. The main window's Gear upgrades page (Hub.lua), the same at the auction house
+-- (the window sits inside it) and away from it (/eah up); a window of its own only without the main window. It
+-- never opens by itself when the auction house opens. From the last full scan (our own or the shared one):
 --   row 1     the character (you, or an alt of this realm saved by UpgradesChars.lua: its class, level and saved
 --             gear), its spec buttons (one per spec; "Other..." for levelling builds and your own weights), and the
 --             filters on the right:
@@ -12,8 +11,8 @@
 --             slots, which fills in by itself when the scan is done; "Reading the last scan" while it is scored
 --   slots     the paper doll: per slot the best upgrade within the max price; click one for its other options
 --   options   the slot's upgrades, best first ("BEST" on the first); right-click finds it in Buy, Shift-click links it
---   summary   "Best upgrade in every slot: N items for <total>" and the gold Add to shopping list (the Shopping tab's
---             lists, Shopping.lua)
+--   summary   "Best upgrade in every slot: N items for <total>" and the gold Add to shopping list (Shopping lists,
+--             Shopping.lua); at the auction house it is Buy upgrades: the same list, bought item by item (BuyList.lua)
 -- Scoring runs in small batches over frames (Upgrades.lua) and waits while you're in combat.
 local ADDON, ns = ...
 
@@ -884,8 +883,10 @@ local function make(parent)
   -- summary and the one gold button
   f.make = UI.button(f, "Add to shopping list", 150, 26, "primary")
   f.make:SetPoint("BOTTOMRIGHT", -10, 10)
-  f.make:SetScript("OnClick", function() V.makeList() end)
-  UI.tip(f.make, "Add to shopping list", "Saves the best upgrade of every slot as a list in the Shopping tab, to search and buy one by one.")
+  f.make:SetScript("OnClick", function() V.makeOrBuy() end)
+  UI.tip(f.make, function() return V.ahOpen() and "Buy upgrades" or "Add to shopping list" end,
+    function() return V.ahOpen() and "Saves the best upgrade of every slot as a shopping list and buys it item by item: the cheapest way to get each, and one click on Buy for each. Nothing is bought without that click."
+      or "Saves the best upgrade of every slot as a list in Shopping lists, to buy one by one at the auction house." end)
   -- read again now (it also does by itself after a price update, a gear change or items that were loading)
   f.refresh = UI.button(f, "Refresh", 80, 26)
   f.refresh:SetPoint("RIGHT", f.make, "LEFT", -8, 0)
@@ -1111,23 +1112,33 @@ function V.makeList()
   if not l then return end
   for i, x in ipairs(d.lists) do if x == l then d.listSel = i end end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
-  setStatus(ns.shoppingSaid(#rows, plain(name), not isNew) .. " In the Shopping tab, Buy this list buys them one by one.", GOOD)
+  setStatus(ns.shoppingSaid(#rows, plain(name), not isNew) .. " In Shopping lists, Buy this list buys them one by one.", GOOD)
+  return l
+end
+
+function V.ahOpen() return _G.AuctionHouseFrame ~= nil and AuctionHouseFrame:IsShown() and true or false end
+-- The gold button: at the auction house the list is bought item by item (Buy this list), else only saved.
+function V.makeOrBuy()
+  local l = V.makeList()
+  if not (l and V.ahOpen() and ns.buyList and ns.buyList.begin) then return l end
+  if ns.buyList.begin(l) then
+    setStatus("Buying the upgrades one by one, in the panel beside the auction house.", GOOD)
+  end
+  return l
+end
+-- The gold button's words follow where you are.
+function V.makeLabel()
+  local f = F
+  if f and f.make then f.make:SetText(V.ahOpen() and "Buy upgrades" or "Add to shopping list") end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- Where it shows: the auction house tab, or its own window away from it
+-- Where it shows: the main window's page, or its own window without it
 
-local tab, win
+local win
 
-local function closeTab()
-  if not F or not F:IsShown() or F:GetParent() ~= _G.AuctionHouseFrame then return end
-  F:Hide()
-  V.inAH = nil
-  if tab then pcall(PanelTemplates_DeselectTab, tab) end
-  if ns.blizzardTabs then ns.blizzardTabs(true) end
-  if ns.ahTitle then ns.ahTitle(nil) end
-end
-V.closeTab = closeTab
+-- (the auction house's Upgrades tab is gone: the page is the one place it shows at the auction house)
+function V.closeTab() end
 
 -- top: how far below the parent's top the view starts away from the auction house (its own window has a title bar)
 local function place(parent, inAH, top)
@@ -1147,25 +1158,12 @@ local function place(parent, inAH, top)
   return f
 end
 
+-- Gear upgrades at the auction house: the main window's page (it sits inside the auction house), else the window.
 function V.openTab()
-  local ah = _G.AuctionHouseFrame
-  if not ah then return end
-  if win then win:Hide() end
-  local f = place(ah, true)
-  V.inAH, V.inHub = true, nil
   ns.fromUpgrades = nil
   if ns.backToUpgrades then ns.backToUpgrades() end
-  if ns.closeSearch then ns.closeSearch() end
-  if ns.closeSelling then ns.closeSelling() end
-  if ns.closeOthers then ns.closeOthers("upgrades") end
-  if ns.blizzardTabs then ns.blizzardTabs(false) end
-  if tab then pcall(PanelTemplates_SelectTab, tab) end
-  if ns.raise then ns.raise(f) end
-  f:Show()
-  if ns.ahTitle then ns.ahTitle("Gear upgrades", PLACE) end
-  -- not remembered as the last tab: the auction house never opens on Upgrades by itself
-  if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_TAB) end
-  if ns.upAsk then ns.upAsk() end
+  if ns.hub and ns.hub.open("gear") then return end
+  V.openWindow()
 end
 
 -- Away from the auction house: a movable window (it closes only itself; Escape closes it).
@@ -1208,11 +1206,11 @@ end
 -- The Gear upgrades page of the main window (Hub.lua): the same view, in the page; the auction house's Upgrades
 -- tab takes it back while it is open there.
 function V.dock(area)
-  if V.inAH and F and F:IsShown() then closeTab() end   -- the auction house's tab had it: it moves here
   V.inHub = area
   local f = place(area, false, 0)
   if win then win:Hide() end
   f:Show()
+  V.makeLabel()
   V.refresh()
   if ns.upAsk then ns.upAsk() end
 end
@@ -1230,22 +1228,8 @@ function V.openWindow()
   if ns.upAsk then ns.upAsk() end
 end
 
--- /eah up: the tab at the auction house, else the window.
-function V.open()
-  if _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() then
-    if not tab and ns.makeTab then tab = ns.makeTab("EverlookAuctionsUpgradesTab", "Upgrades", V.openTab, closeTab, "upgrades") end
-    V.openTab()
-  else
-    V.openWindow()
-  end
-end
-
--- The other tabs close this one (Shopping.lua's closeOthers is the shared hook).
-local prevClose = ns.closeOthers
-function ns.closeOthers(except)
-  if prevClose then prevClose(except) end
-  if except ~= "upgrades" then closeTab() end
-end
+-- /eah up: the main window's page (inside the auction house while it is open), else the window.
+function V.open() V.openWindow() end
 
 U.onChange(function() if F and F:IsShown() then V.refresh() end end)
 
@@ -1254,17 +1238,14 @@ if CreateFrame then
   ev:RegisterEvent("AUCTION_HOUSE_SHOW")
   ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
   ev:SetScript("OnEvent", function(_, e)
-    if e == "AUCTION_HOUSE_CLOSED" then
-      closeTab()
-      return
-    end
-    -- after the Shopping tab (0.3 s after the auction house opens)
+    -- the gold button's words: Buy upgrades at the auction house, Add to shopping list away from it
+    V.makeLabel()
+    if e == "AUCTION_HOUSE_CLOSED" then return end
     C_Timer.After(0.4, function()
       if not (_G.AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
-      if not tab and ns.makeTab then tab = ns.makeTab("EverlookAuctionsUpgradesTab", "Upgrades", V.openTab, closeTab, "upgrades") end
-      if win and win:IsShown() then win:Hide() end
-      -- never opened here: Upgrades opens when its tab is clicked or with /eah up (a saved lastTab of "upgrades"
-      -- from 0.16.0 is forgotten in Sell.lua's openStartTab)
+      V.makeLabel()
+      -- never opened here: Gear upgrades opens when picked or with /eah up (a saved last page of "gear" is
+      -- forgotten, AHDock.lua's landing)
       if ns.upAsk then ns.upAsk() end
     end)
   end)

@@ -20,7 +20,9 @@ function W.apply()
   local f = AuctionHouseFrame
   if not f or (InCombatLockdown and InCombatLockdown()) then return end
   gameWidth = gameWidth or f:GetWidth()
-  local w = math.max(W.get(), gameWidth or 0)
+  -- the main window's menu inside the auction house adds its width (AHDock.lua): Blizzard's lists keep theirs
+  local extra = ns.ahDock and ns.ahDock.extraWidth() or 0
+  local w = math.max(W.get(), gameWidth or 0) + extra
   if math.abs((f:GetWidth() or 0) - w) >= 1 then
     f:SetWidth(w)
     if f:IsShown() and UpdateUIPanelPositions then pcall(UpdateUIPanelPositions, f) end

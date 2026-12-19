@@ -51,7 +51,8 @@ local function build()
     feedbackURL = FEEDBACK_URL,
     -- the main window: the addon's pages (Hub.lua), then the settings under their own heading, search box top centre
     searchTop = true, width = 1020, height = 670,
-    groups = { { id = "main" }, { id = "settings", title = "Settings" } },
+    groups = { { id = "main" }, { id = "ah", title = "Auction house" }, { id = "plan", title = "Plan & profit" },
+      { id = "gold", title = "My gold" }, { id = "settings", title = "Settings" } },
     windowDesc = "the main window: Home, the AH log, Advanced search and the rest, and the settings",
     onPage = function(a, id) if ns.hub then ns.hub.onPage(a, id) end end,
   })
@@ -139,9 +140,9 @@ local function build()
   })
   app:Setting({
     key = "openon", type = "choice", label = "Open the auction house on", width = 180,
-    keywords = { "tab", "start", "first", "default", "remember", "browse", "quick sell", "opens" },
-    desc = "Which tab you see when you open the auction house: Blizzard's Browse, Quick sell, or the tab you used last.",
-    choices = { { value = "browse", text = "Browse" }, { value = "sell", text = "Quick sell" }, { value = "last", text = "Last tab used" } },
+    keywords = { "tab", "page", "start", "first", "default", "remember", "browse", "buy", "quick sell", "opens" },
+    desc = "Which page you see when you open the auction house: Buy, Quick sell, or the page you used there last.",
+    choices = { { value = "browse", text = "Buy" }, { value = "sell", text = "Quick sell" }, { value = "last", text = "Last page used" } },
     get = function() return db().openOn or "last" end,
     set = function(v)
       if v == "browse" or v == "sell" or v == "last" then db().openOn = v end
@@ -256,12 +257,13 @@ local function build()
     after = function() if ns.craftRefresh then ns.craftRefresh() end end,
   })
   app:Setting({
-    key = "queststab", type = "bool", label = "Quests tab at the auction house: what your quests need from it",
-    chatLabel = "Quests tab", keywords = { "quest", "quests", "quest log", "objectives", "bring", "tab", "buy" },
-    desc = "Lists the items the quests in your log ask you to bring that the auction house sells, with what you have and what the rest costs. The tab shows how many are missing.",
-    get = function() return db().questsTab ~= false end,
-    set = function(v) db().questsTab = v end,
-    after = function() if ns.quests then ns.quests.apply() end end,
+    key = "ahdock", type = "bool", label = "Show this window inside the auction house",
+    chatLabel = "Window inside the auction house",
+    keywords = { "auction house", "inside", "dock", "docked", "menu", "tabs", "blizzard", "default", "layout", "buy", "sell" },
+    desc = "At the auction house, this window's menu and pages sit inside it, beside Blizzard's Buy, Sell and Auctions. Off: Blizzard's auction house as it comes, and this window on its own beside it.",
+    get = function() return db().ahDock ~= false end,
+    set = function(v) db().ahDock = (not v) and false or nil end,
+    after = function() if ns.ahDock then ns.ahDock.apply() end end,
   })
 
   -- the addon's own commands; the shared ones (help, get, set, search, status, version, feedback) come with the app
@@ -377,6 +379,7 @@ local function build()
   end
   app:Section("general", "General", function(stack)
     UI.Header(stack, "General")
+    app:Widget(stack, "ahdock")
     app:Widget(stack, "openon")
     app:Widget(stack, "auto")
     app:Widget(stack, "feed")
@@ -391,7 +394,7 @@ local function build()
     -- what went wrong lately (Health.lua), in one line to paste into a bug report
     UI.CopyBox(stack, "Recent problems: click, then Ctrl+C to copy", function() return ns.problemsText and ns.problemsText() or "" end)
     UI.Header(stack, "Chat commands")
-    UI.Note(stack, "/eah  this window (Home, or the page you used last)\n/eah help  every command in chat\n/eah status  which auction houses have prices, and how old\n/eah feed  the Price Feed (/eah feed off turns it off)\n/eah scan  update prices now (auction house open)\n/eah sell, /eah shop  open Quick sell or Shopping\n/eah rules  the Sell rules: what Sell all posts, and how\n/eah prices  Advanced search, anywhere\n/eah deals  the Deals: bargains in the newest scan\n/eah flips, /eah vendor  Deals on Disenchant flips or Below vendor\n/eah tour  the short auction house tour again\n/eah watch <item>  a price alert when it gets cheap\n/eah where <item>  which of your characters has it, and where\n/eah bought, /eah forsale, /eah income, /eah results, /eah loot  the AH log\n/eah profit  Crafting profit\n/eah up  Gear upgrades (/eah up help for its commands)\n/eah minimap  show or hide the minimap button\n/eah run <list>  run a shopping list\n/eah myprices  your price formulas\n/eah undercut 1s  change a setting (/eah get lists them)\n/eah search <words>  find a setting\nKey Bindings, AddOns: a key for this window")
+    UI.Note(stack, "/eah  this window (Home, or the page you used last)\n/eah help  every command in chat\n/eah status  which auction houses have prices, and how old\n/eah feed  the Price Feed (/eah feed off turns it off)\n/eah scan  update prices now (auction house open)\n/eah sell, /eah shop, /eah quests  Quick sell, Shopping lists, Quest items\n/eah rules  the Sell rules: what Sell all posts, and how\n/eah prices  Advanced search, anywhere\n/eah deals  the Deals: bargains in the newest scan\n/eah flips, /eah vendor  Deals on Disenchant flips or Below vendor\n/eah tour  the short auction house tour again\n/eah watch <item>  a price alert when it gets cheap\n/eah where <item>  which of your characters has it, and where\n/eah bought, /eah forsale, /eah income, /eah results, /eah loot  the AH log\n/eah profit  Crafting profit\n/eah up  Gear upgrades (/eah up help for its commands)\n/eah minimap  show or hide the minimap button\n/eah run <list>  run a shopping list\n/eah myprices  your price formulas\n/eah undercut 1s  change a setting (/eah get lists them)\n/eah search <words>  find a setting\nKey Bindings, AddOns: a key for this window")
   end, { icon = "gear" })
   app:Section("selling", "Selling", function(stack)
     UI.Header(stack, "Selling", "Quick sell's price is the cheapest live auction minus your undercut. Blizzard's own Sell tab gets the same undercut when you pick an auction in its list.")

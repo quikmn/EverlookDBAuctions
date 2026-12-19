@@ -479,7 +479,7 @@ local function rowTooltip(self)
     else GameTooltip:AddLine(("Needs %d %s, you're %d."):format(st.need or 1, st.prof or "", st.rank or 0), 0.55, 0.58, 0.64, true) end
     local pb = r.profit and Pr.paybackText(st, r.profit, ns.money)
     if pb then GameTooltip:AddLine(pb, 0.38, 0.81, 0.53, true) end
-    if st.item and W.inAH then
+    if st.item and W.ahOpen() then
       GameTooltip:AddLine("Right-click: find the recipe in Buy.", 0.55, 0.55, 0.55, true)
     end
   end
@@ -511,7 +511,7 @@ local function rowTooltip(self)
   else
     GameTooltip:AddLine("Type how many crafts in its box to plan them. Shift-click links the item.", 0.55, 0.55, 0.55, true)
   end
-  if W.inAH and not r.start then
+  if W.ahOpen() and not r.start then
     local n = bagCount(r.id)
     GameTooltip:AddLine(n > 0 and ("Right-click: sell it in Quick sell (%d in your bags)."):format(n)
       or "Right-click: sell it in Quick sell, once you've made it.", 0.55, 0.55, 0.55, true)
@@ -1065,7 +1065,7 @@ local function makeFrame()
   f.sum = text(f, T.font, T.text)
   f.sum:SetWordWrap(true)
   f.make = EUI.Button(f, "Add to shopping list", function()
-    if W.inAH then W.buyMaterials() else W.makeList() end
+    if W.ahOpen() then W.buyMaterials() else W.makeList() end
   end, 170, "accent")
   -- Check prices: plain, right before the gold button (check, then buy)
   f.check = EUI.Button(f, "Check prices", function() W.checkPrices() end, CHECK_W)
@@ -1158,7 +1158,7 @@ end
 -- waits for a check).
 function W.paintButtons(crafts)
   local f = W.frame
-  f.make:SetText(W.inAH and "Buy materials" or "Add to shopping list")
+  f.make:SetText(W.ahOpen() and "Buy materials" or "Add to shopping list")
   f.make:SetUsable(crafts > 0)
   local c = W.check
   f.check:SetText(c and ("Checking %d/%d"):format(math.min(c.i, #c.order), #c.order) or "Check prices")
@@ -1372,7 +1372,7 @@ function W.render(keep)
     notes[#notes + 1] = ("%d %s left out: no AH or vendor price for what %s."):format(counts.noSale,
       counts.noSale == 1 and "recipe" or "recipes", counts.noSale == 1 and "it makes" or "they make")
   end
-  f.note:SetText(#notes > 0 and table.concat(notes, "  ") or W.inAH
+  f.note:SetText(#notes > 0 and table.concat(notes, "  ") or W.ahOpen()
     and "Prices over a day old are grey. Hover a recipe for its materials; right-click one you've made to sell it."
     or "Prices over a day old are grey. Hover a recipe for its materials.")
   f.note:ClearAllPoints()
@@ -1636,7 +1636,6 @@ function W.open()
   W.render()
 end
 function W.toggle()
-  if W.ahOpen() then W.openTab(); return end   -- /eah profit at the auction house: its Crafting tab
   if ns.hub and ns.hub.ready then
     if ns.hub.isOpen("crafts") then ns.hub.close() else W.open() end
     return
@@ -1649,7 +1648,6 @@ end
 function W.dock(holder)
   local f = makeFrame()
   if not f or not ns.hub then return end
-  if W.inAH then W.closeTab() end   -- the auction house's Crafting tab had it: it moves here
   ns.hub.dock(f, holder)
   W.docked = holder
   W.chrome(f)
@@ -1657,60 +1655,51 @@ function W.dock(holder)
   f:Show()
   W.render()
 end
-function W.undock() if W.frame and not W.inAH then W.frame:Hide() end end   -- never the auction house's tab
+function W.undock() if W.frame then W.frame:Hide() end end
 function W.refresh() if W.frame and W.frame:IsShown() then W.render() end end
 
 ---------------------------------------------------------------------------------------------------------------------
--- The auction house's Crafting tab: the same view in the window's content area (above the price bar and the tabs),
--- like the Upgrades tab (UpgradesTab.lua). It opens only when clicked or with /eah profit there, never by itself
--- when the auction house opens, and isn't remembered as the last tab. The main window's page takes the view back.
--- At the auction house the one gold button is Buy materials (the shopping list, then Buy this list on it), and a
--- right-click on a recipe sells what it makes in Quick sell.
-
-local AH_TOP = 14   -- how much higher the filters and the list sit there: the auction house's title row is the title
-local PLACE = ns.T and ns.T.places and ns.T.places.crafts
-local tab
+-- At the auction house: the main window's Crafting profit page (the window sits inside the auction house, AHDock.lua).
+-- There the one gold button is Buy materials (the shopping list, then Buy this list on it), and a right-click on a
+-- recipe sells what it makes in Quick sell. W.inAH is no longer set (it placed the view over the auction house's
+-- area, as its own tab); the layout is the page's everywhere.
 
 function W.ahOpen() return _G.AuctionHouseFrame ~= nil and AuctionHouseFrame:IsShown() and true or false end
 -- how much higher than LIST_TOP: everything sits 10 px under the title bar or the page's top
-function W.listTop() return LIST_TOP + (W.inAH and AH_TOP or 10) end
+function W.listTop() return LIST_TOP + 10 end
 
--- How many recipe rows fit: all of them in a window or the main window, fewer in the auction house's content area.
+-- How many recipe rows fit: all of them in a window, as many as the page has room for (inside the auction house it
+-- is shorter).
 function W.rowsShown()
-  if not W.inAH then return ROWS end
-  local f = W.frame
-  local h = f and f:GetHeight() or 0
-  if h < 100 then
-    local ah = _G.AuctionHouseFrame
-    h = ((ah and ah:GetHeight()) or 0) - 24 - (ns.BAR_H or 0) - 2
-  end
+  local holder = W.docked
+  local h = holder and holder.GetHeight and holder:GetHeight() or 0
+  if h < 100 then return ROWS end
   -- above the list, the list's heading and foot, the gold button's row and the status line under it
   return math.max(4, math.min(ROWS, math.floor((h + W.listTop() - 74 - 14 - 34 - math.max(30, W.statusH or 30) - 10) / ROW)))
 end
 
 -- The title row and the filters: a window of its own has the title bar (the scopes in it after the name), the main
--- window's page its own title row, and the auction house's tab no title of its own and everything higher.
+-- window's page its own title row.
 function W.chrome(f)
   f = f or W.frame
   if not f then return end
-  local up = W.inAH and AH_TOP or 10
+  local up = 10
   local bar = type(rawget(f, "titleBar")) == "table" and f.titleBar or nil
-  local inBar = bar ~= nil and not W.inAH and not W.docked
+  local inBar = bar ~= nil and not W.docked
   if bar then bar:SetShown(inBar) end
-  f.icon:SetShown(not W.inAH and not inBar)
-  f.title:SetShown(not W.inAH and not inBar)
+  f.icon:SetShown(not inBar)
+  f.title:SetShown(not inBar)
   f.gear:SetShown(not inBar)
-  if rawget(f, "ahBg") then f.ahBg:SetShown(W.inAH and true or false) end
-  if rawget(f, "ahEdge") then for _, t in ipairs(f.ahEdge) do t:SetShown(W.inAH and true or false) end end
-  -- the scope buttons: beside the title, or (at the auction house) in its place
+  if rawget(f, "ahBg") then f.ahBg:Hide() end
+  if rawget(f, "ahEdge") then for _, t in ipairs(f.ahEdge) do t:Hide() end end
+  -- the scope buttons: beside the title
   for _, b in ipairs(f.scopes or {}) do
     if b:GetParent() ~= (inBar and bar or f) then b:SetParent(inBar and bar or f) end
   end
   local first = f.scopes and f.scopes[1]
   if first then
     first:ClearAllPoints()
-    if W.inAH then first:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -6)
-    elseif inBar then first:SetPoint("LEFT", bar.title, "RIGHT", 16, 0)
+    if inBar then first:SetPoint("LEFT", bar.title, "RIGHT", 16, 0)
     else first:SetPoint("LEFT", f.title, "RIGHT", 20, 0) end
   end
   f.sub:ClearAllPoints()
@@ -1728,76 +1717,14 @@ function W.chrome(f)
   f.list:SetPoint("TOPLEFT", 16, W.listTop())
   f.list:SetPoint("RIGHT", -16, 0)
   f.gear:ClearAllPoints()
-  if W.inAH then f.gear:SetPoint("TOPRIGHT", -14, -6) else f.gear:SetPoint("TOPRIGHT", -14, -7) end
+  f.gear:SetPoint("TOPRIGHT", -14, -7)
 end
 
-local function closeTab()
-  local f = W.frame
-  if not W.inAH then return end
-  W.inAH = nil
-  if f and f:GetParent() == _G.AuctionHouseFrame then f:Hide() end
-  if tab then pcall(PanelTemplates_DeselectTab, tab) end
-  if ns.blizzardTabs then ns.blizzardTabs(true) end
-  if ns.ahTitle then ns.ahTitle(nil) end
-end
-W.closeTab = closeTab
-
-local function makeTab()
-  if not tab and ns.makeTab then tab = ns.makeTab("EverlookAuctionsCraftingTab", "Crafting", W.openTab, closeTab, "crafts") end
-  W.tab = tab
-  return tab
-end
-
--- Into the auction house's content area: no window edge, close button, dragging or keys of its own; opaque, so
--- Blizzard's view under it doesn't show through.
-local function placeInAH(f, ah)
-  if f:GetParent() ~= ah then f:SetParent(ah) end
-  f:ClearAllPoints()
-  f:SetPoint("TOPLEFT", ah, "TOPLEFT", 2, -24)
-  f:SetPoint("BOTTOMRIGHT", ah, "BOTTOMRIGHT", -2, (ns.BAR_H or 0) + 2)   -- the price bar and the tabs stay visible
-  if f.SetMovable then f:SetMovable(false) end
-  if f.RegisterForDrag then f:RegisterForDrag() end
-  f:SetScript("OnDragStart", nil)
-  f:SetScript("OnDragStop", nil)
-  f:SetScript("OnKeyDown", nil)
-  if f.EnableKeyboard then f:EnableKeyboard(false) end
-  if f.SetToplevel then f:SetToplevel(false) end
-  f:SetFrameStrata(ah:GetFrameStrata())
-  f:SetFrameLevel((ah:GetFrameLevel() or 1) + 150)
-  f.edbDocked = ah
-  for _, k in ipairs({ "bgFill", "bgEdge", "accentLine", "closeButton", "grip", "titleBar" }) do
-    local part = rawget(f, k)
-    if type(part) == "table" and part.Hide then part:Hide() end
-  end
-  if not rawget(f, "ahBg") then
-    f.ahBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
-    f.ahBg:SetAllPoints()
-    f.ahBg:SetColorTexture(T.bg[1], T.bg[2], T.bg[3], 1)
-    if PLACE and UI and UI.placeEdge then f.ahEdge = UI.placeEdge(f, PLACE) end
-  end
-end
-
+function W.closeTab() end
+-- /eah profit at the auction house: the page (inside the auction house)
 function W.openTab()
-  local ah = _G.AuctionHouseFrame
-  if not ah then return end
-  local f = makeFrame()
-  if not f then return end
-  makeTab()
-  W.inAH, W.docked = true, nil
-  placeInAH(f, ah)
-  W.chrome(f)
-  if ns.closeSearch then ns.closeSearch() end
-  if ns.closeSelling then ns.closeSelling() end
-  if ns.closeOthers then ns.closeOthers("crafts") end
-  if ns.blizzardTabs then ns.blizzardTabs(false) end
-  if tab then pcall(PanelTemplates_SelectTab, tab) end
-  if ns.raise then ns.raise(f) end
-  f:Show()
-  if ns.ahTitle then ns.ahTitle("Crafting profit", PLACE) end
-  -- not remembered as the last tab: the auction house never opens on Crafting by itself
-  if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_TAB) end
-  W.render()
-  if ns.hub and ns.hub.away then ns.hub.away() end   -- the main window's page, if it is open, says where it went
+  if ns.hub and ns.hub.open("crafts") then return end
+  W.open()
 end
 
 -- The gold button at the auction house: the shopping list of the planned crafts, then Buy this list on it.
@@ -1811,7 +1738,7 @@ function W.buyMaterials()
     return
   end
   local l = W.makeList()
-  if not (l and W.inAH and ns.buyList and ns.buyList.begin) then return end
+  if not (l and W.ahOpen() and ns.buyList and ns.buyList.begin) then return end
   local capped = W.capList(l)
   if ns.buyList.begin(l) then
     W.status = { ("Buying \"%s\" item by item, in the panel beside the auction house%s."):format(l.name,
@@ -2146,13 +2073,6 @@ function W.buyRecipe(r)
   W.render(true)
 end
 
--- The other tabs close this one (Shopping.lua's closeOthers is the shared hook).
-local prevClose = ns.closeOthers
-function ns.closeOthers(except)
-  if prevClose then prevClose(except) end
-  if except ~= "crafts" then closeTab() end
-end
-
 if CreateFrame then
   local ahEv = CreateFrame("Frame")
   ahEv:RegisterEvent("AUCTION_HOUSE_SHOW")
@@ -2166,12 +2086,12 @@ if CreateFrame then
     end
     if e == "AUCTION_HOUSE_CLOSED" then
       W.checkStopped("closed")
-      closeTab()
+      if W.frame and W.frame:IsShown() then W.render(true) end   -- Add to shopping list again, away from it
       return
     end
-    -- after the Upgrades tab (0.4 s after the auction house opens); never opened here
+    -- the gold button says Buy materials while the auction house is open
     C_Timer.After(0.45, function()
-      if W.ahOpen() then makeTab() end
+      if W.ahOpen() and W.frame and W.frame:IsShown() then W.render(true) end
     end)
   end)
 end

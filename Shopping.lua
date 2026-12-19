@@ -1,5 +1,6 @@
 -- EverlookDB Auctions: shopping lists.
---   A Shopping tab with your saved lists. A list is a name and a few searches in the Advanced search language
+--   The Shopping lists page of the main window (Hub.lua), the same at the auction house and away from it, with your
+--   saved lists. A list is a name and a few searches in the Advanced search language
 --   (slot is trinket and price lt 5g, "*of the eagle", ...). Run a list to see every search's results one after
 --   another in Advanced search, each under its query, with live prices; run a single search the same way.
 --   Save in Advanced search adds the search you just ran to the picked list.
@@ -72,7 +73,7 @@ local function setStatus(text, color)
   SH.frame.status:SetTextColor(unpack(color or T.dim))
 end
 
--- Runs a list (or one search) in Advanced search, on the Buy tab.
+-- Runs a list (or one search) in Advanced search: on Buy at the auction house, over the last scan away from it.
 local function runList(l)
   if not l or #l.queries == 0 then setStatus("Add a search to the list first.", T.bad); return end
   if ns.openSearch then ns.openSearch() end
@@ -398,19 +399,18 @@ function SH.import(text, saveAs, countHave, tries, onReport)
   return res, done
 end
 
--- /eah import: the Shopping tab with the import box open.
+-- /eah import: Shopping lists with the import box open.
 function SH.openImport()
   if ns.openShopping then ns.openShopping() end
-  if SH.frame then showText("import") end
+  if SH.frame and SH.frame:IsShown() then showText("import") end
 end
 
+-- Made once, anywhere: the Shopping lists page docks it (SH.dock).
 local function makeFrame()
-  local ah = _G.AuctionHouseFrame
-  if SH.frame or not ah then return SH.frame end
-  local f = UI.own(CreateFrame("Frame", "EverlookAuctionsShopping", ah))
-  f:SetPoint("TOPLEFT", ah, "TOPLEFT", 2, -24)
-  f:SetPoint("BOTTOMRIGHT", ah, "BOTTOMRIGHT", -2, (ns.BAR_H or 0) + 2)   -- the bar along the bottom stays visible
-  f:SetFrameLevel(ah:GetFrameLevel() + 150)
+  if SH.frame then return SH.frame end
+  local f = UI.own(CreateFrame("Frame", "EverlookAuctionsShopping", UIParent))
+  f:SetSize(980, 480)
+  f:SetPoint("CENTER")
   f:EnableMouse(true)
   local PLACE = UI.place(f, "shopping")   -- Shopping's colour: where you are
   UI.panel(f, T.bg, T.edge)
@@ -569,6 +569,10 @@ local function makeFrame()
   local buy = UI.button(R, "Buy this list", 110, 24, "primary")
   buy:SetPoint("RIGHT", runPlain, "LEFT", -8, 0)
   buy:SetScript("OnClick", function()
+    if not (_G.AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+      setStatus("Open the auction house to buy this list.", T.dim)
+      return
+    end
     if ns.buyList then ns.buyList.begin(picked()) end
   end)
   UI.tip(buy, "Buy this list, item by item", "Asks about each item in turn, shows the cheapest way to get it, and buys it when you press Buy.")
@@ -731,27 +735,30 @@ local function makeFrame()
   return f
 end
 
-local function closeShopping()
-  if not SH.frame or not SH.frame:IsShown() then return end
-  SH.frame:Hide()
-  if SH.tab then pcall(PanelTemplates_DeselectTab, SH.tab) end
-  if ns.blizzardTabs then ns.blizzardTabs(true) end
-  if ns.ahTitle then ns.ahTitle(nil) end
+-- The Shopping lists page (Hub.lua): the view fills it, here and at the auction house.
+function SH.dock(holder)
+  local f = makeFrame()
+  if not f or not holder then return false end
+  if ns.hub and ns.hub.dock then ns.hub.dock(f, holder, 0, 0) else f:SetParent(holder); f:ClearAllPoints(); f:SetPoint("TOPLEFT") end
+  f:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", 0, 0)
+  SH.inHub = holder
+  f:Show()
+  return true
+end
+function SH.undock(holder)
+  if SH.inHub ~= holder then return end
+  SH.inHub = nil
+  if SH.frame then SH.frame:Hide() end
+end
+-- Escape on the page: the import or export box closes first.
+function SH.escape()
+  local f = SH.frame
+  if f and f.io and f.io:IsShown() then f.io:Hide(); return true end
+  return false
 end
 
 local function openShopping()
-  local f = makeFrame()
-  if not f then return end
-  if ns.closeSearch then ns.closeSearch() end
-  if ns.closeSelling then ns.closeSelling() end
-  if ns.closeOthers then ns.closeOthers("shopping") end   -- the Upgrades tab (UpgradesTab.lua)
-  if ns.blizzardTabs then ns.blizzardTabs(false) end
-  if SH.tab then pcall(PanelTemplates_SelectTab, SH.tab) end
-  if ns.raise then ns.raise(f) end
-  f:Show()
-  if ns.ahTitle then ns.ahTitle("Shopping lists", T.places.shopping) end
-  if ns.noteTab then ns.noteTab("shopping") end
-  if PlaySound and SOUNDKIT and SOUNDKIT.IG_CHARACTER_INFO_TAB then pcall(PlaySound, SOUNDKIT.IG_CHARACTER_INFO_TAB) end
+  if ns.hub and ns.hub.open then ns.hub.open("shopping") end
 end
 
 ns.openShopping = openShopping
@@ -764,10 +771,9 @@ function ns.shoppingConsumables()
   ns.consumables.open(f.right)
 end
 
--- The other tabs close this one.
-function ns.closeOthers(except)
-  if except ~= "shopping" then closeShopping() end
-end
+-- Called when another view takes the auction house's area (Search.lua); the pages of the main window hide their
+-- own views, so nothing of the old tabs is left to close.
+function ns.closeOthers() end
 
 -- Save in Advanced search: add a search to the picked list (a new list when there is none).
 function ns.saveToList(q)
@@ -777,83 +783,11 @@ function ns.saveToList(q)
     if have == q then ns.say(("already in %s."):format(plain(l.name))); return end
   end
   l.queries[#l.queries + 1] = q
-  ns.say(("saved to %s (%d searches). The Shopping tab has your lists."):format(plain(l.name), #l.queries))
+  ns.say(("saved to %s (%d searches). Shopping lists has your lists."):format(plain(l.name), #l.queries))
   render()
 end
 
-local ev = CreateFrame("Frame")
-ev:RegisterEvent("AUCTION_HOUSE_SHOW")
-ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
-ev:SetScript("OnEvent", function(_, e)
-  if e == "AUCTION_HOUSE_CLOSED" then
-    closeShopping()   -- Blizzard's tab and title back for the next visit
-    if SH.frame then SH.frame:Hide() end
-    if SH.tab then pcall(PanelTemplates_DeselectTab, SH.tab) end
-    return
-  end
-  -- after the Quick sell tab (made 0.2 s after the auction house opens)
-  C_Timer.After(0.3, function()
-    if not SH.tab and ns.makeTab then
-      SH.tab = ns.makeTab("EverlookAuctionsShoppingTab", "Shopping", openShopping, closeShopping, "shopping")
-    end
-    makeFrame()
-    -- every tab is made: open the one the settings ask for (Sell.lua)
-    if ns.openStartTab then ns.openStartTab() end
-  end)
-end)
-
 ns.shoppingStore = SH.store   -- for tests/run.py
-
--- Shopping lists, a page of the main window (/eah import away from the auction house): paste a list (a leveling
--- guide's shopping list, a chat message, an export) and save it anywhere; buying it needs the auction house.
-local pg = { name = "", have = false }
-function SH.page(app, UI)
-  app:Section("shopping", "Shopping lists", function(stack)
-    UI.Header(stack, "Shopping lists", "Paste a list of items to buy, like a leveling guide's shopping list, and save it. "
-      .. "At the auction house, its Shopping tab buys it (or /eah run <list>).")
-    local area = UI.TextArea(stack.parent, stack.width, 150)
-    pg.box = area.box
-    stack:Add(area, 158)
-    UI.Input(stack, { label = "Save as", desc = "The list's name. An existing list gets the items added.", width = 220,
-      placeholder = "Shopping list", set = function(v) pg.name = v or "" end })
-    UI.Toggle(stack, { label = "Count what I already have", desc = "Bags, bank, mail and your other characters count against the amounts.",
-      get = function() return pg.have end, set = function(on) pg.have = on and true or false end })
-    UI.ButtonRow(stack, { { label = "Import", style = "accent", width = 120, onClick = function()
-      local text = pg.box:GetText() or ""
-      if not text:match("%S") then pg.report = "Paste one item per line first, like 90x Rough Stone."; pg.note:Refresh(); return end
-      pg.report = "Reading..."
-      pg.note:Refresh()
-      SH.import(text, pg.name ~= "" and pg.name or nil, pg.have, 0, function(lines, left)
-        pg.report = table.concat(lines, "\n")
-        pg.box:SetText(left and plain(table.concat(left, "\n")) or "")
-        if pg.note then pg.note:Refresh() end
-        if pg.list then pg.list:Refresh() end
-      end)
-    end } })
-    pg.note = UI.Note(stack, function() return pg.report or SH.HOW end)
-    pg.list = UI.List(stack, {
-      items = function() return lists() end,
-      empty = "No lists yet.",
-      rowHeight = 40,
-      title = function(l) return plain(l.name) end,
-      detail = function(l)
-        local n = 0
-        for _ in ipairs(l.queries or {}) do n = n + 1 end
-        local est = ns.buyList and ns.buyList.estimate and ns.buyList.estimate(l, ns.listImport and ns.listImport.idOf)
-        local cost = est and est.priced > 0 and ("  \194\183  about %s at usual prices"):format(money(est.total)) or ""
-        return ("%d item%s or search%s"):format(n, n == 1 and "" or "s", n == 1 and "" or "es") .. cost
-      end,
-      icon = function() return "list" end,
-      buttons = { { label = "Delete", width = 80, confirm = true, onClick = function(l)
-        local all = lists()
-        for k, x in ipairs(all) do if x == l then table.remove(all, k) break end end
-        pg.list:Refresh()
-        render()
-      end } },
-      max = 100,
-    })
-  end, { group = "main", icon = "list", desc = "Paste and save shopping lists anywhere; buy them at the auction house." })
-end
 
 ns.shopping = SH
 
@@ -863,12 +797,11 @@ function ns.shoppingRefresh() render() end
 local prevSlash, prevHelp = ns.slash, ns.help
 function ns.slash(msg)
   if msg == "import" then
-    if _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() then SH.openImport()
-    elseif ns.hub then ns.hub.open("shopping") end
+    SH.openImport()
     return true
   end
   if msg == "shop" or msg == "shopping" or msg == "lists" then
-    if _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() then openShopping() elseif ns.hub then ns.hub.open("shopping") end
+    openShopping()
     return true
   end
   local listName = msg:match("^run%s+(.+)$")
@@ -888,12 +821,12 @@ function ns.slash(msg)
     for i, l in ipairs(lists()) do if i <= 5 then names[#names + 1] = plain(l.name:lower()) end end
     ns.say(("no list called \"%s\". %s"):format(plain(listName), #names > 0
       and ("Your lists: " .. table.concat(names, ", ") .. ". For example /eah run " .. names[1] .. ".")
-      or "Make one in the auction house's Shopping tab with New."))
+      or "Make one in Shopping lists with New (/eah shop)."))
     return true
   end
   return prevSlash and prevSlash(msg) or false
 end
 function ns.help()
   if prevHelp then prevHelp() end
-  print("  /eah shop  open the Shopping tab;  /eah run <list>  run a shopping list")
+  print("  /eah shop  open Shopping lists;  /eah run <list>  run a shopping list")
 end

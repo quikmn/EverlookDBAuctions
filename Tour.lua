@@ -1,9 +1,10 @@
 -- EverlookDB Auctions: a short tour of the auction house, once. The first time you open the auction house with the
 -- addon (and once for everyone who had it before the tour came), a small card points at three things in turn:
---   1  Quick sell     the tab: sell anything from your bags, priced just under the cheapest auction
+--   1  Quick sell     its place in the menu (the main window sits inside the auction house): sell anything from
+--                     your bags, priced just under the cheapest auction
 --   2  Your prices    the bar along the bottom: how old the prices are; they update by themselves
 --   3  Deals          the bar's "4 deals" (or where it shows up when there are any)
--- Each step lights the real control and sits beside it (under the auction house, never over it), with Next and
+-- Each step lights the real control and sits beside it (under the auction house; Quick sell's beside the menu), with Next and
 -- Skip tour; Escape closes it. It never takes clicks from the auction house, never takes the keyboard from a text box
 -- and never moves or closes anything. Once it has shown, it stays away for good; the General page's "Show the
 -- auction house tour again" and /eah tour bring it back.
@@ -34,7 +35,7 @@ function Tour.reset(d)
   if type(d) == "table" then d.tourSeen = nil end
 end
 
--- The steps for what is on screen: has = { sell = the Quick sell tab is there, bar = the price bar is there,
+-- The steps for what is on screen: has = { sell = Quick sell is in the menu, bar = the price bar is there,
 -- deals = the bar's "4 deals" text when it shows, else nil }. Each { id, title, text, target = "sell" | "bar" |
 -- "deals" }. A step whose control isn't there is left out.
 function Tour.steps(has)
@@ -42,7 +43,7 @@ function Tour.steps(has)
   local out = {}
   if has.sell then
     out[#out + 1] = { id = "sell", target = "sell", title = "Quick sell",
-      text = "Sell anything from your bags. Pick an item and its price is set just under the cheapest auction. Then one click on Post." }
+      text = "Sell anything from your bags, here in the menu. Pick an item and its price is set just under the cheapest auction. Then one click on Post." }
   end
   if has.bar then
     out[#out + 1] = { id = "prices", target = "bar", title = "Your prices",
@@ -64,16 +65,23 @@ end
 local card, glow
 Tour.steps_, Tour.at = nil, 0
 
+-- Quick sell in the menu of the main window, while it sits inside the auction house (AHDock.lua).
+local function sellButton()
+  local D, a = ns.ahDock, ns.app
+  if not (D and D.isDocked() and a and a.window and a.window.navButtons) then return nil end
+  return a.window.navButtons.quicksell
+end
+
 local function targetOf(step)
   local bar = rawget(_G, "EverlookAuctionsBar")
-  if step.target == "sell" then return rawget(_G, "EverlookAuctionsSellingTab") end
+  if step.target == "sell" then return sellButton() end
   if step.target == "deals" then return bar and bar.deals end
   return bar
 end
 
 -- What is on screen now, for Tour.steps.
 function Tour.has()
-  local tab = rawget(_G, "EverlookAuctionsSellingTab")
+  local tab = sellButton()
   local bar = rawget(_G, "EverlookAuctionsBar")
   local deals = bar and bar.deals
   return {
@@ -184,10 +192,12 @@ local function place(step)
   card:ClearAllPoints()
   card.arrow:ClearAllPoints()
   if step.target == "sell" then
-    -- under the tab (the tabs are the lowest thing of the auction house)
-    card:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -14)
-    card.arrow:SetPoint("BOTTOM", card, "TOPLEFT", 30, 1)
+    -- beside the menu's Quick sell, the arrow pointing left at it
+    card:SetPoint("TOPLEFT", target, "TOPRIGHT", 18, 12)
+    card.arrow:SetPoint("RIGHT", card, "TOPLEFT", -1, -24)
+    if card.arrow.SetRotation then card.arrow:SetRotation(-math.pi / 2) end
   else
+    if card.arrow.SetRotation then card.arrow:SetRotation(math.pi) end
     -- under the auction house, right-aligned with the bar, clear of the tabs below it
     card:SetPoint("TOPRIGHT", ah, "BOTTOMRIGHT", 0, -44)
     card.arrow:SetPoint("BOTTOM", card, "TOPRIGHT", step.target == "deals" and -60 or -140, 1)

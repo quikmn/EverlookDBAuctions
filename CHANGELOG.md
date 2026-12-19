@@ -1,5 +1,15 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- The auction house and the main window are one now. At the auction house, the /eah window sits right inside it, with the same menu on the left: Buy, Sell, Quick sell and My auctions, then Deals, Shopping lists, Crafting profit, Level a profession, Gear upgrades, Raid kit, Quest items and the rest. Pick anything and it opens in place, no extra tabs along the bottom.
+- Blizzard's Buy, Sell and Auctions are still there: pick them in the menu or use Blizzard's own tabs.
+- The auction house opens on the page you used there last (or Buy, or Quick sell: your choice in General settings).
+- Away from the auction house, Buy, Sell, Quick sell and My auctions stay in the menu and say "Open the auction house to use this".
+- Level a profession has a Buy materials button: it buys what your crafting queue still needs, checking the prices first, just like Crafting profit.
+- Raid kit has a Buy this kit button at the auction house. Gear upgrades buys the upgrades one by one there too.
+- Prefer Blizzard's auction house as it comes? Turn off "Show this window inside the auction house" in General settings.
+
 ## v0.53.0 (2026-12-19)
 
 - Check prices answers with a clear table. For each queued recipe it shows what the materials cost now, what it sells for, the profit and a coloured verdict: Good, Thin or Not worth it. Short notes underneath say what changed, and a total covers several recipes. It also says what learning a recipe you don't know yet costs, and after how many crafts that pays back.

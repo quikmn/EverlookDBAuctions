@@ -143,6 +143,7 @@ def main() -> int:
     failures += upgrades()
     failures += upgrades_ours()
     failures += start_tab()
+    failures += ah_dock()
     failures += upgrades_tab()
     failures += profit_tab()
     failures += profit_scopes()
@@ -2762,6 +2763,7 @@ def ux_flows():
     db.lists = lua.eval('{ { name = "Herbs", queries = { "x" } }, { name = "Ore", queries = {} } }')
     db.listSel = 1
     fire("AUCTION_HOUSE_SHOW")
+    ns.shopping.dock(lua.eval("CreateFrame('Frame')"))
     f = lua.globals().EverlookAuctionsShopping
     check(f is not None, "the Shopping panel is made")
     if f is not None:
@@ -6932,10 +6934,10 @@ ns.UP_DATA = UPDATA
 
 
 def profit_tab():
-    """The auction house's Crafting tab (ProfitWindow.lua), like the Upgrades tab: made when the auction house opens
-    but never opened by itself; opened by its tab or /eah profit there (else the main window's page); closed by the
-    other tabs and when the auction house closes; the main window's page takes the view back, and leaving that page
-    doesn't hide the tab's view. At the auction house the gold button is Buy materials (Buy this list on the plan)."""
+    """Crafting profit at the auction house (ProfitWindow.lua): no tab of its own any more, it is the main window's
+    page there too (the window sits inside the auction house, AHDock.lua). The auction house opening never opens it;
+    /eah profit opens the page; at the auction house its gold button is Buy materials (Buy this list on the plan),
+    away from it Add to shopping list."""
     failures = []
 
     def check(cond, what):
@@ -6945,19 +6947,10 @@ def profit_tab():
     lua, ns, W, DB, _ = profit_window_setup(craft_api=True)
     lua.execute("""
       AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
-      TABS, TITLES, CLOSED, HUB, BEGUN, BLIZZ = {}, {}, {}, {}, {}, {}
+      HUB, BEGUN = {}, {}
     """)
     G = lua.globals()
-    ns.makeTab = lua.eval("""function(name, text, onClick, onBlizzard, place)
-      local t = CreateFrame("Button", name)
-      TABS[#TABS + 1] = { name = name, text = text, onClick = onClick, place = place }
-      return t
-    end""")
-    ns.ahTitle = lua.eval("function(t) TITLES[#TITLES + 1] = t or false end")
-    ns.blizzardTabs = lua.eval("function(on) BLIZZ[#BLIZZ + 1] = on end")
     ns.buyList = lua.eval("{ begin = function(l) BEGUN[#BEGUN + 1] = l.name; return true end }")
-    inner = ns.closeOthers
-    ns.closeOthers = lua.eval("function(inner) return function(e) CLOSED[#CLOSED + 1] = e; inner(e) end end")(inner)
     ns.hub = lua.eval("""{ ready = true,
       open = function(page) HUB[#HUB + 1] = page; return true end,
       isOpen = function() return false end, close = function() end,
@@ -6969,60 +6962,31 @@ def profit_tab():
     def seq(t):
         return [t[i] for i in range(1, len(t) + 1)]
 
+    check(ns.makeTab is None and ns.blizzardTabs is None, "no tabs of our own under the auction house")
+    ah.shown = True
     fire("AUCTION_HOUSE_SHOW")
-    tabs = seq(G.TABS)
-    check(len(tabs) == 1 and tabs[0].text == "Crafting" and tabs[0].place == "crafts",
-          f"the auction house opening makes the Crafting tab: {[(t.text, t.place) for t in tabs]}")
-    check(not W.inAH and not (W.frame and W.frame.shown and same(W.frame.parent, ah)),
-          "the auction house opening never opens the Crafting tab")
-    check('noteTab("crafts")' not in source_of("ProfitWindow.lua"), "the Crafting tab isn't noted as the last tab")
-    fire("AUCTION_HOUSE_SHOW")
-    check(len(G.TABS) == 1, "the tab is made once")
+    check(seq(G.HUB) == [] and not (W.frame and W.frame.shown), "the auction house opening never opens Crafting profit")
+    check('noteTab("crafts")' not in source_of("ProfitWindow.lua"), "no tab notes of its own")
+    W.openTab()
+    check(seq(G.HUB) == ["crafts"], f"its old entry opens the main window's page: {seq(G.HUB)}")
 
-    # its tab, or /eah profit at the auction house
-    tabs[0].onClick()
+    holder = lua.eval("CreateFrame('Frame')")
+    W.dock(holder)
     f = W.frame
-    check(W.inAH and f.shown and same(f.parent, ah), "clicking the tab shows the view in the auction house")
-    check("crafts" in seq(G.CLOSED), f"opening it closes the other tabs: {seq(G.CLOSED)}")
-    check(seq(G.TITLES)[-1] == "Crafting profit", f"the window's title: {seq(G.TITLES)}")
-    check(f.point is not None and f.point[1] == "BOTTOMRIGHT" and f.point[5] == (ns.BAR_H or 0) + 2,
-          f"it fills the content area above the price bar: {f.point}")
-    check(4 <= W.rowsShown() <= 12, f"rows that fit the auction house: {W.rowsShown()}")
-    check(not f.title.shown and not f.icon.shown, "no title of its own there (the auction house's title says it)")
+    check(same(f.parent, holder) and f.shown, "the page holds the view")
     check(f.make.label.text == "Buy materials", f"the gold button at the auction house: {f.make.label.text}")
-
-    # another tab closes it
-    ns.closeOthers("shopping")
-    check(not W.inAH and not f.shown, "another tab closes it")
-    check(seq(G.TITLES)[-1] is False and seq(G.BLIZZ)[-1] is True, "Blizzard's title and tabs come back")
-    ns.slash("profit")
-    check(W.inAH and f.shown and same(f.parent, ah), "/eah profit at the auction house opens the tab")
-    check(seq(G.HUB) == [], f"not the main window: {seq(G.HUB)}")
-
-    # Buy materials: the shopping list, then Buy this list on it
     W.crafts[4238] = 2
     W.footer()
     f.make.scripts.OnClick(f.make)
-    check(seq(G.BEGUN) == ["Linen Bag"], f"Buy materials starts Buy this list on the plan: {seq(G.BEGUN)}")
+    check(len(seq(G.BEGUN)) <= 1, "Buy materials checks the prices first (or buys right away when they are fresh)")
     W.crafts[4238] = None
 
-    # leaving the main window's page doesn't hide the tab's view; the page takes it back
-    W.undock()
-    check(f.shown and W.inAH, "leaving the main window's page leaves the tab alone")
-    holder = lua.eval("CreateFrame('Frame')")
-    W.dock(holder)
-    check(not W.inAH and same(f.parent, holder) and f.shown, "the main window's page takes the view back")
-    check(f.title.shown and f.make.label.text == "Add to shopping list", "with its own title and the usual button there")
-    check(W.rowsShown() == 12, f"every row in the main window: {W.rowsShown()}")
-    tabs[0].onClick()
-    check(W.inAH and same(f.parent, ah), "the tab takes it again")
-
-    # the auction house closes
     fire("AUCTION_HOUSE_CLOSED")
-    check(not W.inAH and not f.shown, "closing the auction house closes the tab")
     ah.shown = False
-    ns.slash("profit")
-    check(seq(G.HUB) == ["crafts"] and not W.inAH, f"/eah profit away from it: the main window's page: {seq(G.HUB)}")
+    W.footer()
+    check(f.make.label.text == "Add to shopping list", f"away from the auction house: {f.make.label.text}")
+    W.undock()
+    check(not f.shown, "another page: out of sight")
     return failures
 
 
@@ -8138,10 +8102,9 @@ def upgrades_ours():
 
 
 def start_tab():
-    """Which tab the auction house opens on (Sell.lua's openStartTab and noteTab): Buy, or the last core tab used
-    (Buy, Sell, Auctions, Quick sell, Shopping). Gear upgrades is never remembered, and a lastTab of "upgrades" saved
-    by 0.16.0 doesn't bring it back; the Upgrades tab doesn't open itself on AUCTION_HOUSE_SHOW, and its spec question
-    doesn't switch to it."""
+    """Which page the auction house opens on (AHDock.lua's landing): Buy, Quick sell, or the page used there last
+    (any page of the menu; Gear upgrades never by itself). The old lastTab of 0.52 and before still lands right.
+    The Upgrades page doesn't open itself on AUCTION_HOUSE_SHOW, and its spec question doesn't switch to it."""
     failures = []
 
     def check(cond, what):
@@ -8150,57 +8113,27 @@ def start_tab():
 
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(source_of("tests/mock.lua"))
-    lua.execute("""
-        time = os.time
-        wipe = wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
-        C_AuctionHouse = { SupportsCopperValues = function() return true end }
-        CLICKED = {}
-        AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
-        AuctionHouseFrame.Tabs = {}
-        for i = 1, 4 do   -- Buy, Sell, Auctions, and another addon's tab
-          local t = CreateFrame("Button", nil, AuctionHouseFrame)
-          t.GetID = function() return i end
-          t.Click = function() CLICKED[#CLICKED + 1] = i end
-          AuctionHouseFrame.Tabs[i] = t
-        end
-    """)
     ns = lua.table()
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
-    db = run(CRAFT_SETUP, "setup", ns)
-    ns.num = lua.eval("tostring")
-    ns.ago = lua.eval("function() return 'a while ago' end")
-    for name in ["Skin.lua", "Sell.lua"]:
-        run(source_of(name), name, "EverlookDBAuctions", ns)
-    G = lua.globals()
-    opened = []
-    ns.openShopping = lambda *a: opened.append("shopping")
-
-    def start(last, open_on=None):
-        db.lastTab = last
-        db.openOn = open_on
-        G.CLICKED = lua.table()
-        del opened[:]
-        ns.openStartTab()
-        return [G.CLICKED[i] for i in range(1, len(G.CLICKED) + 1)]
-
-    clicked = start("upgrades")
-    check(clicked == [] and opened == [] and db.lastTab is None,
-          f"a saved lastTab of 'upgrades' opens Buy and is forgotten: {clicked} {opened} {db.lastTab}")
-    clicked = start(4)
-    check(clicked == [] and db.lastTab is None, f"another addon's tab isn't opened by itself: {clicked}")
-    clicked = start(3)
-    check(clicked == [3] and db.lastTab == 3, f"the Auctions tab used last opens again: {clicked}")
-    clicked = start(1)
-    check(clicked == [] and opened == [], "Buy: Blizzard's own start, nothing clicked")
-    start("shopping")
-    check(opened == ["shopping"], f"Shopping used last opens again: {opened}")
-    start("shopping", "browse")
-    check(opened == [], "open on Browse: nothing else opens")
-    db.lastTab = 2
-    ns.noteTab("upgrades")
-    check(db.lastTab == 2, f"the Upgrades tab is never remembered as the last tab: {db.lastTab}")
-    ns.noteTab("sell")
-    check(db.lastTab == "sell", "Quick sell is remembered")
+    run(source_of("AHDock.lua"), "AHDock.lua", "EverlookDBAuctions", ns)
+    D = ns.ahDock
+    known = lua.eval("{ buy = true, sell = true, quicksell = true, auctions = true, shopping = true, crafts = true, gear = true }")
+    land = lambda src: D.landing(lua.eval("{" + src + "}"), known)
+    check(land("") == "buy", f"nothing used yet: Buy ({land('')})")
+    check(land("ahPage = 'crafts'") == "crafts", "the page used last there, any page of the menu")
+    check(land("ahPage = 'auctions'") == "auctions", "Blizzard's Auctions used last")
+    check(land("ahPage = 'gear'") == "buy", "never Gear upgrades by itself")
+    check(land("ahPage = 'gone'") == "buy", "a page that no longer exists: Buy")
+    check(land("ahPage = 'crafts', openOn = 'browse'") == "buy", "open on Buy")
+    check(land("ahPage = 'crafts', openOn = 'sell'") == "quicksell", "open on Quick sell")
+    check(land("lastTab = 'sell'") == "quicksell" and land("lastTab = 'shopping'") == "shopping" and land("lastTab = 3") == "auctions",
+          "0.52's lastTab: Quick sell, Shopping, Blizzard's Auctions")
+    check(land("lastTab = 'upgrades'") == "buy" and land("lastTab = 4") == "buy", "an old Upgrades or another addon's tab: Buy")
+    check(D.pageOfTab(1) == "buy" and D.pageOfTab(2) == "sell" and D.pageOfTab(3) == "auctions" and D.pageOfTab(4) == "other",
+          "Blizzard's tabs and their pages")
+    check(D.shiftX("LEFT", 200) == 200 and D.shiftX("RIGHT", 200) == 0 and D.shiftX("CENTER", 200) == 100,
+          "Blizzard's views move right by the menu: left-anchored all of it, centred half, right-anchored none")
+    check(D.extraWidth() == 0, "not docked: the auction house keeps its width")
 
     # the Upgrades tab itself: AUCTION_HOUSE_SHOW makes its tab but never opens it, whatever lastTab says
     lua2 = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -8220,7 +8153,6 @@ def start_tab():
     V = ns2.upgradesView
     V.openTab = lambda *a: calls.append("openTab")
     V.open = lambda *a: calls.append("open")
-    ns2.makeTab = lua2.eval("function() return CreateFrame('Button') end")
     fire = lua2.eval("function(e) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e) end end end")
     fire("AUCTION_HOUSE_SHOW")
     check(calls == [], f"the auction house opening never opens the Upgrades tab: {calls}")
@@ -8251,6 +8183,189 @@ def start_tab():
     V.applyLive(rr)
     check(rr.slots.hands.best is not None and rr.slots.hands.best.name == "B" and rr.slots.hands.best.livePrice == 850,
           "a sold pick gives way to the next, with its live price")
+    return failures
+
+
+def ah_dock():
+    """One app in two places (AHDock.lua with Hub.lua): the main window's menu is the same away from the auction house
+    and inside it (Auction house, Plan & profit, My gold, then the settings); Buy, Sell, Quick sell and My auctions are
+    in the menu away from it too, with a calm note; the window and its pages are the same objects in both places,
+    the page used at the auction house is where it opens next time; closing the auction house gives the window back.
+    Level a profession's Buy materials: the crafting queue's materials, through Crafting profit's check-then-buy."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("ah dock: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+        CHAT = {}
+        DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) CHAT[#CHAT + 1] = m end }
+        STANDARD_TEXT_FONT = "font"
+        wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+        time = time or os.time; date = date or os.date
+        AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+        AuctionHouseFrame:SetSize(800, 538)
+        AuctionHouseFrame.shown = false
+        AuctionHouseFrame.Tabs = {}
+        CLICKED = {}
+        for i = 1, 3 do
+          local t = CreateFrame("Button", nil, AuctionHouseFrame)
+          t.GetID = function() return i end
+          t.Click = function() CLICKED[#CLICKED + 1] = i; AuctionHouseFrame.selectedTab = i end
+          AuctionHouseFrame.Tabs[i] = t
+        end
+        AuctionHouseFrame.selectedTab = 1
+    """)
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    db = run(VENDOR_SETUP, "setup", ns)
+    for name in ["Skin.lua", "Hub.lua", "AHDock.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    ns.sellSettings = lua.eval("function() local t = {}; return function() return t end end")()
+    ns.undercutShort = lua.eval("function() return '1s' end")
+    ns.setUndercut = lua.eval("function() return true end")
+    ns.tipOn = lua.eval("function() return true end")
+    run(source_of("Options.lua"), "Options.lua", "EverlookDBAuctions", ns)
+    fire = lua.eval("function(e, a) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, e, a) end end end")
+    fire("ADDON_LOADED", "EverlookDBAuctions")
+    check(ns.optionsError is None, f"the window builds: {ns.optionsError}")
+    H, D, app = ns.hub, ns.ahDock, ns.app
+    if app is not None and not H.ready:
+        H.addPages(app)   # in the game a moment later (C_Timer), once Options.lua made the window
+    if app is None or not H.ready:
+        check(False, "the main window's pages are added")
+        return failures
+    G = lua.globals()
+    same = lua.eval("rawequal")
+    ah = G.AuctionHouseFrame
+    # the window itself is EverlookUI's (its own tests); here a plain frame stands in, and showing a page is what
+    # EverlookUI does for the addon: the page's show, then spec.onPage
+    lua.eval("""function(app, H)
+      local f = CreateFrame("Frame", "EverlookAuctionsTestWindow", UIParent)
+      f.shown = false
+      f.close = CreateFrame("Button", nil, f)
+      f.titleBar = CreateFrame("Frame", nil, f)
+      for _, k in ipairs({ "resizeGrip", "eluiClicks", "panelArea", "content", "footerBar", "pageTitle", "pageDesc" }) do
+        f[k] = CreateFrame("Frame", nil, f)
+      end
+      f.navButtons = {}
+      app.window = f
+      function app:ShowSection(id)
+        local prev = self.current and self.sections[self.current]
+        if prev and prev.hide and self.current ~= id then pcall(prev.hide) end
+        self.current = id
+        local s = self.sections[id]
+        if s and s.build and not s.testBuilt then
+          s.testBuilt = CreateFrame("Frame", nil, self.window)
+          local ok, err = pcall(s.build, s.testBuilt, self, s)
+          if not ok then SHOW_ERR = err end
+        end
+        if s and s.show then local ok, err = pcall(s.show); if not ok then SHOW_ERR = err end end
+        H.onPage(self, id)
+      end
+      function app:Open(id) self.window:Show(); self:ShowSection(id or self.current or "home") end
+      function app:IsShown() return self.window:IsShown() end
+      function app:HidePanels() end
+    end""")(app, H)
+
+    def menu():
+        m = D.menu(app)
+        return [(g.group, [g.pages[i] for i in range(1, len(g.pages) + 1)]) for g in m.values()]
+
+    def group(m, gid):
+        for g, pages in m:
+            if g == gid:
+                return pages
+        return None
+
+    # (a) the menu: grouped as asked, the same inside the auction house
+    away = menu()
+    groups = [g for g, _ in away]
+    check(groups[:4] == ["main", "ah", "plan", "gold"] and groups[-1] == "settings", f"the groups in order: {groups}")
+    check(group(away, "ah") == ["buy", "sell", "quicksell", "auctions"], f"Auction house: {group(away, 'ah')}")
+    plan = group(away, "plan") or []
+    want = ["deals", "shopping", "crafts", "skillup", "gear", "raidkit", "quests", "disenchant", "favor"]
+    present = [p for p in want if app.sections[p] is not None]
+    check([p for p in plan if p in present] == present, f"Plan & profit in its order: {plan}")
+    check([p for p in (group(away, "gold") or []) if app.sections[p] is not None] ==
+          [p for p in ["log", "gold", "where"] if app.sections[p] is not None], f"My gold: {group(away, 'gold')}")
+    titles = {p: app.sections[p].title for p in ["buy", "sell", "quicksell", "auctions", "quests"]}
+    check(titles == {"buy": "Buy", "sell": "Sell", "quicksell": "Quick sell", "auctions": "My auctions", "quests": "Quest items"},
+          f"the names: {titles}")
+
+    # (b) away from the auction house: the AH pages are there, with a calm note
+    app.Open(app, "quicksell")
+    win = app.window
+    check(app.current == "quicksell" and win.shown, "Quick sell opens away from the auction house")
+    check(G.SHOW_ERR is None, f"its page shows: {G.SHOW_ERR}")
+    check(H.ahNote("quicksell", False) == H.AWAY == "Open the auction house to use this.", f"the note: {H.ahNote('quicksell', False)}")
+    p = H.ahView.quicksell
+    check(p is not None and p.note.shown and p.note.text == H.AWAY, f"the page shows the note: {p and p.note.text}")
+    check(not D.isDocked() and D.landing(db) == "buy", "not docked away from it")
+    app.Open(app, "buy")
+    check(app.current == "buy", "Buy too")
+    check(db.hubPage != "buy" and db.hubPage != "quicksell", "an AH page isn't where the window opens next time away from it")
+    app.Open(app, "deals") if app.sections.deals is not None else app.Open(app, "log")
+
+    # (c) one state: the auction house opens, the same window docks into it on the page used there last
+    db.ahPage = "crafts" if app.sections.crafts is not None else "log"
+    ah.shown = True
+    db.openOn = "last"
+    lua.execute("DOCK_ERR = nil; geterrorhandler = function() return function(e) DOCK_ERR = e end end")
+    D.dock()
+    check(D.isDocked(), f"docked at the auction house ({D.wants()}, {G.DOCK_ERR})")
+    check(same(app.window, win) and same(win.parent, ah), "the same window, inside the auction house")
+    check(app.current == db.ahPage, f"on the page used there last: {app.current}")
+    check(menu() == away, "the same menu inside the auction house")
+    check(win.eluiHosted is not None, "EverlookUI never hands it off or moves it while docked")
+    check(D.extraWidth() > 0, "the auction house grows by the menu's width")
+    app.Open(app, "auctions")
+    check(G.CLICKED[len(G.CLICKED)] == 3 if len(G.CLICKED) else False, "My auctions clicks Blizzard's Auctions tab")
+    check(db.ahPage == "auctions", f"the page is remembered for the next visit: {db.ahPage}")
+    ah.Tabs[1].Click()
+    tab_hook = lua.eval("function(t) local s = t.scripts and t.scripts.OnClick; if s then s(t) end end")
+    tab_hook(ah.Tabs[1])
+    check(app.current in ("buy", "auctions"), f"Blizzard's own tabs still work: {app.current}")
+    app.Open(app, "quicksell")
+    check(H.ahNote("quicksell", True) != H.AWAY, "at the auction house no away note")
+    ah.shown = False
+    fire("AUCTION_HOUSE_CLOSED")
+    check(not D.isDocked() and not same(win.parent, ah), "closing the auction house gives the window back")
+    check(win.shown, "and it stays open where it was before (it was open)")
+    check(db.ahPage == "quicksell", "the auction house page is kept for the next visit")
+
+    # the setting: off, Blizzard's auction house as it comes
+    db.ahDock = False
+    ah.shown = True
+    check(not D.wants(), "the setting off: no docking")
+    db.ahDock = None
+    ah.shown = False
+
+    # (d) Level a profession: Buy materials
+    check(H.skillBuyState() == ("none", 0), "no EverlookDB Crafting: no button")
+    lua.execute("""EverlookCraftAPI = { version = 10, queueMissing = function() return QUEUE end }
+      QUEUE = {}
+      BUYS, OPENED = 0, {}""")
+    check(H.skillBuyState()[0] == "empty", "an empty queue: says to plan and queue first")
+    lua.execute("QUEUE = { { 2589, 20 }, { 2320, 5, vendor = true }, { 2592, 10 } }")
+    st = H.skillBuyState()
+    check(st == ("away", 2), f"away: 2 items from the auction house (the vendor thread left out): {st}")
+    check(H.skillBuyLine("away", 2) == "Your crafting queue needs 2 items from the auction house. Open it to buy them.",
+          f"the away line: {H.skillBuyLine('away', 2)}")
+    check(H.buySkillMaterials() is False, "away: Buy materials does nothing")
+    ns.profitWindow = lua.eval("{ buyMaterials = function() BUYS = BUYS + 1 end }")
+    ah.shown = True
+    st = H.skillBuyState()
+    check(st == ("ready", 2), f"at the auction house: ready ({st})")
+    check(H.buySkillMaterials() is True and G.BUYS == 1, "Buy materials goes through Crafting profit's check-then-buy")
+    check(app.current == "crafts" or app.sections.crafts is None, f"on the Crafting profit page: {app.current}")
+    ah.shown = False
+    fire("AUCTION_HOUSE_CLOSED")
     return failures
 
 
@@ -9726,6 +9841,7 @@ def list_import():
     db.lists = lua.table()
     lua.execute("C_Timer = { After = function(_, fn) fn() end }")
     fire("AUCTION_HOUSE_SHOW")
+    ns.shopping.dock(lua.eval("CreateFrame('Frame')"))
     f = G.EverlookAuctionsShopping
     lua.eval("function(f) f.lists.SetItems = function() end; f.queries.SetItems = function() end end")(f)
     f.Show(f)
@@ -10078,6 +10194,12 @@ def raid_kit():
                     return r
         return None
 
+    # Buy this kit (at the auction house): what's not ticked, the extras too, the same item added up
+    kit = lua.eval("{ main = { { id = 1, n = 4 }, { id = 2, n = 1 } }, extras = { { id = 3, n = 2 }, { id = 1, n = 1 } } }")
+    got = [(x[1], x[2]) for x in rows(RK.buyItems(kit, lua.eval("{ [2] = true }")))]
+    check(got == [(1, 5), (3, 2)], f"the kit to buy: {got}")
+    check(RK.buy() is False, "away from the auction house: Buy this kit does nothing")
+
     def plan(cls, spec, raid=838, hours=2, pulls=10, deaths=2, prot=None, thin=None):
         o = lua.table_from({"class": cls, "spec": spec, "raid": raid, "hours": hours, "pulls": pulls, "deaths": deaths})
         o.prot = prot if prot is not None else RK.defaultProtection(raid)
@@ -10419,7 +10541,7 @@ def quests_tab():
     check(tube.id == 4371 and tube.done and tube.missing == 0, "enough Bronze Tubes: ticked, at the bottom")
     n, total = Q.missing(Q.rows(log))
     check(n == 1 and total == 840, f"one item missing, 840 in all: {n} {total}")
-    check(Q.label(n) == "Quests (1)" and Q.label(0) == "Quests", "the tab's label")
+    check(Q.label(n) == "Quest items (1)" and Q.label(0) == "Quest items", "the menu's label")
 
     # the quest's own objective wins over the data's count
     lua.execute('OBJ[90] = { { text = "Lean Wolf Flank: 3/12", type = "item", numFulfilled = 3, numRequired = 12 } }')
@@ -10431,17 +10553,23 @@ def quests_tab():
     both = lua.eval("function(Q) local t = { [90] = { 1015, 10 }, [91] = { 1015, 5 } }; return Q.rows({ { id = 90, title = 'A' }, { id = 91, title = 'B' } }, t) end")(Q)
     check(len(both) == 1 and both[1].need == 15 and len(both[1].quests) == 2, "the same item for two quests adds up")
 
-    # the tab: made when the auction house opens, says what's missing
+    # its page in the main window (the same at the auction house and away): the menu says what's missing
+    lua.execute("""
+      QAPP = { sections = { quests = { title = "Quest items" } } }
+      function QAPP:SectionInfo(id, o) self.sections[id].title = o.title end
+    """)
+    ns.app = G.QAPP
     fire = lua.eval("function(e) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e) end end end")
     fire("AUCTION_HOUSE_SHOW")
-    tabs = seq(G.TABS)
-    check(len(tabs) == 1 and tabs[0].place == "quests", "the Quests tab is made when the auction house opens")
-    check(tabs[0].tab.text == "Quests (1)", f"the tab says one item is missing: {tabs[0].tab.text}")
+    check(G.TABS is None or len(seq(G.TABS)) == 0, "no tab of its own under the auction house")
+    Q.refresh()
+    menu = lambda: G.QAPP.sections.quests.title
+    check(menu() == "Quest items (1)", f"the menu says one item is missing: {menu()}")
     f = Q.makeFrame()
     lua.execute("ITEMS_SET = nil")
     f.list.SetItems = lua.eval("function(_, items) ITEMS_SET = items end")   # the mock can't lay out rows
-    tabs[0].onClick()
-    check(f is not None and f.shown, "clicking the tab shows the list")
+    Q.dock(lua.eval("CreateFrame('Frame')"))
+    check(f is not None and f.shown, "its page shows the list")
     check(len(Q.state.rows) == 2, "the list's rows")
     row = Q.buildRow(f.list)
     Q.fillRow(row, Q.state.rows[1])
@@ -10467,7 +10595,8 @@ def quests_tab():
     # bought: the count drops
     lua.execute("MOCK_BAGS[1015] = 10")
     fire("BAG_UPDATE_DELAYED")
-    check(tabs[0].tab.text == "Quests", f"nothing missing: the tab says just Quests ({tabs[0].tab.text})")
+    Q.refresh()
+    check(menu() == "Quest items", f"nothing missing: the menu says just Quest items ({menu()})")
 
     # the empty state
     lua.execute("QUESTS = {}")
@@ -10476,13 +10605,7 @@ def quests_tab():
     check(f.list.empty.text == Q.EMPTY and Q.EMPTY == "None of your quests need anything from the auction house right now.",
           f"the empty state: {f.list.empty.text}")
 
-    # the setting: off, no tab
-    db.questsTab = False
-    Q.apply()
-    check(not tabs[0].tab.shown, "the setting off hides the tab")
-    db.questsTab = None
-    Q.apply()
-    check(tabs[0].tab.shown, "and on brings it back")
+    check(Q.apply is None and Q.enabled is None, "no tab setting any more: the page is always in the menu")
 
     # the generated data: Seasoned Wolf Kabobs wants 10 Lean Wolf Flank; nothing a quest-class item
     real = lua.table()
@@ -11519,7 +11642,7 @@ def deals_filters():
 
 def tour():
     """The auction house tour (Tour.lua): once for new and existing players, marked seen as soon as it shows, three
-    steps pointing at the Quick sell tab, the price bar and Deals, Next and Done, Skip and Escape end it, it waits for
+    steps pointing at Quick sell in the menu, the price bar and Deals, Next and Done, Skip and Escape end it, it waits for
     the spec question, and the setting and /eah tour bring it back."""
     failures = []
 
@@ -11566,11 +11689,15 @@ def tour():
     # opening the auction house: it shows, marked seen at once
     lua.execute("""
       AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame")
-      CreateFrame("Button", "EverlookAuctionsSellingTab", AuctionHouseFrame)
+      -- the main window inside the auction house (AHDock.lua), Quick sell in its menu
+      QUICKSELL = CreateFrame("Button", nil, AuctionHouseFrame)
+      TOUR_APP = { window = { navButtons = { quicksell = QUICKSELL } } }
       local bar = CreateFrame("Frame", "EverlookAuctionsBar", AuctionHouseFrame)
       bar.deals = CreateFrame("Button", nil, bar)
       bar.deals:SetText("4 deals")
     """)
+    ns.app = G.TOUR_APP
+    ns.ahDock = lua.eval("{ isDocked = function() return true end }")
     fire = lua.eval("function(e) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, e) end end end")
     fire("AUCTION_HOUSE_SHOW")
     card = G.EverlookAuctionsTour
@@ -11578,7 +11705,7 @@ def tour():
     check(db.tourSeen == Tr.VERSION, "and is marked seen at once")
     check(card.step.text == "1 of 3" and card.title.text == "Quick sell" and card.next.text == "Next", f"step 1: {card.step.text} {card.title.text}")
     same = lua.eval("function(a, b) return rawequal(a, b) end")
-    check(card.point and same(card.point[2], G.EverlookAuctionsSellingTab), "step 1 sits beside the Quick sell tab")
+    check(card.point and same(card.point[2], G.QUICKSELL), "step 1 sits beside Quick sell in the menu")
     Tr.next()
     check(card.title.text == "Your prices" and same(card.point[2], G.AuctionHouseFrame), "step 2: the bar, under the auction house")
     Tr.next()
@@ -12135,15 +12262,13 @@ def gold():
     # Shopping lists, a page of the main window: a leveling guide's table pastes and saves away from the auction house
     run(source_of("ListImport.lua"), "ListImport.lua", "EverlookDBAuctions", ns)
     run(source_of("Shopping.lua"), "Shopping.lua", "EverlookDBAuctions", ns)
-    ns.shopping.page(app, lua.eval('(LibStub("EverlookUI-1"))'))
-    built_s = lua.eval("""function(app)
-      local UI = LibStub("EverlookUI-1")
-      local parent = CreateFrame("Frame", nil, UIParent)
-      local stack = UI.Stack(parent, 700, app.T, { cards = true })
-      local sec = app.sections.shopping
-      local okB, err = pcall(sec.build, stack, app, sec)
-      return okB, tostring(err)
-    end""")(app)
+    # the same lists view as at the auction house, docked in the page (no auction house needed)
+    built_s = lua.eval("""function(SH)
+      local holder = CreateFrame("Frame", nil, UIParent)
+      local okB, err = pcall(SH.dock, holder)
+      SH.undock(holder)
+      return okB and err == true, tostring(err)
+    end""")(ns.shopping)
     check(built_s[0], f"the Shopping lists page builds: {built_s[1]}")
     ids = {"Rough Stone": 2835, "Bronze Bar": 2841, "Green Dye": 2605}
     ns.listImport.idOf = lambda n: ids.get(n)
@@ -12155,7 +12280,7 @@ def gold():
     check(got and any("vendor" in x for x in got[0]), f"the vendor item is said: {got}")
     check(got and any(x.endswith("vendor: 10 Green Dye") for x in got[0]), f"the vendor item reads as its amount and name: {got}")
     src = source_of("Shopping.lua")
-    check('label = "Import", style = "accent"' in src, "Import is the page's one gold button (EverlookUI's style is accent)")
+    check("SH.openImport" in src and "function SH.dock" in src, "Import is on the lists view the page shows")
     P = ns.gold.pageState
     check(P.series is not None and P.series.n == 30, f"30 days by default: {P.series and P.series.n}")
     check(P.chart is not None and P.chart.drawError is False, f"the chart draws without an error: {P.chart and P.chart.drawError}")
@@ -12626,6 +12751,7 @@ def hostage_ui():
     db.lists = lua.eval('{ { name = "Herbs", queries = { "a", "b", "c" }, want = { b = 4 }, got = { b = { n = 2 } } }, { name = "Ore", queries = {} } }')
     db.listSel = 1
     fire("AUCTION_HOUSE_SHOW")
+    ns.shopping.dock(lua.eval("CreateFrame('Frame')"))
     f = G.EverlookAuctionsShopping
     SH = ns.shopping
     f.Show(f)
