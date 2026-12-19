@@ -267,6 +267,36 @@ function Pr.checkLines(items, money)
   return out, names
 end
 
+-- The short notes under one recipe of the check's result table (same items as Pr.checkLines; it.learn: what learning
+-- the recipe costs, it.each: the profit of one craft now). Returns a list of sentences, maybe empty.
+function Pr.checkNotes(it, money)
+  money = money or Pr.short
+  local out = {}
+  if it.verdict == "drop" then
+    out[#out + 1] = ("Sells for %s now, was %s: taken out of the queue."):format(money(it.now), money(it.was))
+  elseif it.verdict == "loss" then
+    out[#out + 1] = "No profit at today's prices: taken out of the queue."
+  end
+  local was, now = tonumber(it.costWas), tonumber(it.costNow)
+  if was and now and math.abs(now - was) >= math.max(100, was * 0.15) then
+    out[#out + 1] = ("Materials were %s in the table."):format(money(was))
+  end
+  if it.short then out[#out + 1] = ("Not enough %s listed for all of them."):format(it.short) end
+  local med, low = tonumber(it.median), tonumber(it.now)
+  if med and low and med > 0 and low >= med * 2 and low - med >= 100 then
+    out[#out + 1] = ("It usually sells for %s: today's price may not hold."):format(money(med))
+  end
+  if it.listed and it.made and it.made > it.listed then
+    out[#out + 1] = ("%d to sell, %d listed now: selling may take a while."):format(it.made, it.listed)
+  end
+  if it.learn and it.learn > 0 then
+    local n = Pr.payback(it.learn, it.each)
+    out[#out + 1] = n and ("You don't know it yet: learning costs %s, which this pays back after %d crafts."):format(money(it.learn), n)
+      or ("You don't know it yet: learning costs %s."):format(money(it.learn))
+  end
+  return out
+end
+
 -- Can a crafter make one craft of r now? count(id) -> how many of the material they have.
 function Pr.canMake(r, count)
   if not r or count == nil then return false end

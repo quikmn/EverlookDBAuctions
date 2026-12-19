@@ -7070,12 +7070,12 @@ def profit_queue():
     bag.crafts.SetText(bag.crafts, "8")
     bag.crafts.scripts.OnTextChanged(bag.crafts, True)
     check(G.QUEUE[1].n == 8, f"typing sets the queue: {G.QUEUE[1].n}")
-    check("Crafting queue: 1 recipe, 8 crafts" in f.sum.text, f"the queue line: {f.sum.text}")
+    check("Crafting queue: Linen Bag x8." in f.sum.text, f"the queue line: {f.sum.text}")
     # EverlookDB Crafting with several plans (API v10): the line names the open plan
     lua.execute("""EverlookCraftAPI.version = 10
       EverlookCraftAPI.queuePlan = function() return { id = 2, name = "Fake: 100%", n = 1, plans = 3 } end""")
     W.render()
-    check('Crafting plan "Fake: 100%": 1 recipe, 8 crafts' in f.sum.text, f"the plan line: {f.sum.text}")
+    check('Crafting plan "Fake: 100%": Linen Bag x8.' in f.sum.text, f"the plan line: {f.sum.text}")
     lua.execute("EverlookCraftAPI.version = 8; EverlookCraftAPI.queuePlan = nil")
     W.render()
     # another addon (Crafting's window, a craft) changes the queue: the box follows
@@ -7317,6 +7317,42 @@ def profit_paid_check():
     W.lastCheck.at = W.lastCheck.at - 700
     W.buyMaterials()
     check(len(BEGUN) == 1, "a check older than 10 minutes: checks again first")
+
+    # a recipe you don't know yet, queued on its own (Easy to get): checked too, shown as a table
+    lua.execute("""
+      MOCK_ITEMS[9999] = "Fancy Robe"
+      MOCK_DB.houses[MOCK_HOUSE].items[9999] = { 5000, 3, 1, MOCK_TIME }
+      LISTED[9999] = { { 5000, 3 } }
+      CREATES_ALL = { [9001] = 9999 }
+      EverlookCraftAPI.allRecipes = function() return {
+        { spell = 9001, name = "Fancy Robe", skill = 75, prof = "Tailoring", learn = 50, creates = 9999, yield = 1,
+          mats = { { 2996, 4 } }, item = 2598, tier = 3, why = "" } } end
+      OLD_QUEUE, OLD_QFN = QUEUE, EverlookCraftAPI.queue
+      QUEUE = { { spell = 9001, n = 1 } }
+      EverlookCraftAPI.queue = function()
+        local out = {}
+        for _, e in ipairs(QUEUE) do out[#out + 1] = { spell = e.spell, n = e.n, creates = e.spell == 9001 and 9999 or nil } end
+        return out
+      end
+    """)
+    if W.forgetAll: W.forgetAll()
+    G.SEARCHED = lua.eval("{}")
+    W.lastCheck = None
+    W.checkPrices()
+    searched = sorted(G.SEARCHED[i] for i in range(1, len(G.SEARCHED) + 1))
+    check(searched == [2996, 9999], f"the unknown recipe's material and result are checked: {searched}")
+    st = W.status
+    check(st is not None and st.result is not None and len(st.result) == 1 and st.result[1].name == "Fancy Robe",
+          f"one recipe in the result, the robe: {st and st[1]}")
+    W.render()
+    res = f.res
+    check(res is not None and res.shown, "the result table shows")
+    if res is not None:
+        l = res.lines[2]
+        check("Fancy Robe" in l.name.text and l.verdict.text in ("Good", "Thin", "Not worth it"), f"its row: {l.name.text} {l.verdict.text}")
+        check(not f.status.shown, "the plain status text is hidden")
+    lua.execute("QUEUE, EverlookCraftAPI.queue, EverlookCraftAPI.allRecipes = OLD_QUEUE, OLD_QFN, nil")
+    if W.forgetAll: W.forgetAll()
     W.inAH = None
 
     # a block in the middle stops the check, the queue as it was

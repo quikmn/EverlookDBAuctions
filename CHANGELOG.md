@@ -1,5 +1,12 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Check prices answers with a clear table. For each queued recipe it shows what the materials cost now, what it sells for, the profit and a coloured verdict: Good, Thin or Not worth it. Short notes underneath say what changed, and a total covers several recipes. It also says what learning a recipe you don't know yet costs, and after how many crafts that pays back.
+- Check prices and Buy materials work for recipes you don't know yet. Queue one from Easy to get or All recipes and check it, instead of getting "queue some crafts first".
+- The queue line names what is queued ("Ghostweave Hood x1"), not just "2 recipes, 2 crafts".
+- Vendor prices are real now. Crafting profit only counts a material at a vendor's price when a vendor really sells it without a stock limit, at what that vendor charges for one. Black Lotus, Arcane Crystal and Fel Crystal no longer look like vendor items worth a few silver, and some recipes' profits are much lower and honest.
+
 ## v0.52.1 (2026-12-19)
 
 - Disenchant flips are honest about what gear gives. A few old disenchant records were impossible (Devout Gloves "giving" 5.9 Large Brilliant Shards, when blue gear gives one). Those are never used now, and the item counts its bracket's odds. Where nobody has measured the odds yet, like 1-2 Nexus Crystals from level 61+ purple gear, a flip counts the low end, so it no longer promises profit from the lucky case.

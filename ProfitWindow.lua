@@ -1185,7 +1185,7 @@ function W.queueFooter(q)
         cost = cost + (row.cost or 0) * n
         paid = paid or (row.paid and true) or false
       end
-      seen[#seen + 1] = { row = row or { id = e.creates } }
+      seen[#seen + 1] = { row = row or { id = e.creates }, n = n }
     end
   end
   W.picks = {}
@@ -1195,8 +1195,16 @@ function W.queueFooter(q)
   else
     local a = unknown > 0 and "≈ " or ""
     local qn = W.queueName():gsub("%%", "%%%%") -- a plan's name is text, not a format
-    f.sum:SetText((qn:sub(1, 1):upper() .. qn:sub(2) .. ": %d %s, %d %s.  Cost %s%s, profit %s%s%s%s"):format(recipes, recipes == 1 and "recipe" or "recipes",
-      crafts, crafts == 1 and "craft" or "crafts", a, ns.money(cost), a, (profit < 0 and "-" or "+") .. ns.money(math.abs(profit)),
+    -- what is queued, by name while it fits: "Ghostweave Hood x1, Big Bag of Enchantment x1"
+    local what
+    if #seen <= 3 then
+      local names = {}
+      for _, x in ipairs(seen) do names[#names + 1] = ("%s x%d"):format(rowName(x.row) or ("item " .. tostring(x.row.id)), x.n) end
+      what = table.concat(names, ", "):gsub("%%", "%%%%")
+    else
+      what = ("%d recipes, %d crafts"):format(recipes, crafts)
+    end
+    f.sum:SetText((qn:sub(1, 1):upper() .. qn:sub(2) .. ": " .. what .. ".  Cost %s%s, profit %s%s%s%s"):format(a, ns.money(cost), a, (profit < 0 and "-" or "+") .. ns.money(math.abs(profit)),
       paid and (" |cff" .. hex(PAID) .. "at what you paid|r") or "",
       unknown > 0 and (" (%d without a price)"):format(unknown) or "") .. W.nudge(seen))
     f.sum:SetTextColor(rgba(T.text))
@@ -1210,20 +1218,36 @@ function W.queuePicks(ctx)
   local out = {}
   local recipes = ctx and ctx.recipes or {}
   local q = queueAPI()
+  local unknown
+  -- a recipe you don't know yet (queued from Easy to get or All recipes): from every recipe EverlookDB Crafting knows
+  local function toLearn(id)
+    if unknown == nil then
+      local api = recipesAPI()
+      local known = {}
+      for k in pairs(recipes) do known[k] = true end
+      unknown = api and Pr.scopeRecipes("all", allRecipes(api), known, W.ranks(), function(x) return (priceOf(x)) end) or false
+    end
+    return unknown and unknown[id] or nil
+  end
   if q then
     for _, e in ipairs(try(q.queue) or {}) do
       local n = tonumber(e.n) or 0
-      local r = e.creates and recipes[e.creates]
+      local r = e.creates and (recipes[e.creates] or toLearn(e.creates))
       if n > 0 and r then
         local row = Pr.row(ctx, e.creates, r)
         row.rid = row.rid or e.spell
-        out[#out + 1] = { row = row, n = n, spell = e.spell }
+        row.start = row.start or r.start
+        out[#out + 1] = { row = row, n = n, spell = e.spell, recipe = r }
       end
     end
   else
     for id, n in pairs(W.crafts or {}) do
-      local r = recipes[id]
-      if r and (tonumber(n) or 0) > 0 then out[#out + 1] = { row = Pr.row(ctx, id, r), n = n } end
+      local r = recipes[id] or toLearn(id)
+      if r and (tonumber(n) or 0) > 0 then
+        local row = Pr.row(ctx, id, r)
+        row.start = row.start or r.start
+        out[#out + 1] = { row = row, n = n, recipe = r }
+      end
     end
   end
   return out
@@ -1381,13 +1405,121 @@ function W.render(keep)
   f.status:ClearAllPoints()
   f.status:SetPoint("TOPLEFT", 20, by - 38)
   if undo then f.status:SetPoint("RIGHT", f.undo, "LEFT", -12, 0) else f.status:SetPoint("RIGHT", -20, 0) end
+  local resH = W.drawResult(f, st and st.result and st or nil, by - 38)
+  f.status:SetShown(resH == nil)
   f.status:SetText(st and st[1] or "")
   if not (st and W.fading == st) then f.status:SetAlpha(1) end
   if st then f.status:SetTextColor(rgba(st[2] or T.muted)) end
-  local stH = st and math.max(30, (f.status:GetStringHeight() or 14) + 10) or 4
+  local stH = resH or (st and math.max(30, (f.status:GetStringHeight() or 14) + 10) or 4)
+  if resH then
+    f.undo:ClearAllPoints()
+    f.undo:SetPoint("BOTTOMRIGHT", f.res, "BOTTOMRIGHT", 4, -2)
+  end
   W.statusH = st and stH or nil
   if not W.inAH then f:SetHeight(-(by - 34 - stH - 10)) end   -- at the auction house: its content area
   W.footer()
+end
+
+-- Check prices' answer as a table: per queued recipe what the materials cost now, what it sells for, the profit and a
+-- coloured verdict (good, thin, not worth it), short notes under it, a total for several. Returns its height, or nil
+-- (nothing to draw: the plain status line shows).
+local RES_COLS = { mats = 330, sale = 220, profit = 110 }   -- each column's right edge, from the table's right
+local RES_MAX = 6
+local GOLD = { 1, 0.82, 0, 1 }
+function W.drawResult(f, st, top)
+  local res = rawget(f, "res")
+  if not st then
+    if res then res:Hide() end
+    return nil
+  end
+  if not res then
+    res = CreateFrame("Frame", nil, f)
+    res.lines = {}
+    f.res = res
+  end
+  res:ClearAllPoints()
+  res:SetPoint("TOPLEFT", 20, top)
+  res:SetPoint("RIGHT", -20, 0)
+  res:Show()
+  local used = 0
+  local function line(i)
+    local l = res.lines[i]
+    if not l then
+      l = { name = text(res, T.font, T.text), note = text(res, T.font - 1, T.muted),
+        mats = text(res, T.font, T.text, "RIGHT"), sale = text(res, T.font, T.text, "RIGHT"),
+        profit = text(res, T.font, T.text, "RIGHT"), verdict = text(res, T.font, T.text, "RIGHT") }
+      l.note:SetWordWrap(true)
+      res.lines[i] = l
+    end
+    return l
+  end
+  local y = 0
+  local function put(l, name, mats, sale, profit, verdict, note, color, nameColor)
+    used = used + 1
+    l.name:ClearAllPoints(); l.name:SetPoint("TOPLEFT", 0, y); l.name:SetPoint("RIGHT", res, "RIGHT", -(RES_COLS.mats + 100), 0)
+    l.name:SetText(name or ""); l.name:SetTextColor(rgba(nameColor or T.text))
+    for k, v in pairs({ mats = mats, sale = sale, profit = profit }) do
+      l[k]:ClearAllPoints(); l[k]:SetPoint("TOPRIGHT", res, "TOPRIGHT", -RES_COLS[k], y); l[k]:SetText(v or "")
+      l[k]:SetTextColor(rgba(nameColor or T.text))
+    end
+    l.profit:SetTextColor(rgba(color or nameColor or T.text))
+    l.verdict:ClearAllPoints(); l.verdict:SetPoint("TOPRIGHT", res, "TOPRIGHT", 0, y); l.verdict:SetText(verdict or "")
+    l.verdict:SetTextColor(rgba(color or T.muted))
+    for _, w in pairs({ l.name, l.mats, l.sale, l.profit, l.verdict }) do w:Show() end
+    y = y - 18
+    if note and note ~= "" then
+      l.note:ClearAllPoints(); l.note:SetPoint("TOPLEFT", 12, y); l.note:SetPoint("RIGHT", res, "RIGHT", -100, 0)
+      l.note:SetText(note); l.note:Show()
+      y = y - math.max(14, (l.note:GetStringHeight() or 14)) - 4
+    else
+      l.note:Hide()
+    end
+  end
+  local function signed(c) return (c < 0 and "-" or "+") .. ns.money(math.abs(c)) end
+  -- the headings
+  put(line(1), "Checked at the auction house just now", "MATERIALS", "SELLS FOR", "PROFIT", "", nil, T.muted, T.muted)
+  local items = st.result or {}
+  local cost, sale, profit, all, good = 0, 0, 0, true, 0
+  for i, it in ipairs(items) do
+    if i <= RES_MAX then
+      local verdict, color
+      if it.verdict then verdict, color = "Not worth it", T.danger
+      elseif not it.profit then verdict, color = "No price", T.muted
+      elseif it.margin and it.margin < Pr.THIN then verdict, color = "Thin", GOLD
+      else verdict, color = "Good", T.ok end
+      put(line(i + 1), ("%s  x%d"):format(it.name, it.n or 1), it.costNow and ns.money(it.costNow) or "?",
+        it.sale and ns.money(it.sale) or "no price", it.profit and signed(it.profit) or "?", verdict,
+        table.concat(Pr.checkNotes(it, ns.money), "  "), color)
+    end
+    if not it.verdict then
+      good = good + 1
+      if it.costNow and it.sale and it.profit then
+        cost, sale, profit = cost + it.costNow, sale + it.sale, profit + it.profit
+      else all = false end
+    end
+  end
+  local n = math.min(#items, RES_MAX) + 1
+  if #items > RES_MAX then
+    n = n + 1
+    put(line(n), ("and %d more"):format(#items - RES_MAX), nil, nil, nil, nil, nil, T.muted, T.muted)
+  end
+  if good > 1 then
+    n = n + 1
+    put(line(n), ("Total, the %d worth doing%s"):format(good, all and "" or " (some without a price)"), ns.money(cost), ns.money(sale),
+      signed(profit), "", nil, profit > 0 and T.ok or T.danger)
+  end
+  if st.buyAfter and good > 0 then
+    n = n + 1
+    put(line(n), ("Click Buy materials to buy at these prices: never more than %d%% over each."):format(math.floor(OVER * 100 + 0.5)),
+      nil, nil, nil, nil, nil, T.text, T.accent)
+  end
+  for i = n + 1, #res.lines do
+    local l = res.lines[i]
+    for _, w in pairs(l) do w:Hide() end
+  end
+  local h = -y + 4
+  res:SetHeight(h)
+  return h + 26   -- room for Undo under it
 end
 
 -- A short "done" note (a list was saved): shown for a few seconds after the click, then it fades away.
@@ -1891,8 +2023,9 @@ function W.checkDone(c)
   local ctx = compute()
   local items, undo = {}, {}
   for _, p in ipairs(c.picks) do
-    local r = ctx.recipes[p.row.id]
+    local r = ctx.recipes[p.row.id] or p.recipe
     local now = r and Pr.row(ctx, p.row.id, r) or p.row
+    now.start = now.start or (r and r.start)
     local b = c.before[p.row.id]
     local verdict = Pr.verdict(b, now)
     local short
@@ -1919,7 +2052,9 @@ function W.checkDone(c)
       made = math.floor(p.n * (now.makes or 1) + 0.5), verdict = verdict, was = b and b.low, now = now.low,
       profit = now.profit and now.profit * p.n, margin = (not now.approx) and now.margin or nil,
       costNow = (not now.approx) and now.cost * p.n or nil, costWas = b and b.cost and b.cost * p.n or nil,
-      listed = out and out.listed, short = short, median = median }
+      listed = out and out.listed, short = short, median = median,
+      sale = now.sale and now.sale * p.n, each = (not now.approx) and now.profit or nil,
+      learn = now.start and now.start.cost or nil }
     if verdict then
       local key = { rid = p.spell or now.rid, id = now.id }
       undo[#undo + 1] = { rid = key.rid, id = key.id, n = p.n }
@@ -1945,7 +2080,7 @@ function W.checkDone(c)
     end
   end
   W.undo = #undo > 0 and undo or nil
-  W.status = { table.concat(lines, "\n"), T.text, undo = #undo > 0 }
+  W.status = { table.concat(lines, "\n"), T.text, undo = #undo > 0, result = items, buyAfter = c.buyAfter }
   W.offset = 0
   if W.frame and W.frame:IsShown() then W.render() end
   return items
