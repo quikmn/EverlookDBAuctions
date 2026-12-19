@@ -6164,6 +6164,22 @@ def profit():
     check(Pr.unitCost(bctx, 2996).cost == 95, "craftMats off: the bolt is bought")
     check(Pr.row(bctx, 4238, G.RECIPES[4238]).cost == 3 * 95 + 36, "craftMats off: bag cost at bought bolts")
 
+    # one hopeful listing far above the usual price: the usual price counts
+    hctx = Pr.context(lua.eval("{}"))
+    for k, v in {"recipes": G.RECIPES, "price": G.PRICE, "cut": 0.05}.items(): hctx[k] = v
+    hctx.usual = lua.eval("function(id) if id == 4238 then return 200 end end")
+    hb = Pr.row(hctx, 4238, G.RECIPES[4238])
+    check(hb.usual == 200 and hb.sale == 190 and hb.low == 520, f"listed 5s 20c, usually 2s: sells for 1s 90c after the cut: {hb.sale}")
+    hctx = Pr.context(lua.eval("{}"))
+    for k, v in {"recipes": G.RECIPES, "price": G.PRICE, "cut": 0.05}.items(): hctx[k] = v
+    hctx.usual = lua.eval("function(id) if id == 4238 then return 400 end end")
+    check(Pr.row(hctx, 4238, G.RECIPES[4238]).sale == 494, "listed a bit above usual: the listing counts")
+    # paid more than the market asks now: the market price
+    pctx = Pr.context(lua.eval("{}"))
+    for k, v in {"recipes": G.RECIPES, "price": G.PRICE, "cut": 0.05}.items(): pctx[k] = v
+    pctx.paid = lua.eval("{ [2320] = { unit = 30, q = 5, c = 150 } }")
+    check(Pr.unitCost(pctx, 2320).cost == 12, f"thread paid 30c, 12c now: 12c: {Pr.unitCost(pctx, 2320).cost}")
+
     # a cooldown craft (Mooncloth from 2 Felcloth): never the cheap way to get it for other recipes
     G.PRICES[14342], G.PRICES[14256] = 400000, 4000
     G.RECIPES[14342] = lua.eval("{ mats = { { 14256, 2 } }, makes = 1, name = 'Mooncloth' }")

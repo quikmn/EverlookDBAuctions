@@ -15,6 +15,7 @@ local Pr = {}
 ns.profit = Pr
 
 Pr.STALE = 24 * 3600    -- prices older than this show as old
+Pr.HOPEFUL = 2         -- a lowest listing this many times the usual price is a hope, not a price: the usual one counts
 Pr.MAX_DEPTH = 8        -- how deep materials are broken down (bolts into cloth; deeper chains don't exist)
 
 -- Made only once every few days (a cooldown): never counted as a cheap way to get the material for other recipes
@@ -43,7 +44,8 @@ end
 -- price = fn(id) -> copper each, when seen (nil when unknown), cut = 0.05, craftMats = true (false: buy everything),
 -- info = fn(id) -> skill, profession (optional), paid = { [id] = { unit, q, c, t } } (what you paid lately, from
 -- Pr.paidPrices: a material you bought costs that, not the market price), vendor = fn(id) -> what a vendor sells it
--- for (copper each, nil when none does), sellTo = fn(id) -> what a vendor pays for one (nil or 0: nothing) }.
+-- for (copper each, nil when none does), sellTo = fn(id) -> what a vendor pays for one (nil or 0: nothing), usual =
+-- fn(id) -> what it usually sells for (market value or daily lows; nil when not known) }.
 function Pr.context(opts)
   local ctx = {}
   for k, v in pairs(opts or {}) do ctx[k] = v end
@@ -88,7 +90,9 @@ function costOf(ctx, id, depth)
   if known then return known, false end
   -- bought lately: what you paid is what it costs (you have them), whatever the market says now
   local pd = ctx.paid and ctx.paid[id]
-  if pd and pd.unit then
+  -- (paid more than it costs now: the market price, since more would come at that)
+  local mk = pd and pd.unit and ctx.price(id)
+  if pd and pd.unit and not (mk and mk < pd.unit) then
     known = { cost = pd.unit, how = "buy", paid = pd, missing = {} }
     ctx.memo[id] = known
     return known, false
@@ -151,7 +155,13 @@ function Pr.row(ctx, out, r)
   row.approx = row.unpriced > 0
   row.low, row.lowAt = ctx.price(out)
   if row.low then
-    row.sale = math.floor(row.low * row.makes * (1 - ctx.cut) + 0.5)
+    -- the lowest listing far above what it usually sells for (one hopeful auction): counted at the usual price
+    local each = row.low
+    local usual = ctx.usual and ctx.usual(out)
+    if usual and usual > 0 and row.low >= usual * Pr.HOPEFUL and row.low - usual >= 100 then
+      each, row.usual = usual, usual
+    end
+    row.sale = math.floor(each * row.makes * (1 - ctx.cut) + 0.5)
   end
   -- what a vendor pays for the yield: when that is more than the AH brings (or nobody sells it there), that's the sale
   local vs = ctx.sellTo and ctx.sellTo(out)

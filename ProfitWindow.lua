@@ -211,7 +211,12 @@ local function toRecipes(list, crafts)
   for _, r in ipairs(list or {}) do
     local id = r.creates
     -- an enchant makes no item (creates 0): it has no AH price to sell for, so it isn't a row
-    if id and id ~= 0 then out[id] = crafts[id] or { mats = r.mats, makes = tonumber(r.yield) or 1, rid = r.spell, name = r.name } end
+    if id and id ~= 0 then
+      local new = crafts[id] or { mats = r.mats, makes = tonumber(r.yield) or 1, rid = r.spell, name = r.name }
+      -- two ways to make it (Smelt Gold, Transmute: Iron to Gold): the one without a cooldown
+      local old = out[id]
+      if not old or (Pr.isCooldown(id, old) and not Pr.isCooldown(id, new)) then out[id] = new end
+    end
   end
   return out
 end
@@ -299,6 +304,20 @@ local function marketPrice(id)
 end
 W.marketPrice = marketPrice
 
+-- What an item usually sells for: its market value (two weeks of scans), else the middle of 3+ daily lows; nil when
+-- not known (then the lowest listing is all there is).
+function W.usualPrice(id)
+  local okV, v = pcall(ns.marketValue or function() end, id)
+  if okV and type(v) == "number" and v > 0 then return v end
+  local d = ns.historyDays and ns.historyDays(id)
+  if type(d) ~= "table" then return nil end
+  local list = {}
+  for _, x in pairs(d) do if type(x) == "number" then list[#list + 1] = x end end
+  if #list < 3 then return nil end
+  table.sort(list)
+  return list[math.floor((#list + 1) / 2)]
+end
+
 -- What you paid lately for each item at this auction house (the AH log), unless that's turned off.
 function W.paid()
   local d = db()
@@ -314,7 +333,8 @@ local function compute(scope)
   local ctx = Pr.context({ recipes = recipes, price = marketPrice, cut = ns.ahCut and ns.ahCut() or 0.05,
     craftMats = not s.noCraft, info = Pr.info, paid = W.paid(),
     vendor = function(id) return ns.vendorPrice and (ns.vendorPrice.of(id)) end,
-    sellTo = function(id) return ns.vendor and ns.vendor.sellOf and (ns.vendor.sellOf(id)) end })
+    sellTo = function(id) return ns.vendor and ns.vendor.sellOf and (ns.vendor.sellOf(id)) end,
+    usual = W.usualPrice })
   scope = scope or W.scope()
   local list
   if scope ~= "known" then
@@ -461,6 +481,10 @@ local function rowTooltip(self)
       GameTooltip:AddLine("Right-click: find the recipe in Buy.", 0.55, 0.55, 0.55, true)
     end
   end
+  if r.usual and not r.toVendor then
+    GameTooltip:AddLine(("The cheapest listed now is %s, but it usually sells for %s: counted at %s, since that is what it is likely to sell for."):format(
+      ns.money(r.low), ns.money(r.usual), ns.money(r.usual)), 0.55, 0.58, 0.64, true)
+  end
   if r.cooldown then
     GameTooltip:AddLine("A cooldown craft: one every few days, so the profit is per craft, not something to repeat. Other recipes that need it count its AH price.", 0.55, 0.58, 0.64, true)
   end
@@ -577,6 +601,7 @@ local function paintRow(row, r)
     local tag = r.paid and ("|cff" .. hex(PAID) .. "paid|r" .. (who ~= "" and ("  " .. who) or "")) or who
     if r.toVendor then tag = "|cff" .. hex(T.ok) .. "vendor|r" .. (tag ~= "" and ("  " .. tag) or "") end
     if r.cooldown then tag = "|cff" .. hex(T.muted) .. "cooldown|r" .. (tag ~= "" and ("  " .. tag) or "") end
+    if r.usual and not r.toVendor then tag = "|cff" .. hex(T.muted) .. "usual price|r" .. (tag ~= "" and ("  " .. tag) or "") end
     row.tag:SetText(tag)
   end
   row.name:SetText(rowName(r) or ("item " .. r.id))
