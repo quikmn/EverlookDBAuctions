@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.52.0 (2026-12-19)
 
 - Crafting profit is more honest about what you make. When the cheapest listing is far above what an item usually sells for, the row counts the usual price and says "usual price", so one hopeful 999g auction no longer shows as a 745g profit.
 - More cooldown crafts count at their AH price when another recipe needs them: Legionite Bar, Elemental Fire, Refined Scale of Onyxia, and gold and truesilver bars from transmutes. When an item has a normal recipe too, like Smelt Gold, that one is used.
