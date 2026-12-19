@@ -684,30 +684,59 @@ end
 
 local unpacked = {}   -- id -> the saved line read into a table, this session
 
--- { name, quality, ilvl, reqlevel, category, type, equipLoc, icon, sell, stack } or nil while the game loads it.
-local function itemInfo(id)
-  local db = store()
-  local saved = db and db.itemInfo[id]
-  if type(saved) == "table" then return saved end
-  if saved then
-    local c = unpacked[id]
-    if c and c.edbFrom == saved then return c end
-    c = unpackItem(saved)
-    if c then
-      c.edbFrom = saved
-      unpacked[id] = c
-      return c
-    end
-  end
-  local name, _, quality, ilvl, req, category, kind, stack, equip, icon, sell = C_Item.GetItemInfo(id)
-  if not name then return nil end
-  local c = { name, quality or 1, ilvl or 0, req or 0, category or "", kind or "", equip or "", icon or 0, sell or 0, stack or 1 }
+-- The game's details for an item it has loaded: the table itemInfo hands out, or nil.
+local function liveInfo(id)
+  local ok, name, _, quality, ilvl, req, category, kind, stack, equip, icon, sell = pcall(C_Item.GetItemInfo, id)
+  if not ok or not name then return nil end
+  return { name, quality or 1, ilvl or 0, req or 0, category or "", kind or "", equip or "", icon or 0, sell or 0, stack or 1 }
+end
+
+local function remember(db, id, c)
   if db then
     db.itemInfo[id] = packItem(c)
     c.edbFrom = db.itemInfo[id]
     unpacked[id] = c
   end
   return c
+end
+
+-- Saved details can go out of date: WoW Forever changes vendor prices (Essence of Anarchy went from 2g 50s to 50s).
+-- Once a session, when the game has the item loaded anyway, the saved line is checked against it and replaced when
+-- the vendor price, name or stack size changed.
+local checked = {}
+local function fresh(db, id, c)
+  if checked[id] then return c end
+  local isCached = C_Item.IsItemDataCachedByID
+  if isCached then
+    local okC, has = pcall(isCached, id)
+    if not okC or not has then return c end   -- not loaded yet: checked the next time it is
+  end
+  checked[id] = true
+  local live = liveInfo(id)
+  if live and (live[9] ~= c[9] or live[1] ~= c[1] or live[10] ~= c[10]) then return remember(db, id, live) end
+  return c
+end
+ns.itemInfoChecked = checked
+
+-- { name, quality, ilvl, reqlevel, category, type, equipLoc, icon, sell, stack } or nil while the game loads it.
+local function itemInfo(id)
+  local db = store()
+  local saved = db and db.itemInfo[id]
+  if type(saved) == "table" then return fresh(db, id, saved) end
+  if saved then
+    local c = unpacked[id]
+    if c and c.edbFrom == saved then return fresh(db, id, c) end
+    c = unpackItem(saved)
+    if c then
+      c.edbFrom = saved
+      unpacked[id] = c
+      return fresh(db, id, c)
+    end
+  end
+  local c = liveInfo(id)
+  if not c then return nil end
+  checked[id] = true
+  return remember(db, id, c)
 end
 ns.itemInfo = itemInfo
 ns.packItem, ns.unpackItem = packItem, function(t) return unpackItem(t) end   -- for tests/run.py

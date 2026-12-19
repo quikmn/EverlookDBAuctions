@@ -5005,6 +5005,16 @@ def item_cache():
     n = ns.itemInfo(555)
     check(n[1] == "New Thing" and db.itemInfo[555] == "1^5^0^Trade Goods^Cloth^^9^3^20^New Thing",
           f"a newly loaded item is saved packed: {db.itemInfo[555]!r}")
+    # WoW Forever cut a vendor price (2g 50s to 50s): the saved line is checked against the game once a session
+    db.itemInfo[777] = "2^1^0^Trade Goods^Other^^5^25000^20^Essence of Anarchy"
+    lua.execute("""C_Item.IsItemDataCachedByID = function(id) return LOADED777 end
+      C_Item.GetItemInfo = function(id) if id == 777 then return 'Essence of Anarchy', nil, 2, 1, 0, 'Trade Goods', 'Other', 20, '', 5, 5000 end end""")
+    check(ns.itemInfo(777)[9] == 25000, "not loaded in the game yet: the saved price")
+    lua.execute("LOADED777 = true")
+    e = ns.itemInfo(777)
+    check(e[9] == 5000 and db.itemInfo[777].find("^5000^") > 0, f"the new vendor price replaces the saved one: {e[9]}, {db.itemInfo[777]!r}")
+    lua.execute("C_Item.GetItemInfo = function() error('asked twice') end")
+    check(ns.itemInfo(777)[9] == 5000, "checked once a session")
     return failures
 
 def commodity_note():

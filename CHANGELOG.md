@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Below vendor no longer lists items whose vendor price WoW Forever lowered, like Essence of Anarchy and Golem Heart (2g 50s before, 50s now). The addon remembered the old price; it now checks it against the game and updates it.
+
 ## v0.49.0 (2026-12-19)
 
 - Crafting profit now finds vendor flips: recipes whose materials cost less than a vendor pays for what you make. When a vendor pays more than the auction house brings after the cut, or nobody sells it there, the row sells to the vendor. Its price shows in green with "vendor", and the tooltip compares both.
