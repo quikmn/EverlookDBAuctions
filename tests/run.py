@@ -6174,6 +6174,23 @@ def profit():
     mrow = Pr.row(mctx, 14342, G.RECIPES[14342])
     check(mrow.cost == 8000 and mrow.cooldown, f"Mooncloth's own row: one craft from Felcloth, marked cooldown: {mrow.cost}")
     G.RECIPES[14342], G.RECIPES[18000] = None, None
+    # the other cooldown crafts: Legionite Bar (~30g on the AH, a transmute) and Elemental Fire cost their AH price
+    G.PRICES[251290], G.PRICES[248819], G.PRICES[251291] = 300000, 130000, 4000
+    G.RECIPES[251290] = lua.eval("{ mats = { { 251291, 1 }, { 248819, 1 } }, makes = 1, rid = 1317279, name = 'Transmute: Legionite' }")
+    lctx = ctxOf(Pr)
+    check(Pr.unitCost(lctx, 251290).how == "buy" and Pr.unitCost(lctx, 251290).cost == 300000,
+          "Legionite Bar (a cooldown transmute) costs its AH price as a material")
+    check(Pr.row(lctx, 251290, G.RECIPES[251290]).cooldown, "Legionite's own row is marked cooldown")
+    check(Pr.isCooldown(7068) and Pr.isCooldown(17967), "Elemental Fire and Refined Scale of Onyxia are cooldown crafts")
+    G.RECIPES[251290] = None
+    # Gold Bar: the transmute is a cooldown, smelting isn't (by recipe)
+    G.PRICES[3577], G.PRICES[3575], G.PRICES[776] = 1500, 300, 400
+    G.RECIPES[3577] = lua.eval("{ mats = { { 3575, 1 } }, makes = 1, rid = 11479, name = 'Transmute: Iron to Gold' }")
+    check(Pr.unitCost(ctxOf(Pr), 3577).how == "buy", "Gold Bar from Transmute: Iron to Gold: bought, not transmuted")
+    G.RECIPES[3577] = lua.eval("{ mats = { { 776, 1 } }, makes = 1, rid = 3308, name = 'Smelt Gold' }")
+    gc = Pr.unitCost(ctxOf(Pr), 3577)
+    check(gc.how == "craft" and gc.cost == 400, f"Gold Bar from Smelt Gold: crafted at 400: {gc.how} {gc.cost}")
+    G.RECIPES[3577] = None
 
     # cheaper to buy than craft: buy wins
     G.PRICES[2996] = 30
@@ -6787,6 +6804,10 @@ def profit_window():
     lua5, ns5, W5, DB5, _ = profit_window_setup(char_db="{ profitAlts = { ['Player-1-Bob'] = true } }", craft_api=True)
     W5.open()
     check(W5.frame.altsText.text == "Alts: Bob" and W5.multi, "the ticked alts come back")
+    # an enchant (EverlookDB Crafting lists it with creates 0) makes no item: no row for "item 0"
+    lua5.execute('table.insert(CRAFT_RECIPES["Player-1-Bob"], { spell = 7418, name = "Enchant Bracer - Minor Health", skill = 333, creates = 0, yield = 1, mats = { { 10940, 1 } } })')
+    srcs = W5.sources()
+    check(srcs[2].recipes[0] is None and srcs[2].recipes[4238] is not None, "an enchant (creates 0) is not a recipe row")
     # the alts popup lists you (always in) and Bob with a tick box
     W5.openAlts(W5.frame.alts)
     return failures

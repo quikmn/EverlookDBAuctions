@@ -25,7 +25,19 @@ Pr.COOLDOWN = {
   [15409] = true,   -- Refined Deeprock Salt
   [7076] = true, [7078] = true, [7080] = true, [7082] = true,   -- Essence of Earth, Fire, Water, Air (transmutes)
   [12803] = true, [12808] = true,                              -- Living Essence, Essence of Undeath (transmutes)
+  [7068] = true,     -- Elemental Fire (Transmute: Elemental Fire)
+  [251290] = true,   -- Legionite Bar (Transmute: Legionite; ~30g on the AH, ~13g of materials)
+  [17967] = true,    -- Refined Scale of Onyxia
 }
+-- Cooldown recipes whose item is also made without one (Gold and Truesilver Bars are smelted too): by recipe.
+Pr.COOLDOWN_SPELL = {
+  [11479] = true,    -- Transmute: Iron to Gold
+  [11480] = true,    -- Transmute: Mithril to Truesilver
+}
+-- Whether recipe r (making item id) is a cooldown craft.
+function Pr.isCooldown(id, r)
+  return (Pr.COOLDOWN[id] or (r and r.rid and Pr.COOLDOWN_SPELL[r.rid])) and true or false
+end
 
 -- A context for one pass: ctx = { recipes = { [itemID made] = { mats = { { id, need } }, makes, rid, name } },
 -- price = fn(id) -> copper each, when seen (nil when unknown), cut = 0.05, craftMats = true (false: buy everything),
@@ -86,7 +98,8 @@ function costOf(ctx, id, depth)
   -- a vendor sells it for less (spices, flour, thread): that's what it costs; vendor prices don't age
   local v = ctx.vendor and ctx.vendor(id)
   if v and v > 0 and (not best or v < best.cost) then best = { cost = v, how = "vendor", missing = {} } end
-  local r = ctx.craftMats ~= false and not Pr.COOLDOWN[id] and ctx.recipes[id]
+  local r = ctx.craftMats ~= false and ctx.recipes[id]
+  if r and Pr.isCooldown(id, r) then r = nil end
   local cut = false
   if r then
     if ctx.busy[id] or (depth or 0) >= Pr.MAX_DEPTH then
@@ -119,7 +132,7 @@ function Pr.unitCost(ctx, id) return (costOf(ctx, id, 0)) end
 function Pr.row(ctx, out, r)
   ctx.busy[out] = true   -- a loop back to what is being made is cut
   local row = { id = out, rid = r.rid, name = r.name, makes = r.makes or 1, cost = 0, unpriced = 0, missing = {}, mats = {},
-    cooldown = Pr.COOLDOWN[out] or nil }
+    cooldown = Pr.isCooldown(out, r) or nil }
   for _, m in ipairs(r.mats or {}) do
     local c = costOf(ctx, m[1], 1)
     row.mats[#row.mats + 1] = { id = m[1], need = m[2] or 1, each = c.cost, how = c.how, paid = c.paid, paidIn = c.paidIn,

@@ -210,7 +210,8 @@ local function toRecipes(list, crafts)
   local out = {}
   for _, r in ipairs(list or {}) do
     local id = r.creates
-    if id then out[id] = crafts[id] or { mats = r.mats, makes = tonumber(r.yield) or 1, rid = r.spell, name = r.name } end
+    -- an enchant makes no item (creates 0): it has no AH price to sell for, so it isn't a row
+    if id and id ~= 0 then out[id] = crafts[id] or { mats = r.mats, makes = tonumber(r.yield) or 1, rid = r.spell, name = r.name } end
   end
   return out
 end
