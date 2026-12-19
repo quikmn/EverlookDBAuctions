@@ -460,6 +460,9 @@ local function rowTooltip(self)
       GameTooltip:AddLine("Right-click: find the recipe in Buy.", 0.55, 0.55, 0.55, true)
     end
   end
+  if r.cooldown then
+    GameTooltip:AddLine("A cooldown craft: one every few days, so the profit is per craft, not something to repeat. Other recipes that need it count its AH price.", 0.55, 0.58, 0.64, true)
+  end
   if r.toVendor then
     GameTooltip:AddLine(("Sell it to a vendor: %s for one craft%s."):format(ns.money(r.vendorSale),
       r.low and (", the AH brings " .. ns.money(math.floor(r.low * r.makes * (1 - (ns.ahCut and ns.ahCut() or 0.05)) + 0.5)) .. " after the cut") or ", nobody sells it on the AH"),
@@ -572,6 +575,7 @@ local function paintRow(row, r)
     local who = whoTag(r.who)
     local tag = r.paid and ("|cff" .. hex(PAID) .. "paid|r" .. (who ~= "" and ("  " .. who) or "")) or who
     if r.toVendor then tag = "|cff" .. hex(T.ok) .. "vendor|r" .. (tag ~= "" and ("  " .. tag) or "") end
+    if r.cooldown then tag = "|cff" .. hex(T.muted) .. "cooldown|r" .. (tag ~= "" and ("  " .. tag) or "") end
     row.tag:SetText(tag)
   end
   row.name:SetText(rowName(r) or ("item " .. r.id))

@@ -6164,6 +6164,17 @@ def profit():
     check(Pr.unitCost(bctx, 2996).cost == 95, "craftMats off: the bolt is bought")
     check(Pr.row(bctx, 4238, G.RECIPES[4238]).cost == 3 * 95 + 36, "craftMats off: bag cost at bought bolts")
 
+    # a cooldown craft (Mooncloth from 2 Felcloth): never the cheap way to get it for other recipes
+    G.PRICES[14342], G.PRICES[14256] = 400000, 4000
+    G.RECIPES[14342] = lua.eval("{ mats = { { 14256, 2 } }, makes = 1, name = 'Mooncloth' }")
+    G.RECIPES[18000] = lua.eval("{ mats = { { 14342, 4 } }, makes = 1, name = 'Mooncloth Circlet' }")
+    mctx = ctxOf(Pr)
+    check(Pr.unitCost(mctx, 14342).how == "buy" and Pr.unitCost(mctx, 14342).cost == 400000, "Mooncloth costs its AH price")
+    check(Pr.row(mctx, 18000, G.RECIPES[18000]).cost == 4 * 400000, "the circlet: 4 Mooncloth at 40g")
+    mrow = Pr.row(mctx, 14342, G.RECIPES[14342])
+    check(mrow.cost == 8000 and mrow.cooldown, f"Mooncloth's own row: one craft from Felcloth, marked cooldown: {mrow.cost}")
+    G.RECIPES[14342], G.RECIPES[18000] = None, None
+
     # cheaper to buy than craft: buy wins
     G.PRICES[2996] = 30
     check(Pr.unitCost(ctxOf(Pr), 2996).how == "buy", "buying wins when it is cheaper")

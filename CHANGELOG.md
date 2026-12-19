@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Crafting profit no longer prices Mooncloth, Arcanite Bars, transmuted essences or Refined Deeprock Salt at their crafting cost when another recipe needs them. You can only make those once every few days, so they now cost their AH price, and Mooncloth gear shows its real cost. Their own rows say "cooldown".
+
 ## v0.51.0 (2026-12-19)
 
 - Buy materials in Crafting profit checks every price first. It shows what the materials cost and what you make at today's prices, and buys only on your next click. Each item is then bought for at most 10% over the price just checked, so a price that jumped while you were buying is never paid by surprise.

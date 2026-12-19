@@ -17,6 +17,16 @@ ns.profit = Pr
 Pr.STALE = 24 * 3600    -- prices older than this show as old
 Pr.MAX_DEPTH = 8        -- how deep materials are broken down (bolts into cloth; deeper chains don't exist)
 
+-- Made only once every few days (a cooldown): never counted as a cheap way to get the material for other recipes
+-- (40g Mooncloth isn't 85s of Felcloth when you need ten). Its own row still shows the profit of one craft.
+Pr.COOLDOWN = {
+  [14342] = true,   -- Mooncloth
+  [12360] = true,   -- Arcanite Bar
+  [15409] = true,   -- Refined Deeprock Salt
+  [7076] = true, [7078] = true, [7080] = true, [7082] = true,   -- Essence of Earth, Fire, Water, Air (transmutes)
+  [12803] = true, [12808] = true,                              -- Living Essence, Essence of Undeath (transmutes)
+}
+
 -- A context for one pass: ctx = { recipes = { [itemID made] = { mats = { { id, need } }, makes, rid, name } },
 -- price = fn(id) -> copper each, when seen (nil when unknown), cut = 0.05, craftMats = true (false: buy everything),
 -- info = fn(id) -> skill, profession (optional), paid = { [id] = { unit, q, c, t } } (what you paid lately, from
@@ -76,7 +86,7 @@ function costOf(ctx, id, depth)
   -- a vendor sells it for less (spices, flour, thread): that's what it costs; vendor prices don't age
   local v = ctx.vendor and ctx.vendor(id)
   if v and v > 0 and (not best or v < best.cost) then best = { cost = v, how = "vendor", missing = {} } end
-  local r = ctx.craftMats ~= false and ctx.recipes[id]
+  local r = ctx.craftMats ~= false and not Pr.COOLDOWN[id] and ctx.recipes[id]
   local cut = false
   if r then
     if ctx.busy[id] or (depth or 0) >= Pr.MAX_DEPTH then
@@ -108,7 +118,8 @@ function Pr.unitCost(ctx, id) return (costOf(ctx, id, 0)) end
 -- { { id, need, each, how, paid = { unit, q, c, t } (bought lately), paidIn (made from such), market (AH price each) } } }.
 function Pr.row(ctx, out, r)
   ctx.busy[out] = true   -- a loop back to what is being made is cut
-  local row = { id = out, rid = r.rid, name = r.name, makes = r.makes or 1, cost = 0, unpriced = 0, missing = {}, mats = {} }
+  local row = { id = out, rid = r.rid, name = r.name, makes = r.makes or 1, cost = 0, unpriced = 0, missing = {}, mats = {},
+    cooldown = Pr.COOLDOWN[out] or nil }
   for _, m in ipairs(r.mats or {}) do
     local c = costOf(ctx, m[1], 1)
     row.mats[#row.mats + 1] = { id = m[1], need = m[2] or 1, each = c.cost, how = c.how, paid = c.paid, paidIn = c.paidIn,
