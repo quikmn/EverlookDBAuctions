@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.52.1 (2026-12-19)
 
 - Disenchant flips are honest about what gear gives. A few old disenchant records were impossible (Devout Gloves "giving" 5.9 Large Brilliant Shards, when blue gear gives one). Those are never used now, and the item counts its bracket's odds. Where nobody has measured the odds yet, like 1-2 Nexus Crystals from level 61+ purple gear, a flip counts the low end, so it no longer promises profit from the lucky case.
 - Disenchant flips knows your Enchanting skill on WoW Forever. It used to say "this character has no Enchanting" and show gear of every level. Item tooltips also tell you again when you can disenchant something yourself.
