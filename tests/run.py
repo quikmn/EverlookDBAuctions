@@ -7226,6 +7226,31 @@ def profit_paid_check():
     check(queue == [(2, 10), (3, 5)], f"Undo puts the bag back: {queue}")
     check(not f.undo.shown, "Undo is gone after use")
 
+    # Buy materials: first a check (nothing bought), the next click buys, each item at most 10% over the checked price
+    BEGUN = []
+    ns.buyList.begin = lambda l: BEGUN.append(l) or True
+    lua.execute("EverlookCraftAPI.queueMissing = function() return { { 2320, 35 } } end")
+    lua.execute("AuctionHouseFrame.GetHeight = function() return 600 end")
+    W.inAH = True
+    W.lastCheck = None
+    G.SEARCHED = lua.eval("{}")
+    W.buyMaterials()
+    check(len(BEGUN) == 0, "the first click only checks")
+    check(len(G.SEARCHED) == 4, f"every price checked first: {len(G.SEARCHED)}")
+    st = W.status and W.status[1] or ""
+    check("At today's prices: materials" in st and "Click Buy materials to buy at these prices" in st, f"the verdict, then buy: {st}")
+    W.buyMaterials()
+    check(len(BEGUN) == 1, "the second click buys")
+    if BEGUN:
+        l = BEGUN[0]
+        q = l.queries[1]
+        check(l.max and l.max[q] == 44, f"thread: dearest checked 40c, at most 44c each: {l.max and l.max[q]}")
+    check("never more than 10% over" in (W.status and W.status[1] or ""), f"says the cap: {W.status and W.status[1]}")
+    W.lastCheck.at = W.lastCheck.at - 700
+    W.buyMaterials()
+    check(len(BEGUN) == 1, "a check older than 10 minutes: checks again first")
+    W.inAH = None
+
     # a block in the middle stops the check, the queue as it was
     ns.ahq.browse = lua.eval("function() end")
     W.checkPrices()

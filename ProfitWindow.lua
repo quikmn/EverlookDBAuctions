@@ -44,6 +44,8 @@ local SKILL_W, MONEY_W, COIN_W, MARGIN_W, CRAFTS_W, GAP = 40, 104, 30, 52, 44, 8
 local LIST_TOP = -136
 local PAID = { 0.353, 0.663, 1.000, 1 }   -- a cost from what you paid (blue: the gold accent is the button's)
 local LIVE_FOR = 1800                     -- Check prices' listings count for half an hour
+local BUY_FRESH = 600                     -- Buy materials buys only after a check this recent of everything queued
+local OVER = 0.10                         -- Buy materials pays at most this much over the checked price of each
 local CHECK_W = 120
 local CHECK_TEX, BOX_TEX = "Interface\\Buttons\\UI-CheckBox-Check", "Interface\\Buttons\\UI-CheckBox-Up"
 
@@ -1635,11 +1637,21 @@ function W.openTab()
 end
 
 -- The gold button at the auction house: the shopping list of the planned crafts, then Buy this list on it.
+-- First every price is checked (unless that was done in the last 10 minutes for everything queued) and the verdict
+-- shown; the next click buys, each item at most OVER above what the check saw.
 function W.buyMaterials()
+  if W.check then return end
+  -- (a client that can't search the auction house buys straight away: Buy this list still warns about dear prices)
+  if ns.ahq and ns.ahq.browse and not W.checkedFresh() then
+    W.checkPrices(true)
+    return
+  end
   local l = W.makeList()
   if not (l and W.inAH and ns.buyList and ns.buyList.begin) then return end
+  local capped = W.capList(l)
   if ns.buyList.begin(l) then
-    W.status = { ("Buying \"%s\" item by item, in the panel beside the auction house."):format(l.name), T.ok }
+    W.status = { ("Buying \"%s\" item by item, in the panel beside the auction house%s."):format(l.name,
+      capped > 0 and (", never more than %d%% over the prices just checked"):format(math.floor(OVER * 100 + 0.5)) or ""), T.ok }
     W.render(true)
   end
 end
@@ -1681,11 +1693,42 @@ local function checkSay(msg, color)
 end
 
 -- What was seen of an item: the page prices it from this for half an hour (also "checked" for the nudge).
+-- top: the dearest listing the queue's amount reaches (Buy materials' max each starts from it).
 function W.noteChecked(id, g)
-  W.live[id] = { avg = g.avg or g.low, low = g.low, listed = g.listed, at = time() }
+  W.live[id] = { avg = g.avg or g.low, low = g.low, top = g.top or g.low, listed = g.listed, at = time() }
 end
 
-function W.checkPrices()
+-- Was everything queued (what the recipes make and their materials) checked in the last BUY_FRESH seconds?
+function W.checkedFresh(ctx)
+  local picks = W.queuePicks(ctx or compute())
+  if #picks == 0 then return true end   -- nothing here to check by: Buy this list still warns about dear prices
+  local lc = W.lastCheck
+  if not (lc and time() - (lc.at or 0) < BUY_FRESH) then return false end
+  for _, p in ipairs(picks) do
+    if not lc.ids[p.row.id] then return false end
+    for _, m in ipairs(p.row.mats or {}) do if not lc.ids[m.id] then return false end end
+  end
+  return true
+end
+
+-- The list Buy materials makes: each item at most OVER above the price just checked, so a price that went up
+-- since is never paid without you seeing it.
+function W.capList(l)
+  if not (l and l.items) then return 0 end
+  local n = 0
+  for _, q in ipairs(l.queries or {}) do
+    local id = l.items[q]
+    local lv = id and W.live[id]
+    if lv and lv.top and lv.top > 0 and time() - (lv.at or 0) < BUY_FRESH then
+      l.max = l.max or {}
+      l.max[q] = math.ceil(lv.top * (1 + OVER))
+      n = n + 1
+    end
+  end
+  return n
+end
+
+function W.checkPrices(buyAfter)
   if W.check then return end
   if not W.ahOpen() then
     checkSay("Check prices needs the auction house open: it looks at what is listed right now.", T.danger)
@@ -1709,9 +1752,9 @@ function W.checkPrices()
     add(p.row.id)
     before[p.row.id] = { low = p.row.low, cost = (not p.row.approx) and p.row.cost or nil, profit = p.row.profit }
   end
-  local c = { picks = picks, order = order, want = want, before = before, i = 1, got = {} }
+  local c = { picks = picks, order = order, want = want, before = before, i = 1, got = {}, buyAfter = buyAfter or nil }
   W.check, W.undo = c, nil
-  checkSay(("Checking prices at the auction house: %d items..."):format(#order), T.muted)
+  checkSay((buyAfter and "First the prices: checking %d items at the auction house..." or "Checking prices at the auction house: %d items..."):format(#order), T.muted)
   W.checkStep(c)
 end
 
@@ -1750,7 +1793,9 @@ function W.checkStep(c)
           local rows = commodityRows(id)
           local plan = ns.buyList.plan(rows, need, true)
           if ns.noteLivePrice and #rows > 0 then pcall(ns.noteLivePrice, id, rows) end
-          c.got[id] = { low = low, listed = listed, avg = plan.avg, got = plan.got, need = need }
+          local top
+          for _, t in ipairs(plan.take or {}) do if not top or t.unit > top then top = t.unit end end
+          c.got[id] = { low = low, listed = listed, avg = plan.avg, got = plan.got, need = need, top = top }
           W.noteChecked(id, c.got[id])
           nextOne()
         end)
@@ -1766,6 +1811,9 @@ end
 -- Every item seen: a verdict for each queued recipe; the ones not worth it come out of the queue (Undo puts them back).
 function W.checkDone(c)
   W.check = nil
+  local ids = {}
+  for _, id in ipairs(c.order) do ids[id] = true end
+  W.lastCheck = { at = time(), ids = ids }
   local ctx = compute()
   local items, undo = {}, {}
   for _, p in ipairs(c.picks) do
@@ -1806,6 +1854,22 @@ function W.checkDone(c)
   end
   local lines = Pr.checkLines(items, Pr.short)
   table.insert(lines, 1, ("Checked %d %s at the auction house just now."):format(#c.order, #c.order == 1 and "item" or "items"))
+  if c.buyAfter then
+    local cost, profit, left = 0, 0, 0
+    for _, it in ipairs(items) do
+      if not it.verdict then
+        left = left + 1
+        cost = cost + (it.costNow or 0)
+        profit = profit + (it.profit or 0)
+      end
+    end
+    if left > 0 then
+      lines[#lines + 1] = ("At today's prices: materials %s, profit %s%s. Click Buy materials to buy at these prices (never more than %d%% over each)."):format(
+        Pr.short(cost), profit < 0 and "-" or "+", Pr.short(math.abs(profit)), math.floor(OVER * 100 + 0.5))
+    else
+      lines[#lines + 1] = "Nothing left worth buying for."
+    end
+  end
   W.undo = #undo > 0 and undo or nil
   W.status = { table.concat(lines, "\n"), T.text, undo = #undo > 0 }
   W.offset = 0
