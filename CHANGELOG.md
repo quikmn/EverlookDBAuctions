@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.49.1 (2026-12-19)
 
 - Below vendor no longer lists items whose vendor price WoW Forever lowered, like Essence of Anarchy and Golem Heart (2g 50s before, 50s now). The addon remembered the old price; it now checks it against the game and updates it.
 
