@@ -1691,6 +1691,23 @@ local function commodityRows(id)
   return rows
 end
 
+-- One item's single auctions (not stacks), read the way Buy this list reads them: yours never count.
+local function itemRows(key)
+  local AH = C_AuctionHouse or {}
+  local rows = {}
+  for i = 1, (try(AH.GetNumItemSearchResults, key) or 0) do
+    local x = try(AH.GetItemSearchResultInfo, key, i)
+    if x then
+      local buy = okv(x.buyoutAmount)
+      if buy and buy <= 0 then buy = nil end
+      local q = okv(x.quantity) or 1
+      rows[#rows + 1] = { auctionID = okv(x.auctionID) or i, unit = buy, qty = q,   -- the buyout is per item
+        mine = okv(x.containsOwnerItem) == true or okv(x.containsAccountItem) == true }
+    end
+  end
+  return rows
+end
+
 local function checkSay(msg, color)
   W.status = { msg, color or T.muted }
   if W.frame and W.frame:IsShown() then W.render(true) end
@@ -1784,25 +1801,52 @@ function W.checkStep(c)
       listed = listed + (e.totalQuantity or 0)
     end
     local need = c.want[id] or 0
-    if need > 0 and #entries > 0 and isCommodity(entries[1].itemKey) and ns.ahq.items and ns.buyList and ns.buyList.plan then
+    -- a material: its listings themselves, walked up for the whole queue's amount (BuyList's plan), the way Buy this
+    -- list will buy it. Stacks (commodities) by the item, single auctions by each of the item's keys.
+    if need > 0 and #entries > 0 and ns.ahq.items and ns.buyList and ns.buyList.plan then
+      local commodity = isCommodity(entries[1].itemKey)
+      local keys = {}
+      if commodity then keys[1] = entries[1].itemKey
+      else
+        for _, e in ipairs(entries) do
+          if e.itemKey and (e.itemKey.itemID == nil or e.itemKey.itemID == id) then keys[#keys + 1] = e.itemKey end
+        end
+        if #keys == 0 then keys[1] = entries[1].itemKey end
+      end
+      local done, failed, got, left = false, false, {}, #keys
       local function plain()
-        if W.check ~= c then return end
+        if done or W.check ~= c then return end
+        done = true
         c.got[id] = { low = low, listed = listed }
         W.noteChecked(id, c.got[id])
         nextOne()
       end
-      ns.ahq.items(entries[1].itemKey, { owner = "craftcheck", front = true, commodity = true, onFail = plain },
-        function(_, _, final)
-          if not final or W.check ~= c then return end
-          local rows = commodityRows(id)
-          local plan = ns.buyList.plan(rows, need, true)
-          if ns.noteLivePrice and #rows > 0 then pcall(ns.noteLivePrice, id, rows) end
-          local top
-          for _, t in ipairs(plan.take or {}) do if not top or t.unit > top then top = t.unit end end
-          c.got[id] = { low = low, listed = listed, avg = plan.avg, got = plan.got, need = need, top = top }
-          W.noteChecked(id, c.got[id])
-          nextOne()
-        end)
+      local function finish()
+        if done or W.check ~= c then return end
+        done = true
+        local rows = {}
+        for _, list in ipairs(got) do for _, x in ipairs(list) do rows[#rows + 1] = x end end
+        local plan = ns.buyList.plan(rows, need, commodity)
+        if ns.noteLivePrice and #rows > 0 then pcall(ns.noteLivePrice, id, rows) end
+        local top
+        for _, t in ipairs(plan.take or {}) do if not top or t.unit > top then top = t.unit end end
+        c.got[id] = { low = low, listed = listed, avg = plan.avg, got = plan.got, need = need, top = top }
+        W.noteChecked(id, c.got[id])
+        nextOne()
+      end
+      for i, key in ipairs(keys) do
+        ns.ahq.items(key, { owner = "craftcheck", front = true, commodity = commodity, onFail = function()
+            failed = true
+            plain()
+          end },
+          function(k, _, final)
+            if done or failed or W.check ~= c then return end
+            got[i] = commodity and commodityRows(id) or itemRows(k)
+            if not final then return end
+            left = left - 1
+            if left == 0 then finish() end
+          end)
+      end
       return
     end
     if ns.noteLivePrice and low then pcall(ns.noteLivePrice, id, { { unit = low, qty = listed } }) end

@@ -7242,6 +7242,17 @@ def profit_paid_check():
     ns.buyList.begin = lambda l: BEGUN.append(l) or True
     lua.execute("EverlookCraftAPI.queueMissing = function() return { { 2320, 35 } } end")
     lua.execute("AuctionHouseFrame.GetHeight = function() return 600 end")
+    # thread as single auctions this time (not stacks): the check reads every listing, not just the cheapest
+    lua.execute("""
+      COMMODITY[2320] = nil
+      ITEM_READS = 0
+      C_AuctionHouse.GetNumItemSearchResults = function(key) return #(LISTED[key.itemID] or {}) end
+      C_AuctionHouse.GetItemSearchResultInfo = function(key, i)
+        ITEM_READS = ITEM_READS + 1
+        local l = LISTED[key.itemID][i]
+        return { auctionID = i, buyoutAmount = l[1], quantity = l[2] }
+      end
+    """)
     W.inAH = True
     W.lastCheck = None
     G.SEARCHED = lua.eval("{}")
@@ -7256,6 +7267,8 @@ def profit_paid_check():
         l = BEGUN[0]
         q = l.queries[1]
         check(l.max and l.max[q] == 44, f"thread: dearest checked 40c, at most 44c each: {l.max and l.max[q]}")
+    check(G.ITEM_READS > 0, "single auctions: their listings were read")
+    check(W.live[2320].avg == 36, f"35 thread over single auctions: 5 at 12c, 30 at 40c: {W.live[2320].avg}")
     check("never more than 10% over" in (W.status and W.status[1] or ""), f"says the cap: {W.status and W.status[1]}")
     W.lastCheck.at = W.lastCheck.at - 700
     W.buyMaterials()
