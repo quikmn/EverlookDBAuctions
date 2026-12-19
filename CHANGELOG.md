@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.54.0 (2026-12-20)
 
 - The auction house and the main window are one now. At the auction house, the /eah window sits right inside it, with the same menu on the left: Buy, Sell, Quick sell and My auctions, then Deals, Shopping lists, Crafting profit, Level a profession, Gear upgrades, Raid kit, Quest items and the rest. Pick anything and it opens in place, no extra tabs along the bottom.
 - Blizzard's Buy, Sell and Auctions are still there: pick them in the menu or use Blizzard's own tabs.
