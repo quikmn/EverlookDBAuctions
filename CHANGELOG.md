@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.54.2 (2026-12-20)
 
 - Disenchanting page: your bags first, as a plain "Sell it: 1g 19s on the AH" or "Disenchant it: about 17s" per item, with the other option in grey. The log of what you've disenchanted is below it.
 - Gear you keep isn't listed: anything in an equipment set, and anything Gear upgrades marks as an upgrade.
