@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.54.1 (2026-12-20)
 
 - Disenchant flips count each material at today's price when it sells for less than usual: Nexus Crystals at 38g now, not the 49g they used to go for. No more flips that only pay off at last month's prices.
 - Blue gear gives exactly one shard, and flips count it that way. Old records said 1.07, which made some blues look slightly profitable when they weren't.
