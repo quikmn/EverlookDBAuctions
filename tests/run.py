@@ -11871,6 +11871,18 @@ def no_freeze():
     check(step(None, over) is False and G.LOOKS == 1, "time used up after 8 rows: the step ends there")
     check(step(None, over)[0] is True, "and the next step finishes")
 
+    # Below vendor with a remembered vendor price the game lowered (Golem Heart: 2g 50s then, 50s now): no deal
+    vrow = lua.eval("{ { key = '7001:0', id = 7001, price = 5100, sell = 25000, qty = 1, auctions = 1, quality = 2 } }")
+    old = lua.eval("{ cheap = false, sellNow = function(id, remembered) return 5000 end }")
+    lst, _h = D.build(vrow, old)
+    check(len(lst) == 0, f"the game says 50s: 51s is no deal: {[lst[i].key for i in range(1, len(lst) + 1)]}")
+    same = lua.eval("{ cheap = false, sellNow = function(id, remembered) return remembered end }")
+    lst, _h = D.build(vrow, same)
+    check(len(lst) == 1, "the game confirms 2g 50s: a deal")
+    waiting = lua.eval("{ cheap = false, sellNow = function() return nil end }")
+    lst, _h = D.build(vrow, waiting)
+    check(len(lst) == 0, "not confirmed yet: it waits")
+
     # a price update with a clock that says every slice's time is used up: more frames, the same scan
     def scan_rows(extra, close):
         lua, ns, fire = scan_lua(extra + """

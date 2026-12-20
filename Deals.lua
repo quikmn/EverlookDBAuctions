@@ -230,6 +230,9 @@ function D.builder(rows, o)
     end
     -- below what a vendor pays: the scan's single auctions under it (Vendor.lua), else the lowest price
     local sell = row.sell
+    -- the vendor price the addon remembers can be old (WoW Forever lowered Golem Heart from 2g 50s to 50s): a below
+    -- vendor deal shows only once its price is confirmed by the game this session
+    if o.sellNow and type(sell) == "number" and sell > 0 and price < sell and id then sell = o.sellNow(id, sell) end
     if o.vendor ~= false and V and type(sell) == "number" and sell > 0 and price < sell then
       local profit, units
       if row.dealText then
@@ -734,6 +737,16 @@ local function computeWith(round, rows, scanned, missing)
     local okV, v, days = pcall(ns.marketValue, id)
     if okV then return v, tonumber(days) or 0 end
   end or nil
+  -- the vendor price confirmed by the game, or nil (asked for: the list is worked out again when it arrives)
+  o.sellNow = function(id, remembered)
+    local checked = ns.itemInfoChecked
+    if not checked then return remembered end
+    local c = ns.itemInfo and ns.itemInfo(id)   -- checks it against the game when the game has it loaded
+    if checked[id] then return c and c[9] or nil end
+    D.pending[id] = true
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    return nil
+  end
   o.devalue = function(id) local v = try(ns.disenchantValue, id); return type(v) == "number" and v or nil end
   o.price = ns.queryValue and function(r) return ns.queryValue(r, "price") end or nil
   o.listed = ns.inventory and ns.inventory.column and function(id) return tonumber(try(ns.inventory.column, id, "listed")) or 0 end or nil
@@ -1418,10 +1431,21 @@ function ns.onScan(...)
   D.computeSoon(1)
 end
 
+D.pending = {}   -- items whose vendor price the game is asked to confirm
+
 if CreateFrame then
   local ev = CreateFrame("Frame")
-  for _, e in ipairs({ "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }) do pcall(ev.RegisterEvent, ev, e) end
-  ev:SetScript("OnEvent", function(_, e)
+  for _, e in ipairs({ "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "GET_ITEM_INFO_RECEIVED" }) do pcall(ev.RegisterEvent, ev, e) end
+  ev:SetScript("OnEvent", function(_, e, arg)
+    if e == "GET_ITEM_INFO_RECEIVED" then
+      -- a below vendor candidate's details arrived: its price is checked, then the list worked out again
+      if arg and D.pending[arg] then
+        D.pending[arg] = nil
+        if ns.itemInfo then pcall(ns.itemInfo, arg) end
+        D.computeSoon(1)
+      end
+      return
+    end
     if e == "PLAYER_LOGIN" then
       D.computeSoon(8)   -- the Price Feed is read by now; items have had a moment to load
     elseif e == "AUCTION_HOUSE_SHOW" then

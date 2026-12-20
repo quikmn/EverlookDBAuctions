@@ -1,5 +1,11 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Disenchant flips count each material at today's price when it sells for less than usual: Nexus Crystals at 38g now, not the 49g they used to go for. No more flips that only pay off at last month's prices.
+- Blue gear gives exactly one shard, and flips count it that way. Old records said 1.07, which made some blues look slightly profitable when they weren't.
+- Below vendor only lists an item once the game confirms what a vendor pays for it. Golem Heart (WoW Forever lowered it from 2g 50s to 50s) no longer shows as a 1g 99s deal.
+
 ## v0.54.0 (2026-12-20)
 
 - The auction house and the main window are one now. At the auction house, the /eah window sits right inside it, with the same menu on the left: Buy, Sell, Quick sell and My auctions, then Deals, Shopping lists, Crafting profit, Level a profession, Gear upgrades, Raid kit, Quest items and the rest. Pick anything and it opens in place, no extra tabs along the bottom.

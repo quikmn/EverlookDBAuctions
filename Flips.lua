@@ -213,8 +213,11 @@ end
 function F.matPriceWith(id, days, low, today, usualOf, lesser, cap, usualFor)
   local function one(mat)
     local usual, n, steady = (usualFor and usualFor(mat) or usualOf)(days(mat), today)
-    if usual then return { price = usual, days = n, steady = steady } end
     local l = low(mat)
+    -- you sell the materials into today's market: when they list for less than usual now (Nexus Crystal 38g against
+    -- a usual 49g), today's price counts
+    if usual and type(l) == "number" and l > 0 and l < usual then usual = l end
+    if usual then return { price = usual, days = n, steady = steady } end
     if type(l) == "number" and l > 0 then return { price = l, days = 0, steady = 0 } end
   end
   local p = one(id)
@@ -407,6 +410,17 @@ local function matsOf(id)
   if not mats and ns.deFallback then
     mats, source = ns.deFallback(id)
     if source == "unmeasured" then return nil end
+  end
+  -- blue (rare) gear gives exactly one of whatever it gives: an average over 1 in old records (1.07 Large Brilliant
+  -- Shards) is noise, never counted
+  local k = mats and ns.deKindOf and ns.deKindOf(id)
+  if k and k[2] == 3 then
+    local one = {}
+    for i, m in ipairs(mats) do
+      local avg = m[5] or (m[3] + m[4]) / 2
+      one[i] = avg > 1 and { m[1], m[2], 1, 1, 1 } or m
+    end
+    mats = one
   end
   -- nobody measured them (an estimate): a flip counts each material at the low end of its range, never the middle
   -- (an ilvl 61 epic's "1-2 Nexus Crystal" is one crystal until players' disenchants say more)
