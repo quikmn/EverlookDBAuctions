@@ -57,21 +57,48 @@ function P.slotEntry(bag, slot)
     icon = okIc and plain(ic) or nil
   end
   local mats, value, _, source = ns.deMaterials(id)
-  local best = ns.bestSale and ns.bestSale(id, bound)
+  local best, bestHow
+  if ns.bestSale then best, bestHow = ns.bestSale(id, bound) end
   local okL2, ilvl = pcall(C_Item.GetDetailedItemLevelInfo, link)
   return { bag = bag, slot = slot, id = id, link = link, icon = icon, bound = bound, mats = mats, value = value,
-    source = source, best = best, ilvl = okL2 and plain(ilvl) or nil,
+    source = source, best = best, bestHow = bestHow, ilvl = okL2 and plain(ilvl) or nil,
     beats = value ~= nil and best ~= nil and value > best }
 end
 
--- Every item in your bags that can be disenchanted: the ones where disenchanting beats selling first, then by value.
+-- Gear you keep is never listed: what is in an equipment set, and what Gear upgrades calls an upgrade for one of
+-- your specs (the "+6.5%" bag badge).
+local function setItems()
+  local ids = {}
+  local E = C_EquipmentSet
+  if not (E and E.GetEquipmentSetIDs and E.GetItemIDs) then return ids end
+  local okS, sets = pcall(E.GetEquipmentSetIDs)
+  for _, setID in ipairs(okS and sets or {}) do
+    local okI, items = pcall(E.GetItemIDs, setID)
+    for _, id in pairs(okI and items or {}) do if type(id) == "number" and id > 0 then ids[id] = true end end
+  end
+  return ids
+end
+
+function P.kept(e, inSets)
+  if inSets and inSets[e.id] then return true end
+  local X = ns.upExtras
+  if X and X.badgeText and e.link then
+    local okB, t = pcall(X.badgeText, e.link, e.id)
+    if okB and type(t) == "string" and t ~= "" then return true end
+  end
+  return false
+end
+
+-- Every item in your bags that can be disenchanted and that you'd part with: the ones where disenchanting beats
+-- selling first, then by value.
 function P.bagItems()
   local out = {}
   if not C_Container then return out end
+  local inSets = setItems()
   for bag = 0, (NUM_BAG_SLOTS or 4) do
     for slot = 1, bagSlots(bag) do
       local e = P.slotEntry(bag, slot)
-      if e then out[#out + 1] = e end
+      if e and not P.kept(e, inSets) then out[#out + 1] = e end
     end
   end
   table.sort(out, function(a, b)
@@ -84,15 +111,22 @@ function P.bagItems()
   return out
 end
 
--- "~17s 30c · beats selling (12s)" for a list row.
+-- The decision first, then the other way in grey: "Sell it: 1g 19s on the AH · disenchanting gets 17s" or
+-- "Disenchant it: about 17s · selling gets 12s".
+local GREY = "|cff8d94a3"
+local function where(e) return e.bestHow == "vendor" and "to a vendor" or "on the AH" end
 function P.summary(e)
   local parts = {}
-  if e.value then
-    parts[#parts + 1] = "Disenchant " .. money(e.value)
-    if e.best then
-      parts[#parts + 1] = e.beats and ("|cff5ce070beats selling (" .. money(e.best) .. ")|r")
-        or ("|cffff7366selling pays more (" .. money(e.best) .. ")|r")
+  if e.value and e.best then
+    if e.beats then
+      parts[#parts + 1] = "|cff5ce070Disenchant it:|r about " .. money(e.value)
+      parts[#parts + 1] = GREY .. "selling gets " .. money(e.best) .. " " .. where(e) .. "|r"
+    else
+      parts[#parts + 1] = "|cffffffffSell it:|r " .. money(e.best) .. " " .. where(e)
+      parts[#parts + 1] = GREY .. "disenchanting gets about " .. money(e.value) .. "|r"
     end
+  elseif e.value then
+    parts[#parts + 1] = "Disenchants into about " .. money(e.value)
   elseif e.source == "unmeasured" then
     parts[#parts + 1] = "not measured yet"
   else
@@ -230,7 +264,7 @@ end
 
 function P.build(stack, app, UI)
   ui = {}
-  UI.Header(stack, "In your bags", "What each item would disenchant into, and whether that beats selling it. Click one to preview it.")
+  UI.Header(stack, "In your bags", "What the gear you'd part with is worth: sold, or as shards and dust. Gear you keep (equipment sets, upgrades) isn't listed. Click one to see what it gives.")
   ui.list = UI.List(stack, {
     items = P.bagItems,
     empty = "Nothing in your bags can be disenchanted.",
@@ -273,11 +307,11 @@ function P.build(stack, app, UI)
     if not e.value then return e.source == "unmeasured" and "not measured yet" or "no material prices yet" end
     return money(e.value) .. "  (" .. ns.deSourceText(e.source) .. ")"
   end)
-  ui.sale = UI.Stat(stack, "Selling it pays", function()
+  ui.sale = UI.Stat(stack, "Selling it gets", function()
     local e = P.current()
     if not e or not e.best then return "" end
-    local verdict = e.value and (e.beats and "  |cff5ce070disenchanting pays more|r" or "  |cffff7366selling pays more|r") or ""
-    return money(e.best) .. (e.bound and " (vendor)" or "") .. verdict
+    local verdict = e.value and (e.beats and "  |cff5ce070disenchant it|r" or "  |cffffffffsell it|r") or ""
+    return money(e.best) .. " " .. where(e) .. verdict
   end)
   -- the place of the secure Disenchant button
   holder = CreateFrame("Frame")

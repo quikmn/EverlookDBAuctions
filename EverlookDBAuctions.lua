@@ -3340,20 +3340,25 @@ end
 
 -- What selling an item pays at best: the vendor's price, or the lowest auction after the house's cut (5%, 15% at the
 -- neutral houses; not for an item that can't be auctioned, bound = true); nil when neither is known.
+-- Returns the copper and where: "ah" or "vendor". On the AH: the lowest listing, or its usual price (market value
+-- over 3 days or more) when that is lower, since one hopeful listing isn't what it sells for; after the cut.
 function ns.bestSale(id, bound)
   local info = { pcall(C_Item.GetItemInfo, id) }
   local sell = ok(info[1] and info[12])
   local best = type(sell) == "number" and sell > 0 and sell or nil
+  local how = best and "vendor" or nil
   if not bound then
     local it = ns.itemFor(id)
     local ah = it and it[1]
     if type(ah) == "number" and ah > 0 then
+      local okV, mv, days = pcall(ns.marketValue, id)
+      if okV and type(mv) == "number" and mv > 0 and (tonumber(days) or 0) >= 3 and mv < ah then ah = mv end
       local cut = tostring(ns.houseOrFaction and ns.houseOrFaction() or ""):match("%-Neutral$") and 15 or 5
       local net = math.floor(ah * (1 - cut / 100))
-      if not best or net > best then best = net end
+      if not best or net > best then best, how = net, "ah" end
     end
   end
-  return best
+  return best, how
 end
 
 -- The same three for the open auction house only (nil while it is closed).

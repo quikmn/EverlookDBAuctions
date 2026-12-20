@@ -605,17 +605,11 @@ end
 function D.page(app, UI)
   local filter = ""
   app:Section("disenchant", "Disenchanting", function(stack)
-    UI.Header(stack, "Disenchanting", "What your disenchants are worth, and what every character of yours has got.")
-    UI.Stat(stack, "Logged", D.summaryLine)
-    UI.Stat(stack, "Odds", D.oddsLine)
-    UI.Stat(stack, "Latest", function()
-      local log = D.log()
-      local e = log[#log]
-      return e and (date("%Y-%m-%d %H:%M", e.t) .. "  " .. itemText(e.item)) or "nothing yet"
-    end)
-    UI.Note(stack, "Every disenchant on every character goes into one log. Item tooltips then show what you actually got, for that item and for items of its kind and item level.")
+    -- the decision first (your bags: sell or disenchant), then what you have disenchanted
+    UI.Header(stack, "Disenchanting", "Sell it or disenchant it? Your bags at today's prices, and every disenchant you've done.")
     if ns.dePreview then ns.dePreview.build(stack, app, UI) end
-    UI.Header(stack, "Recent disenchants", "Newest first. Hover one for the item.")
+    UI.Header(stack, "Recent disenchants", "Newest first, from every character. Hover one for the item.")
+    UI.Stat(stack, "Logged", D.summaryLine)
     local list
     UI.Input(stack, { placeholder = "Search by item or material", width = 320,
       onChange = function(text) filter = text or ""; if list then list:Refresh() end end })
