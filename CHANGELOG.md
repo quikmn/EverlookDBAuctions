@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.56.1 (2026-12-22)
 
 - Item tooltips show Last bought: what you paid each the last time you bought the item at the auction house, and how long ago. It can be turned off with the other tooltip lines in the settings.
 
