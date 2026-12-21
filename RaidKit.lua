@@ -200,6 +200,13 @@ function RK.known(id)
   return ns.CONSUMABLES and ns.CONSUMABLES.items and ns.CONSUMABLES.items[id] ~= nil or false
 end
 
+-- A class may use it (the catalog's class limit; Consumables.lua reads it).
+function RK.usable(id, class)
+  local C = ns.consumables
+  if C and C.usable then return C.usable(id, class) end
+  return true
+end
+
 -- The buffs: per slot the one worth most, no two in conflict, and one flask (the strongest, however small); drinks
 -- (the extras' rum) however small too.
 -- thin(id): too few auctions (left out, the next best takes its place; nil: no scan, then only known items);
@@ -209,7 +216,8 @@ function RK.pickBuffs(who, thin, fits)
   local cands, top = {}, 0
   for id in pairs(data().items) do
     local it = RK.item(id)
-    if it and not it.pf and it.kind ~= "zanza" and not RK.questOnly(id) and (thin or RK.known(id)) and (not fits or fits(it)) then
+    if it and not it.pf and it.kind ~= "zanza" and not RK.questOnly(id) and (thin or RK.known(id)) and (not fits or fits(it))
+      and RK.usable(id, who.class) then
       local v = RK.value(who, it)
       if v > 0 then
         cands[#cands + 1] = { it = it, v = v }
@@ -272,12 +280,13 @@ local function gives(it, want)
 end
 
 -- The best item of a shared cooldown for a want: the most it gives, thin markets left out. Returns item, want.
-function RK.bestFor(cd, wants, thin)
+function RK.bestFor(cd, wants, thin, class)
   for _, want in ipairs(wants) do
     local list = {}
     for id in pairs(data().items) do
       local it = RK.item(id)
-      if it and it.pf and it.cd == cd and gives(it, want) > 0 and not RK.questOnly(id) and (thin or RK.known(id)) then
+      if it and it.pf and it.cd == cd and gives(it, want) > 0 and not RK.questOnly(id) and (thin or RK.known(id))
+        and RK.usable(id, class) then
         list[#list + 1] = it
       end
     end
@@ -352,7 +361,7 @@ function RK.plan(o)
     end
     if strongest then out.protMissing = strongest end
   end
-  local pot, want = RK.bestFor(POTION_CD, RK.potionWants(who), o.thin)
+  local pot, want = RK.bestFor(POTION_CD, RK.potionWants(who), o.thin, who.class)
   if pot and uses > 0 then
     local each = want == "health" and 1 or uses
     out.main[#out.main + 1] = { id = pot.id, n = pulls * each, kind = "potion", slot = "Potion",
@@ -361,7 +370,7 @@ function RK.plan(o)
   end
   -- extras: healing potions for a bad pull when the spec's own potion is another; a rune for mana users
   if want ~= "health" then
-    local heal = RK.bestFor(POTION_CD, { "health" }, o.thin)
+    local heal = RK.bestFor(POTION_CD, { "health" }, o.thin, who.class)
     if heal and pulls > 0 then
       local n = math.ceil(pulls / 2)
       out.extras[#out.extras + 1] = { id = heal.id, n = n, kind = "potion", slot = "Potion",
@@ -369,7 +378,7 @@ function RK.plan(o)
     end
   end
   if want == "mana" or (pot and gives(pot, "mana") > 0) then
-    local rune = RK.bestFor(RUNE_CD, { "mana" }, o.thin)
+    local rune = RK.bestFor(RUNE_CD, { "mana" }, o.thin, who.class)
     if rune and pulls > 0 then
       out.extras[#out.extras + 1] = { id = rune.id, n = pulls, kind = "rune", slot = "Rune",
         why = ("Rune: its own cooldown, one a pull, %d %s"):format(pulls, plural(pulls, "pull")) }

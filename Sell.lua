@@ -1484,7 +1484,7 @@ local function askConfirm(job)
   logEnd(job.rec, "ok", "asked to confirm")
   if job.onConfirm then job.onConfirm(job); return end   -- Sell all asks in its own panel
   S.precheck = nil
-  S.frame.confirm.text:SetText("The auction house asks you to confirm this post.")
+  S.frame.confirm.text:SetText("The auction house asks you to confirm. Use Post anyway here, not Blizzard's box.")
   S.frame.confirm:Show()
   setStatus(("Confirm: post %s x %s at %s each, or don't."):format(num(job.qty), job.name, money(job.unit)), T.accent)
   updateTotals()
@@ -1555,6 +1555,18 @@ local function postJob(g, loc, qty, unit, dur, extra)
     -- quantity is how many auctions of one; the buyout is per auction, so per item (as Blizzard's own Sell tab does)
     okCall, needsConfirm = pcall(AH.PostItem, loc, dur, qty, nil, unit)
   end
+  -- you already said yes to our own "Post anyway?" for this price: the auction house's own ask is confirmed at once,
+  -- in the same click and before anything else runs. Waiting for a second click left Blizzard's confirm box up as
+  -- well, and its button then failed ("Interface action failed because of an AddOn"): the box was opened from
+  -- inside our post call, so the game counted it as ours.
+  local sureDone = false
+  if okCall and needsConfirm == true and job.sure then
+    if g.commodity and AH.ConfirmPostCommodity then
+      sureDone = pcall(AH.ConfirmPostCommodity, loc, dur, qty, unit)
+    elseif not g.commodity and AH.ConfirmPostItem then
+      sureDone = pcall(AH.ConfirmPostItem, loc, dur, qty, nil, unit)
+    end
+  end
   if Q and Q.holdForPost then Q.holdForPost(4) end
   local act = gateBegin("post", function() postDropped(job) end)
   job.act = act
@@ -1568,7 +1580,7 @@ local function postJob(g, loc, qty, unit, dur, extra)
   end
   -- several of an item go up one auction at a time; count them until the last one is up
   if not g.commodity and qty > 1 then job.multi = { 0, qty } end
-  if needsConfirm == true then askConfirm(job) else waitForPost(job) end
+  if sureDone then waitForPost(job) elseif needsConfirm == true then askConfirm(job) else waitForPost(job) end
   return job
 end
 
@@ -1613,7 +1625,7 @@ local function post(sure)
   end
   S.precheck = nil
   if S.frame.confirm:IsShown() then S.frame.confirm:Hide() end
-  postJob(g, loc, qty, unit, dur)
+  postJob(g, loc, qty, unit, dur, (gate == "confirm" and confirmed) and { sure = true } or nil)
 end
 
 local confirmJob   -- below

@@ -32,6 +32,7 @@ H.PAGES = {
   { id = "crafts", title = "Crafting profit", icon = "hammer" },
   { id = "gear", title = "Gear upgrades", icon = "sword" },
   { id = "raidkit", title = "Raid kit", icon = "shield" },
+  { id = "leveling", title = "Cheap consumables", icon = "flask" },
   { id = "quests", title = "Quest items", icon = "scroll" },
   { id = "favor", title = "Merchant's Favor", icon = "star" },
   { id = "skillup", title = "Level a profession", icon = "flask" },
@@ -44,7 +45,7 @@ H.GROUPS = { { id = "main" }, { id = "ah", title = "Auction house" }, { id = "pl
 H.MENU = {
   { "main", { "home" } },
   { "ah", { "buy", "sell", "quicksell", "auctions" } },
-  { "plan", { "search", "deals", "shopping", "crafts", "skillup", "gear", "raidkit", "quests", "disenchant", "favor" } },
+  { "plan", { "search", "deals", "shopping", "crafts", "skillup", "gear", "leveling", "raidkit", "quests", "disenchant", "favor" } },
   { "gold", { "log", "gold", "where" } },
 }
 
@@ -957,6 +958,9 @@ function H.addPages(a)
   -- Raid kit (RaidKit.lua): a raid night's consumables and their cost
   local RK = ns.raidKit
   if RK then page("raidkit", RK.build, RK.show, RK.hide, { escape = function() return RK.escape() end }) end
+  -- Cheap consumables (Leveling.lua): the cheap leveling consumables for a class and level
+  local LV = ns.leveling
+  if LV then page("leveling", LV.build, LV.show, LV.hide, { escape = function() return LV.escape() end }) end
   page("favor", buildFavor, function() fillFavor() end)
   page("skillup", buildSkill, function() fillSkill() end)
   -- Quest items (Quests.lua): what the quests in your log need from the auction house
@@ -1054,6 +1058,8 @@ function H.homePage()
         onClick = function() H.open("deals") end },
       { label = "Shopping lists", icon = "list", desc = "Your lists, ready to buy at the auction house.", shown = has("shopping"),
         onClick = function() H.open("shopping") end },
+      { label = "Cheap consumables", icon = "flask", desc = "The cheap consumables worth using while leveling, for a class and level.", shown = has("leveling"),
+        onClick = function() if ns.leveling then ns.leveling.open() else H.open("leveling") end end },
       { label = "Raid kit", icon = "shield", desc = "Consumables for a raid night: what to buy and what it costs.", shown = has("raidkit"),
         onClick = function() if ns.raidKit then ns.raidKit.open() else H.open("raidkit") end end },
     },

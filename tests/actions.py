@@ -349,6 +349,23 @@ def sell_paths(source_of, S, check):
     fire("AUCTION_HOUSE_POST_ERROR")
     check(log()[1].how == "refused" and log()[1].why == "Not enough money", f"refused: {log()[1].how} {log()[1].why}")
 
+    # after our own "Post anyway?" (sure), the auction house's own ask is confirmed in the same click
+    fresh()
+    G.POST_RETURNS = True
+    job = C.postJob(g, G.LOC, 5, 99, 2, lua.table(sure=True))
+    G.POST_RETURNS = False
+    check(order()[:2] == ["PostCommodity", "ConfirmPostCommodity"], f"confirmed in the same click: {order()}")
+    check(not St.warned, "no second confirm asked")
+    St.systemLine("Auction created.")
+    check(log()[1].how == "ok", "and went through")
+    # without our yes first, the auction house's ask still shows our confirm
+    fresh()
+    G.POST_RETURNS = True
+    C.postJob(g, G.LOC, 5, 99, 2)
+    G.POST_RETURNS = False
+    check("ConfirmPostCommodity" not in order() and St.warned, f"asks first: {order()}")
+    St.warned = None
+
     # the confirm call goes out first too
     fresh()
     cj = lua.table(name="Linen Cloth", qty=5, unit=10, commodity=True, loc=G.LOC, dur=2, id=2589, key="2589:0")

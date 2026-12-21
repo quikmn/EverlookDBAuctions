@@ -209,7 +209,24 @@ function D.showBlizzard(id)
   if D.docked then D.passthrough(true) end
   return true
 end
-function D.blizzardOff() D.passthrough(false) end
+-- One of our pages replaces Blizzard's view. Blizzard's Sell and Auctions views could draw over our pages, so
+-- Blizzard's Buy view goes back under the window: our pages and the Deals and search views are built over that one.
+-- The window is raised again on the next frame too, in case Blizzard raised parts of its views after the switch.
+function D.blizzardOff()
+  if D.docked and D.ahOpen() then
+    local ah = ahFrame()
+    local cur = ah and rawget(ah, "selectedTab")
+    if cur ~= nil and cur ~= D.TAB_OF.buy then clickTab(D.TAB_OF.buy) end
+  end
+  D.passthrough(false)
+  if C_Timer and C_Timer.After then
+    C_Timer.After(0, function()
+      local a = app()
+      local f = a and a.window
+      if f and D.docked and not D.through and ns.raise then ns.raise(f) end
+    end)
+  end
+end
 
 -- Another addon's tab under the auction house: its view shows beside the menu, with no page of ours lit.
 local function reveal()

@@ -136,16 +136,64 @@ function C.list()
       end
       if same and rec.class then
         out[#out + 1] = { key = key, name = rec.name or key, class = rec.class, level = rec.level, me = key == meKey,
-          at = rec.at, rec = rec }
+          at = rec.at, rec = rec, test = rec.test == true }
       end
     end
   end
   table.sort(out, function(a, b)
     if a.me ~= b.me then return a.me end
+    if a.test ~= b.test then return b.test end   -- test characters after the real ones
     if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
     return tostring(a.name) < tostring(b.name)
   end)
   return out
+end
+
+-- Test characters: made up on the Gear upgrades page ("a level 10 Beast Mastery hunter") to shop for a class and
+-- level nobody on the account has. A class and a level, nothing worn (every slot is empty, so the best item for
+-- each slot shows). Saved with the alts under "test:<n>", listed with them, forgotten the same way.
+C.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+C.CLASS_ID = { WARRIOR = 1, PALADIN = 2, HUNTER = 3, ROGUE = 4, PRIEST = 5, SHAMAN = 7, MAGE = 8, WARLOCK = 9, DRUID = 11 }
+
+function C.className(class)
+  local names = rawget(_G, "LOCALIZED_CLASS_NAMES_MALE")
+  local n = type(names) == "table" and names[class]
+  if type(n) == "string" and n ~= "" then return n end
+  class = tostring(class or "?")
+  return class:sub(1, 1) .. class:sub(2):lower()
+end
+
+local function clampLevel(level)
+  level = math.floor(tonumber(level) or 1)
+  if level < 1 then level = 1 elseif level > 60 then level = 60 end
+  return level
+end
+
+-- Adds one: returns its key.
+function C.addTest(class, level)
+  if not C.CLASS_ID[class] then return nil end
+  local all = C.all()
+  local n = 1
+  while all["test:" .. n] do n = n + 1 end
+  local key = "test:" .. n
+  all[key] = { test = true, name = C.className(class), class = class, classID = C.CLASS_ID[class],
+    level = clampLevel(level), items = {}, at = now() }
+  return key
+end
+
+-- A test character's level. True when it is one (and the level is set).
+function C.setLevel(key, level)
+  local rec = key and C.all()[key]
+  if type(rec) ~= "table" or not rec.test then return false end
+  rec.level = clampLevel(level)
+  rec.at = now() + (rec.at == now() and 1 or 0) -- a new context (its scores are for the old level)
+  C.contexts[key] = nil
+  return true
+end
+
+function C.isTest(key)
+  local rec = key and C.all()[key]
+  return type(rec) == "table" and rec.test == true
 end
 
 -- Forgets a character (never the one you play). Returns true when one was forgotten.

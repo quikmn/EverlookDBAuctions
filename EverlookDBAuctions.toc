@@ -44,6 +44,8 @@ ConsumablesData.lua
 Consumables.lua
 RaidKitData.lua
 RaidKit.lua
+LevelingEnchantsData.lua
+Leveling.lua
 Deals.lua
 Flips.lua
 Watch.lua

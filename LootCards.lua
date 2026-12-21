@@ -16,7 +16,8 @@ ns.lootCards = L
 local SHOW_FOR = 5      -- seconds on screen, then a fade of FADE
 local FADE = 0.6
 local MAX = 5           -- cards at once; the oldest goes first
-local W, H, ICON, GAP = 300, 46, 34, 6
+-- a slim bar: icon, name, price on one line, on a see-through shade (not a full window card)
+local W, H, ICON, GAP = 240, 22, 18, 3
 -- Where the newest card goes: db.lootPos = { x, y } (its top right corner, from the screen's top right), else the right
 -- side under the buffs, left of the minimap. /eah lootmove to drag it.
 
@@ -93,11 +94,12 @@ local pool = {}
 -- card; a click opens the AH log on Looted.
 local function moreLink(f, label, mode)
   local b = CreateFrame("Button", nil, f)
-  b:SetSize(64, 16)
-  b:SetPoint("TOPRIGHT", -8, -5)
+  b:SetSize(14, H)
+  b:SetPoint("RIGHT", -2, 0)
   b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  b.text:SetPoint("RIGHT")
-  b.text:SetText(label .. " >")
+  b.text:SetPoint("CENTER")
+  b.text:SetText(">")
+  b.label = label
   b.text:SetTextColor(0.62, 0.66, 0.72)
   b:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 0.82, 0); f.age = math.min(f.age or 0, 1) end)
   b:SetScript("OnLeave", function(self) self.text:SetTextColor(0.62, 0.66, 0.72) end)
@@ -111,39 +113,36 @@ local function moreLink(f, label, mode)
 end
 
 local function makeCard()
-  local EUI = LibStub and LibStub("EverlookUI-1", true)
-  local f = CreateFrame("Frame", nil, UIParent, (not EUI) and "BackdropTemplate" or nil)
+  local f = CreateFrame("Frame", nil, UIParent)
   f:SetSize(W, H)
   f:SetFrameStrata("FULLSCREEN_DIALOG")
   f:EnableMouse(false)
-  if EUI then
-    local T = EUI.MakeTheme(ns.T and ns.T.accent or { 1, 0.82, 0 })
-    f.eluiTheme = T
-    EUI.WindowChrome(f, T)
-  elseif f.SetBackdrop then
-    f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-    f:SetBackdropColor(0.07, 0.09, 0.12, 0.96)
-    f:SetBackdropBorderColor(0.22, 0.26, 0.32, 1)
-  end
+  -- the shade: dark, see-through, fading out toward the left
+  f.bg = f:CreateTexture(nil, "BACKGROUND")
+  f.bg:SetAllPoints()
+  f.bg:SetColorTexture(1, 1, 1, 1)
+  local okG = CreateColor and f.bg.SetGradient and pcall(f.bg.SetGradient, f.bg, "HORIZONTAL",
+    CreateColor(0.03, 0.04, 0.06, 0.15), CreateColor(0.03, 0.04, 0.06, 0.7))
+  if not okG then f.bg:SetColorTexture(0.03, 0.04, 0.06, 0.5) end
+  -- a thin line in the item's quality colour along the left edge
+  f.iconBorder = f:CreateTexture(nil, "BORDER")
+  f.iconBorder:SetPoint("TOPLEFT")
+  f.iconBorder:SetPoint("BOTTOMLEFT")
+  f.iconBorder:SetWidth(2)
   f.icon = f:CreateTexture(nil, "ARTWORK")
   f.icon:SetSize(ICON, ICON)
-  f.icon:SetPoint("LEFT", 8, 0)
+  f.icon:SetPoint("LEFT", 6, 0)
   f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  f.iconBorder = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-  f.iconBorder:SetPoint("TOPLEFT", f.icon, -1, 1)
-  f.iconBorder:SetPoint("BOTTOMRIGHT", f.icon, 1, -1)
-  f.name = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.name:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 10, -1)
-  f.name:SetPoint("RIGHT", -10, 0)
+  moreLink(f, "Loot log", "looted")
+  f.sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.sub:SetPoint("RIGHT", f.more, "LEFT", -2, 0)
+  f.sub:SetJustifyH("RIGHT")
+  f.sub:SetTextColor(0.8, 0.82, 0.86)
+  f.name = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  f.name:SetPoint("LEFT", f.icon, "RIGHT", 6, 0)
+  f.name:SetPoint("RIGHT", f.sub, "LEFT", -6, 0)
   f.name:SetJustifyH("LEFT")
   f.name:SetWordWrap(false)
-  f.sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  f.sub:SetPoint("BOTTOMLEFT", f.icon, "BOTTOMRIGHT", 10, 1)
-  f.sub:SetPoint("RIGHT", -10, 0)
-  f.sub:SetJustifyH("LEFT")
-  f.sub:SetTextColor(0.62, 0.66, 0.72)
-  moreLink(f, "Loot log", "looted")
-  f.name:SetPoint("RIGHT", f.more, "LEFT", -6, 0)
   f:SetScript("OnUpdate", function(self, el)
     self.age = (self.age or 0) + el
     local a = self.age
@@ -277,10 +276,7 @@ local function fill(card)
     card.iconBorder:SetColorTexture(0.75, 0.62, 0.15, 0.9)
     card.name:SetText(money(e.copper))
     card.name:SetTextColor(1, 0.82, 0)
-    card.sub:SetText("Money")
-    card.name:ClearAllPoints()
-    card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
-    card.name:SetPoint("RIGHT", -10, 0)
+    card.sub:SetText("")
     return
   end
   card.icon:SetTexture(e.icon or 134400)
@@ -289,15 +285,10 @@ local function fill(card)
   card.iconBorder:SetColorTexture(r, g, b, 0.9)
   card.name:SetText((e.count > 1 and (e.count .. "x ") or "") .. (e.name or "?"))
   card.name:SetTextColor(r, g, b)
+  -- the worth on the right: the auction price (all of them), "vendor" when it is only what a vendor pays
   local each, src = L.worth(e.id)
-  -- the name in the middle when there is no price under it
-  card.name:ClearAllPoints()
-  if each then card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1) else card.name:SetPoint("LEFT", card.icon, "RIGHT", 10, 0) end
-  card.name:SetPoint("RIGHT", -10, 0)
   if each then
-    local total = each * e.count
-    card.sub:SetText((e.count > 1 and ("%s (%s each)"):format(money(total), money(each)) or money(total))
-      .. (src == "vendor" and "  at a vendor" or src == "shared" and "  at the AH (other players' scan)" or "  at the auction house"))
+    card.sub:SetText(money(each * e.count) .. (src == "vendor" and " |cff8d94a3vendor|r" or ""))
   else
     card.sub:SetText("")
   end

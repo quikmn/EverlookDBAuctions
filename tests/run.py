@@ -158,6 +158,7 @@ def main() -> int:
     failures += list_import()
     failures += buy_list()
     failures += consumables()
+    failures += leveling()
     failures += raid_kit()
     failures += quests_tab()
     failures += shard_flips()
@@ -5571,7 +5572,7 @@ def home_page():
     if page is None:
         return failures
     labels = [page.rows[i].label for i in range(1, len(page.rows) + 1)]
-    check(labels == ["Search", "Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists", "Raid kit"],
+    check(labels == ["Search", "Gold and income", "Looted today", "Gear upgrades", "Crafting profit", "Deals", "Shopping lists", "Cheap consumables", "Raid kit"],
           f"the rows: {labels}")
     check(page.primary is None, "no Search prices link: Search is the first tab")
     check(page.rows[1].page is True, "Search is the page shown when you open Auctions")
@@ -8339,6 +8340,11 @@ def ah_dock():
     tab_hook = lua.eval("function(t) local s = t.scripts and t.scripts.OnClick; if s then s(t) end end")
     tab_hook(ah.Tabs[1])
     check(app.current in ("buy", "auctions"), f"Blizzard's own tabs still work: {app.current}")
+    app.Open(app, "auctions")
+    check(ah.selectedTab == 3, "My auctions again")
+    app.Open(app, "deals")
+    check(ah.selectedTab == 1,
+          f"one of our pages puts Blizzard's Buy view back under it (not My auctions): {ah.selectedTab}")
     app.Open(app, "quicksell")
     check(H.ahNote("quicksell", True) != H.AWAY, "at the auction house no away note")
     ah.shown = False
@@ -8755,7 +8761,8 @@ def upgrades_alts():
     check("Prayer" in texts[1] and "34" in texts[1] and "(you)" not in texts[1] and items[2].value == key, f"the alt: {texts[1]}")
     check(texts[1].startswith("|cffffffff"), f"class-coloured: {texts[1]}")
     check(items[3].title and "Log in once on an alt to add it" in texts[2], "the hint for alts not seen yet")
-    check("Forget a character" in texts[3], "forget is in the list")
+    check(items[4].value == "\0add" and "Add a test character" in texts[3], f"add a test character: {texts[3]}")
+    check("Forget a character" in texts[4], "forget is in the list")
 
     # --- the scan
     lua.execute("""DB.scans = { { realm = "Test", side = "Alliance", at = 1699990000, rows = {
@@ -8827,6 +8834,31 @@ def upgrades_alts():
     check(U.result.whoKey is None and [c.name for c in C.list().values()] == ["Grom"], "the page is back to you")
     items = V.charItems()
     check(not any("Forget" in (items[i].text or "") for i in range(1, len(items) + 1)), "no forget without alts")
+
+    # a test character: a level 40 priest, nothing worn, every slot's best for that level
+    ci = V.classItems()
+    check([ci[i].value for i in range(2, len(ci) + 1)] == ["WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN",
+          "MAGE", "WARLOCK", "DRUID"], "the classes")
+    li = V.levelItems("PRIEST")
+    check(li[len(li)].value == 60 and li[4].value == 10, "levels to start from")
+    tkey = V.addTest("PRIEST", 40)
+    r = U.result
+    check(tkey == "test:1" and V.who == tkey and r.whoKey == tkey, f"added and shown: {tkey}")
+    check(r.slots.head.best and r.slots.head.best.id == 211, "the cloth hood: nothing worn, so it is an upgrade")
+    check(r.slots.mainhand.best is None, "still never the warrior's axe")
+    check(r.slots.hands.best is not None, "level 40: the level 40 gloves fit now")
+    check("Priest" in F.charText.text and "40" in F.charText.text and "(test)" in F.charText.text, f"the dropdown: {F.charText.text}")
+    check(F.testLevel.shown and F.testLevel.text == "40", "its level box")
+    check(V.setTestLevel(34) is True and U.result.slots.hands.best is None and F.testLevel.text == "34",
+          "level 34: the gloves wait for 40 again")
+    check(V.setTestLevel(99) is True and C.all()[tkey].level == 60, "levels stay 1-60")
+    names = [c.name for c in C.list().values()]
+    check(names == ["Grom", "Priest"], f"listed after you: {names}")
+    check(C.record() is not None and C.all()[tkey].level == 60, "a login doesn't touch it")
+    V.pickChar("")
+    check(not F.testLevel.shown, "no level box for you")
+    check(V.setTestLevel(10) is False, "your level can't be set")
+    check(V.forgetChar(tkey) is True and C.all()[tkey] is None, "forgotten like an alt")
     return failures
 
 
@@ -10170,6 +10202,132 @@ def consumables():
     return failures
 
 
+def leveling():
+    """Cheap consumables (Leveling.lua): the Value-tier picks for a class, spec and level (Consumables.lua's data),
+    amounts for an hour, starting as you, the level clamped to 1-60, the band text, what Buy hands to Buy this list
+    (quest-only items left out), and the page: it draws its rows, a row searches its item, the class picker resets the
+    spec."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("MOCK_DB = {}; NOW = 1800000000")
+    lua.execute("function UnitClass() return 'Mage', 'MAGE' end; function UnitLevel() return 23 end")
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    ns.db = lua.eval("function() return MOCK_DB end")
+    for name in ["UpgradesData.lua", "Upgrades.lua", "ConsumablesData.lua", "Consumables.lua", "Hub.lua",
+                 "RaidKitData.lua", "LevelingEnchantsData.lua", "Leveling.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    LV, C = ns.leveling, ns.consumables
+    G = lua.globals()
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("leveling: " + what)
+
+    seq = lambda t: [t[i] for i in range(1, len(t) + 1)]
+
+    # class-limited items: Scroll of Rat Familiar (275069) is for mages only, Rage Potion (5631) warriors and druids
+    check(C.usable(275069, "MAGE") and not C.usable(275069, "HUNTER"), "Rat Familiar: mages only")
+    check(C.usable(5631, "WARRIOR") and C.usable(5631, "DRUID") and not C.usable(5631, "PRIEST"), "Rage Potion: warriors, druids")
+    check(C.usable(2455, "HUNTER"), "Minor Mana Potion: everyone")
+    for lv in range(5, 61, 5):
+        for spec in ("beastmastery", "marksmanship", "survival", "survivalmelee"):
+            hp = C.picks("HUNTER", spec, lv, "value")
+            ids = [hp.buffs[i] for i in range(1, len(hp.buffs) + 1)] + [hp.fight[i] for i in range(1, len(hp.fight) + 1)]
+            check(275069 not in ids and 277483 not in ids, f"no mage scroll for a {spec} hunter at {lv}: {ids}")
+
+    i = LV.inputs()
+    check(i["class"] == "MAGE" and i.level == 23 and i.spec is not None, f"starts as you: {i['class']} {i.spec} {i.level}")
+    p = C.picks("MAGE", i.spec, 23, "value")
+    rows = seq(LV.rows("MAGE", i.spec, 23))
+    want = seq(p.buffs) + seq(p.fight)
+    check([r.id for r in rows if r.id] == want and len(want) > 0, f"the Value picks of the 20 band: {want}")
+    check([r.head for r in rows if r.head] == ["Always on", "Per fight"], "headings")
+    fight = [r for r in rows if r.id and r.fight]
+    check(all(r.n == 3 for r in fight), "a per-fight item: 3 for an hour")
+    buffs = [r for r in rows if r.id and not r.fight]
+    check(all(r.n == C.amount(r.id, 1) for r in buffs), "a buff: enough for an hour")
+    check(LV.clampLevel("0") == 1 and LV.clampLevel("75") == 60 and LV.clampLevel("x") is None, "level kept to 1-60")
+    check(LV.bandText(23) == "levels 20-24" and LV.bandText(60) == "level 60" and LV.bandText(3) == "levels 3-9",
+          f"band text: {LV.bandText(23)} / {LV.bandText(60)} / {LV.bandText(3)}")
+    check(LV.fixSpec("WARRIOR", "frost") != "frost", "a spec the class doesn't have becomes the class's first")
+    quest = lua.eval("{ { head = 'Always on' }, { id = 1, n = 2 }, { id = 2, n = 1, quest = true }, { id = 3, n = 0 } }")
+    got = [(x[1], x[2]) for x in seq(LV.buyItems(quest))]
+    check(got == [(1, 2)], f"Buy leaves out headings, quest-only items and zero counts: {got}")
+
+    # enchants: one per slot, reachable at the level, under the price cap, worth most with the weights
+    def picks(cls, level, w, price=100):
+        pr = lua.eval(f"function(id) return {price} end") if price is not None else lua.eval("function() return nil end")
+        return {p.slot: p for p in seq(LV.enchants(cls, "x", level, pr, lua.table_from(w)))}
+    war = {"sta": 1, "str": 2, "armor": 0.02, "ap": 1, "mhdps": 10}
+    got = picks("WARRIOR", 20, war)
+    check(got.get("wrist") and got["wrist"].e.name == "Stamina +3", f"bracers at 20: {got.get('wrist') and got['wrist'].e.name}")
+    check(got.get("chest") and got["chest"].e.item == 252437,
+          f"chest at 20: the Forceful Medium Armor Kit (AP and armor) beats Stamina +3: {got.get('chest') and got['chest'].e.name}")
+    check(got.get("shield") is None and got.get("ranged") is None, "no shield enchant below skill 105, no ranged for warriors")
+    check(picks("WARRIOR", 25, war).get("shield") is not None, "a shield enchant at 25 (skill 125)")
+    check(all(LV.reachable(p.e, 20) for p in got.values()), "nothing above the level")
+    mage = picks("MAGE", 20, {"int": 1, "sp": 1, "sta": 0.5})
+    check(mage.get("shield") is None and mage.get("weapon") is None, f"a caster: no shield, no weapon damage: {sorted(mage)}")
+    check(not picks("WARRIOR", 20, war, price=10 ** 6), "over the price cap: nothing")
+    check(picks("WARRIOR", 20, war, price=None).get("wrist") is not None, "no price yet still counts")
+    check(LV.cap(20) == 4000 and LV.cap(60) == 36000, "the cap: 40s at 20, 3g60 at 60")
+    low = picks("WARRIOR", 6, war)
+    check(all((p.e.skill or 0) <= 30 and (p.e.req or 0) <= 6 for p in low.values()), "level 6: skill 30 and level 6 at most")
+    hunter = picks("HUNTER", 20, {"agi": 1, "rap": 1, "rdps": 10})
+    check(hunter.get("ranged") and hunter["ranged"].e.item == 4407, f"a hunter's scope at 20: {hunter.get('ranged') and hunter['ranged'].e.name}")
+    rows = LV.enchantRows(lua.table_from([got["wrist"], got["chest"]]))
+    buy = {x[1]: x[2] for x in seq(LV.buyItems(rows))}
+    check(buy == {10940: 2, 252437: 1}, f"Buy: the reagents and the kit: {buy}")
+    tot, unp = LV.total(rows, lua.eval("function(id) return 100 end"))
+    check(tot == 300 and unp == 0, f"the enchants' total: {tot}")
+    w = LV.weights("MAGE", "frost", 23)
+    check(w["int"] is not None or w["sp"] is not None, "the spec's own leveling weights from Upgrades")
+
+    # the page
+    H = ns.hub
+    lua.execute("""
+      HUB_APP = { sections = { home = {}, search = {}, gear = {}, leveling = {} }, shown = true, current = "gear",
+        T = LibStub("EverlookUI-1").Theme, window = CreateFrame("Frame") }
+      function HUB_APP:Open(id) self.shown = true; self.current = id or self.current or "home" end
+      function HUB_APP:Close() self.shown = false end
+      function HUB_APP:IsShown() return self.shown end
+    """)
+    ns.app = G.HUB_APP
+    H.ready = True
+    check(LV.open() and G.HUB_APP.current == "leveling" and LV.backTo == "gear", "opens from Gear upgrades, Back remembers it")
+    holder = lua.eval("CreateFrame('Frame')")
+    ns.itemInfo = lua.eval("function(id) return { 'Item ' .. id, 1, 1, 0, '', '', '', 134400 } end")
+    ns.itemFor = lua.eval("function(id) return { 150 } end")
+    ns.pricesAt = lua.eval("function() return NOW, false end")
+    try:
+        LV.build(holder)
+        LV.render()
+        V = LV.view
+        shown = [r for r in V.rows.values() if r.shown and r.edbRow is not None]
+        ench = [r for r in shown if r.edbRow.ench is not None]
+        check(len(shown) - len(ench) == len(want), f"the page draws a row per pick ({len(shown) - len(ench)} of {len(want)})")
+        check(len(ench) > 0, "and the enchants under them")
+        check("an hour of consumables and the enchants" in (V.total.text or ""), f"the total line: {V.total.text}")
+        check(V.backBtn.label.text == "Back", "Back, since it was opened from another page")
+        first = shown[0]
+        first.scripts.OnClick(first)
+        check(G.HUB_APP.current == "search" and H.searchBack == "leveling", "a row searches its item, with a way back")
+        G.HUB_APP.current = "leveling"
+        LV.settings()["class"] = "WARRIOR"
+        LV.settings().spec = "frost"
+        LV.render()
+        check(LV.inputs().spec != "frost" and LV.inputs()["class"] == "WARRIOR", "another class: its own spec")
+        V.mine.scripts.OnClick(V.mine)
+        check(LV.inputs()["class"] == "MAGE" and LV.inputs().level == 23, "Me puts you back")
+    except Exception as e:  # noqa: BLE001
+        failures.append(f"leveling: the page fails: {e}")
+    return failures
+
+
 def raid_kit():
     """Raid kit (RaidKit.lua, RaidKitData.lua): the counting (hours, deaths, the potions' shared cooldown), the
     fallback past thin markets, the protection potion Onyxia's Lair starts with, the copied list, ticks, and the page
@@ -10242,9 +10400,9 @@ def raid_kit():
         return r[0] if isinstance(r, tuple) else r
 
     check(cnt(it(9187), 2, 0) == 2 and cnt(it(9187), 3, 0) == 3, "a 1-hour elixir: one an hour")
-    check(cnt(it(13452), 2, 0) == 4 and cnt(it(13452), 2.5, 0) == 5, "a 30-minute elixir: two an hour, rounded up")
+    check(cnt(it(12451), 2, 0) == 4 and cnt(it(12451), 2.5, 0) == 5, "a 30-minute elixir (Juju Power): two an hour, rounded up")
     check(cnt(it(20452), 2, 0) == 8, "15-minute food: 8 for 2 hours")
-    check(cnt(it(13452), 2, 3) == 7 and cnt(it(20452), 2, 1) == 9 and cnt(it(10309), 2, 2) == 6,
+    check(cnt(it(12451), 2, 3) == 7 and cnt(it(20452), 2, 1) == 9 and cnt(it(10309), 2, 2) == 6,
           "elixirs, food and scrolls: one more per death")
     check(cnt(it(21151), 2, 2) == 10, "rum: lost on death too")
     check(cnt(it(13510), 2, 0) == 1 and cnt(it(13510), 3, 0) == 2 and cnt(it(13510), 2, 4) == 1,

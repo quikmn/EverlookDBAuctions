@@ -1,5 +1,17 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Quick sell: "Post anyway?" no longer ends in "Interface action failed because of an AddOn". When you have already said yes to our own price check, the auction house's second ask is confirmed in the same click, so Blizzard's confirm box (whose button failed) is never needed.
+- Loot cards are now slim bars: about half as tall and a bit narrower, one line with the icon, the name in its quality colour and the price on the right, on a see-through shade instead of a solid grey card. The small > on the right still opens the Loot log.
+- New page in the menu: Cheap consumables. Pick a class, spec and level and it lists the cheap consumables worth using while leveling (the planner's Value picks for that level), with what they cost on your auction house. It starts as your own character; Me puts you back.
+- Cheap consumables also suggests one enchant per slot for that level: an enchanter's enchant (bring the reagents; it shows which) or an armor kit or scope you use yourself, including WoW Forever's Mystic (spell power) and Forceful (attack power) armor kits. Each is the one worth most to your spec while leveling, within what an enchanter of about your level can make and what's cheap at that level.
+- At the auction house, Buy these goes through them one item at a time, like Raid kit, reagents and kits included. Click a row to search the item.
+- Also on the Home page, and /eah leveling.
+- Gear upgrades: add a test character from the character list (Add a test character...: a class, then a level). It has nothing on, so every slot shows the best gear for that level; pick its spec as usual, change its level in the box beside it, and Forget it like an alt.
+- Fixed: Cheap consumables and Raid kit could suggest an item your class can't use, such as Scroll of Rat Familiar (mages only) for a hunter, or Rage Potions and Thistle Tea for other classes. Items limited to some classes now show only for those classes.
+- Fixed: at the auction house, after My auctions or Sell, Blizzard's view could show through Deals and the other pages (its Auctions and Bids tabs, list and Cancel Auction button). The addon's pages now put Blizzard's Buy view back under them.
+
 ## v0.54.2 (2026-12-20)
 
 - Disenchanting page: your bags first, as a plain "Sell it: 1g 19s on the AH" or "Disenchant it: about 17s" per item, with the other option in grey. The log of what you've disenchanted is below it.

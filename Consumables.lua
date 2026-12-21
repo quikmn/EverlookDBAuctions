@@ -64,10 +64,31 @@ function C.specs(class)
 end
 
 -- The picks: { buffs = { ids }, fight = { ids } } (empty lists when there are none).
+-- The class IDs of the class tokens (an item's class limit has one bit per class ID - 1).
+C.CLASS_ID = { WARRIOR = 1, PALADIN = 2, HUNTER = 3, ROGUE = 4, PRIEST = 5, SHAMAN = 7, MAGE = 8, WARLOCK = 9, DRUID = 11 }
+
+-- Whether a class may use an item: the catalog's class limit (RaidKitData.lua's c), none = everyone. Scroll of Rat
+-- Familiar is for mages only.
+function C.usable(id, class)
+  local kit = ns.RAIDKIT_DATA and ns.RAIDKIT_DATA.items
+  local mask = kit and kit[id] and kit[id].c
+  local cid = C.CLASS_ID[class or ""]
+  if not mask or not cid then return true end
+  return math.floor(mask / 2 ^ (cid - 1)) % 2 == 1
+end
+
+local function forClass(ids, class)
+  local out = {}
+  for _, id in ipairs(ids or {}) do
+    if C.usable(id, class) then out[#out + 1] = id end
+  end
+  return out
+end
+
 function C.picks(class, spec, level, tier)
   local e = ((data().picks[class] or {})[spec] or {})[C.band(level)]
   if not e then return { buffs = {}, fight = {} } end
-  return { buffs = e[tier] or {}, fight = e[tier .. "_fight"] or {} }
+  return { buffs = forClass(e[tier], class), fight = forClass(e[tier .. "_fight"], class) }
 end
 
 -- How many of an item for `hours` of play: a buff, enough to keep it up (rounded up); a per-fight item,

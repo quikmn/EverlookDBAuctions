@@ -671,6 +671,7 @@ local function charText(c)
   local C = ns.upChars
   local name = C and C.colored(c.name, c.class) or tostring(c.name)
   return name .. " " .. MUTE_HEX .. (c.level and tostring(c.level) or "?") .. "|r" .. (c.me and (" " .. MUTE_HEX .. "(you)|r") or "")
+    .. (c.test and (" " .. MUTE_HEX .. "(test)|r") or "")
 end
 V.charText = charText
 
@@ -684,6 +685,7 @@ function V.charItems()
     if not c.me then alts = alts + 1 end
   end
   items[#items + 1] = { title = true, text = MUTE_HEX .. "Log in once on an alt to add it|r" }
+  items[#items + 1] = { value = "\0add", text = "Add a test character..." }
   if alts > 0 then items[#items + 1] = { value = "\0forget", text = MUTE_HEX .. "Forget a character...|r" } end
   return items
 end
@@ -724,10 +726,42 @@ local function charLabel()
   return C.colored(select(1, C.who()) or "You", U.as(nil, U.class))
 end
 
+-- "Add a test character...": its class, then a level (the page has a box to set any level after).
+V.TEST_LEVELS = { 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 }
+function V.classItems()
+  local C = ns.upChars
+  local items = { { title = true, text = "Test character: class" } }
+  for _, class in ipairs(C.CLASSES) do items[#items + 1] = { value = class, text = C.colored(C.className(class), class) } end
+  return items
+end
+function V.levelItems(class)
+  local C = ns.upChars
+  local items = { { title = true, text = C.className(class) .. ": level (any level later, in the box)" } }
+  for _, lv in ipairs(V.TEST_LEVELS) do items[#items + 1] = { value = lv, text = "Level " .. lv } end
+  return items
+end
+function V.addTest(class, level)
+  local C = ns.upChars
+  local key = C and C.addTest(class, level)
+  if key then V.pickChar(key) end
+  return key
+end
+-- The level box of a test character.
+function V.setTestLevel(level)
+  local C = ns.upChars
+  if not (C and V.who and C.setLevel(V.who, level)) then return false end
+  V.refresh()
+  return true
+end
+
 local function openChars(owner)
   if not (EUI and EUI.OpenPopup) then return end
   openList(owner, V.charItems(), V.who or "", function(v)
-    if v == "\0forget" then
+    if v == "\0add" then
+      openList(owner, V.classItems(), nil, function(class)
+        openList(owner, V.levelItems(class), nil, function(lv) V.addTest(class, lv) end, { width = 220 })
+      end, { width = 200 })
+    elseif v == "\0forget" then
       openList(owner, V.forgetItems(), nil, function(key) V.forgetChar(key) end, { width = 260 })
     else
       V.pickChar(v)
@@ -759,6 +793,17 @@ local function make(parent)
   f.charBtn:SetPoint("TOPLEFT", 12, -9)
   f.charBtn:SetScript("OnClick", function(self) openChars(self) end)
   UI.tip(f.charBtn, "Character", "Upgrades for you or one of your alts on this realm: its class, level and the gear it last wore.")
+  -- a test character's level, beside it (only for one)
+  f.testLevel = UI.input(f, 32, 20, { hint = "1", max = 2, numeric = true, right = true })
+  f.testLevel:SetPoint("LEFT", f.charBtn, "RIGHT", 6, 0)
+  f.testLevel:Hide()
+  local function setLevel(self)
+    local lv = tonumber(self:GetText())
+    if lv then V.setTestLevel(lv) else V.refresh() end
+  end
+  f.testLevel:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  f.testLevel:SetScript("OnEditFocusLost", setLevel)
+  UI.tip(f.testLevel, "Level", "The test character's level (1-60). Enter to apply.")
   f.specBar = CreateFrame("Frame", nil, f)
   f.specBar:SetHeight(20)
   f.specBar:SetPoint("LEFT", f.charBtn, "RIGHT", 8, 0)   -- the title bar says "Gear upgrades"; the spec buttons lead here
@@ -979,6 +1024,14 @@ local function renderNow()
   if not f or not f:IsShown() then return end
   local spec = V.spec()
   if f.charText then f.charText:SetText(charLabel()) end
+  local ctx = V.ctx()
+  local test = ctx and ctx.rec and ctx.rec.test
+  if f.testLevel then
+    f.testLevel:SetShown(test and true or false)
+    if test and not f.testLevel:HasFocus() then f.testLevel:SetText(tostring(ctx.level or 1)) end
+    f.specBar:ClearAllPoints()
+    f.specBar:SetPoint("LEFT", test and f.testLevel or f.charBtn, "RIGHT", 8, 0)
+  end
   layoutSpecs(f)
   for _, b in ipairs(f.specs) do b:EdbActive(spec and b.spec.key == spec.key) end
   if f.other and f.other.EdbActive then f.other:EdbActive(V.otherActive()) end
