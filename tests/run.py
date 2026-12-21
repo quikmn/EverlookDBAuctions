@@ -3480,6 +3480,15 @@ def shared_prices():
     check("AH  shared · 4,002 · 12m = 80c" in tip, f"the tooltip says whose and how old: {tip}")
     # no market values anywhere yet: the market value is the newest (shared) scan's median
     check("30d low = 88c" in tip and "Market value = 94c" in tip, f"the 30-day low uses the shared daily lows too: {tip}")
+    check("Last bought" not in tip, f"nothing bought: no Last bought line: {tip}")
+    lua.execute("""EverlookAuctionsDB.bought = {
+      { id = 2589, q = 20, c = 1600, t = MOCK_TIME - 3 * 86400, h = 'Test-Alliance' },
+      { id = 2589, q = 5, c = 550, t = MOCK_TIME - 2 * 3600, h = 'Test-Alliance' },
+      { id = 4306, q = 1, c = 999, t = MOCK_TIME - 60 } }""")
+    tip = show(2589)
+    check("Last bought  2h ago = 1s 10c" in tip, f"the newest purchase, each: {tip}")
+    e = ns.lastBought(2589)
+    check(e is not None and e.unit == 110 and e.q == 5, "lastBought: the newest one")
     row = ns.scanRowFor("2589:0")
     check(row is not None and row.low == 90 and row.shared and row.at == G.MOCK_TIME - 720, "a version's row from the shared scan")
     check(ns.scanRowFor("4000:7") is None, "a version the newer (shared) scan doesn't list isn't up")

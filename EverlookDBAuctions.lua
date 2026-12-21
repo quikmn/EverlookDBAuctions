@@ -2048,6 +2048,27 @@ local function auctionLines(t, id, tooltip)
       end
     end
   end
+  -- what you paid each the last time you bought it at an auction house (the AH log), and how long ago
+  if tipOn("bought") then
+    local e = ns.lastBought(id)
+    if e then t:Detail("Last bought", Tip.Money(each(e.unit)), { note = tago(e.t) .. " ago" }) end
+  end
+end
+
+-- Your newest auction house purchase of an item (the AH log, db.bought, every character on this account):
+-- { unit = copper each, q, t, h } or nil.
+function ns.lastBought(id)
+  local list = db and db.bought
+  if type(list) ~= "table" or not id then return nil end
+  local best
+  for k = #list, 1, -1 do
+    local e = list[k]
+    if type(e) == "table" and tonumber(e.id) == id and tonumber(e.q) and e.q > 0 and tonumber(e.c) and e.c > 0
+        and (not best or (tonumber(e.t) or 0) > best.t) then
+      best = { unit = e.c / e.q, q = e.q, t = tonumber(e.t) or 0, h = e.h }
+    end
+  end
+  return best
 end
 
 -- Where an item's disenchant chances come from, in a few words.
