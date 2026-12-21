@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.55.1 (2026-12-21)
 
 - Fixed: Blinding Powder showed as "below vendor price", but vendors don't buy it. Items vendors refuse never count as below vendor price now. The addon also learns new ones itself: when a vendor refuses an item you try to sell, it is remembered.
 - Deals no longer shows gray items, or items whose only deal is that a vendor pays more. Those are under Below vendor, now the last chip, as their own list.
