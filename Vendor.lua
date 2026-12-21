@@ -61,13 +61,52 @@ function V.isQuest(id, category)
   return q
 end
 
+-- Items the game gives a sell price but vendors refuse ("The merchant doesn't want that item"). Found in game; more are
+-- learned by themselves: when a vendor refuses an item you try to sell, it is remembered (db.vendorRefuses) and its
+-- vendor price reads as 0 from then on (Search.lua's ns.itemInfo), so it is never a "below vendor price" deal.
+V.NO_BUY = {
+  [5530] = true,   -- Blinding Powder
+}
+function V.refuses(id)
+  if not id then return false end
+  if V.NO_BUY[id] then return true end
+  local d = ns.db and ns.db()
+  return d and type(d.vendorRefuses) == "table" and d.vendorRefuses[id] and true or false
+end
+ns.vendorRefuses = V.refuses
+
+-- Learning: the item last used from your bags at a vendor, and the vendor's refusal within a second of it.
+local lastSold
+function V.noteSellTry(id, t) lastSold = id and { id = id, t = t } or nil end
+function V.noteRefusal(t)
+  if not lastSold or (t or 0) - lastSold.t > 1 then return false end
+  local d = ns.db and ns.db()
+  if not d then return false end
+  d.vendorRefuses = type(d.vendorRefuses) == "table" and d.vendorRefuses or {}
+  d.vendorRefuses[lastSold.id] = true
+  lastSold = nil
+  return true
+end
+if CreateFrame and C_Container and C_Container.UseContainerItem and hooksecurefunc then
+  hooksecurefunc(C_Container, "UseContainerItem", function(bag, slot)
+    if not (MerchantFrame and MerchantFrame:IsShown()) then return end
+    local okC, id = pcall(C_Container.GetContainerItemID, bag, slot)
+    if okC and type(id) == "number" then V.noteSellTry(id, GetTime()) end
+  end)
+  local ev = CreateFrame("Frame")
+  ev:RegisterEvent("UI_ERROR_MESSAGE")
+  ev:SetScript("OnEvent", function(_, _, _, msg)
+    if msg ~= nil and ERR_VENDOR_DOESNT_BUY and msg == ERR_VENDOR_DOESNT_BUY then V.noteRefusal(GetTime()) end
+  end)
+end
+
 -- What a vendor pays for one, or nil while the game hasn't sent the item's details yet. Asks for them, but not more
 -- than once every 30 seconds per item, so a long list doesn't flood the server.
 local asked = {}
 function V.sellOf(id)
   if not id then return nil end
   local c = ns.itemInfo and ns.itemInfo(id)
-  if c then return c[9] or 0, c end
+  if c then return (V.refuses(id) and 0) or c[9] or 0, c end
   local now = GetTime and GetTime() or 0
   if not asked[id] or now - asked[id] > ASK_AGAIN then
     asked[id] = now
@@ -98,7 +137,7 @@ local PENDING_KEEP = 10
 function V.scanDeals(id, units, counts)
   if not units or #units == 0 then return nil end
   local c = ns.itemInfo and ns.itemInfo(id)   -- no load request here: Search.lua loads missing items in batches
-  local sell = c and (c[9] or 0)
+  local sell = c and ((V.refuses(id) and 0) or c[9] or 0)
   if sell then
     if sell <= 0 or V.isQuest(id, c and c[5]) then return nil end
     local out = {}

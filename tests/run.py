@@ -504,6 +504,22 @@ def below_vendor():
     check(got == ["Old Sword", "Linen Cloth"], f"price lt vendor: the same, by profit: {got}")
     got, _, _ = names("belowvendor | sort by price")
     check(got == ["Linen Cloth", "Old Sword"], f"its own sort wins: {got}")
+    # an item vendors refuse although the game gives it a sell price (Blinding Powder) is never below vendor price
+    V.NO_BUY[2589] = True
+    check(V.flip(2589, 1) is None, "a refused item is never below vendor price")
+    check(ns.itemInfo(2589)[9] == 0 and V.sellOf(2589)[0] == 0, "its vendor price reads as 0")
+    check(V.scanDeals(2589, lua.table_from([1, 2]), lua.table_from([5, 5])) is None, "nor a deal in a full scan")
+    V.NO_BUY[2589] = None
+    check(ns.itemInfo(2589)[9] > 0, "and back once it is off the list")
+    check(V.refuses(5530) is True, "Blinding Powder is on the list")
+    # learned: the vendor refuses the item you just tried to sell
+    saved = ns.db()
+    V.noteSellTry(3000, 100)
+    check(V.noteRefusal(103) is False, "a refusal seconds later is not about it")
+    V.noteSellTry(3000, 100)
+    check(V.noteRefusal(100.5) is True and saved.vendorRefuses[3000] is True, "a refusal right after is learned")
+    check(V.refuses(3000) is True, "and kept")
+    saved.vendorRefuses[3000] = None
     got, _, _ = names("belowvendor and profit lt 1s")
     check(got == ["Linen Cloth"], f"profit as a column: {got}")
     got, _, _ = names("belowvendor | sort by stackprofit desc")
@@ -11547,6 +11563,17 @@ def deals_list():
     check(lin and lin[0].reasons[1].kind == "shop" and lin[0].limit == 10, f"a formula max from a list: {lin and lin[0].limit}")
     db.lists = None
 
+    # gray items and vendor-only deals stay out of Deals; Below vendor is their own list
+    def mk(name, quality, *kinds):
+        return lua.table(key=name, id=1, name=name, price=1, limit=1, quality=quality,
+                         reasons=lua.table_from([lua.table(kind=k) for k in kinds]), row=lua.table(key=name))
+    gray, vend, both = mk("Junk", "poor", "vendor", "cheap"), mk("Ore", "common", "vendor"), mk("Silk", "common", "cheap", "vendor")
+    lst = lua.table_from([gray, vend, both])
+    names_of = lambda t: [t[i].name for i in range(1, len(t) + 1)]
+    check(names_of(D.filtered(lst, "all")) == ["Silk"], f"All: no gray, no vendor-only: {names_of(D.filtered(lst, 'all'))}")
+    check(names_of(D.filtered(lst, "cheap")) == ["Silk"], "Under usual price: no gray either")
+    check(names_of(D.filtered(lst, "vendor")) == ["Junk", "Ore", "Silk"], "Below vendor: all of them, gray included")
+
     # Look again: one search per click, then found / gone / no answer
     sent = []
     holder = {}
@@ -12145,6 +12172,7 @@ def deals_buy():
         return tbl(lua.table(key="3000:0", id=3000, name="Old Sword", price=300, limit=400, reasons=tbl(reason), row=sword))
     D.list = sword_deal()
     D.look = lua.table(state="idle")
+    D.viewFilter = "vendor"   # a deal whose only reason is the vendor price shows under Below vendor, not All
     G.ITEMS = tbl(lua.table(auctionID=1, buyoutAmount=350, quantity=1, containsOwnerItem=False, timeLeft=3),
                   lua.table(auctionID=2, buyoutAmount=900, quantity=1, containsOwnerItem=False, timeLeft=3))
     check(D.click() is True and browses["n"] == 1, "one click, one search")

@@ -1,5 +1,10 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Fixed: Blinding Powder showed as "below vendor price", but vendors don't buy it. Items vendors refuse never count as below vendor price now. The addon also learns new ones itself: when a vendor refuses an item you try to sell, it is remembered.
+- Deals no longer shows gray items, or items whose only deal is that a vendor pays more. Those are under Below vendor, now the last chip, as their own list.
+
 ## v0.55.0 (2026-12-21)
 
 - Quick sell: "Post anyway?" no longer ends in "Interface action failed because of an AddOn". When you have already said yes to our own price check, the auction house's second ask is confirmed in the same click, so Blizzard's confirm box (whose button failed) is never needed.

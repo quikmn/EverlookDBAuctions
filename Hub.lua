@@ -407,7 +407,7 @@ H.HOME_SUB = "Everything EverlookDB Auctions keeps for you. At the auction house
 -- Home's line about the Deals: "4 deals in the newest scan: Silk Cloth first (38% of usual). See the Deals page.", or nil.
 function H.dealsLine()
   local D = ns.deals
-  local n = D and #D.list or 0
+  local n = D and (D.mainCount and D.mainCount() or #D.list) or 0
   if n == 0 then return nil end
   local top = D.list[1]
   local why = top.reasons and top.reasons[1] and top.reasons[1].text
@@ -1052,7 +1052,7 @@ function H.homePage()
       { label = "Deals", icon = "coins", desc = "Bargains in the newest scan: under the usual price, below vendor, disenchant flips.", shown = has("deals"),
         value = function()
           local D = ns.deals
-          local n = D and D.list and #D.list or 0
+          local n = D and D.list and (D.mainCount and D.mainCount() or #D.list) or 0
           return n > 0 and D.countText and D.countText(n) or nil
         end,
         onClick = function() H.open("deals") end },

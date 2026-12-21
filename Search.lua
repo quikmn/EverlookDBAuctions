@@ -719,7 +719,7 @@ end
 ns.itemInfoChecked = checked
 
 -- { name, quality, ilvl, reqlevel, category, type, equipLoc, icon, sell, stack } or nil while the game loads it.
-local function itemInfo(id)
+local function itemInfoRaw(id)
   local db = store()
   local saved = db and db.itemInfo[id]
   if type(saved) == "table" then return fresh(db, id, saved) end
@@ -737,6 +737,23 @@ local function itemInfo(id)
   if not c then return nil end
   checked[id] = true
   return remember(db, id, c)
+end
+-- Items vendors won't buy although the game gives them a sell price (Blinding Powder): their vendor price reads as 0
+-- everywhere (Vendor.lua keeps the list and learns new ones from the vendor's "doesn't want that item").
+local noBuy = {}
+local function itemInfo(id)
+  local c = itemInfoRaw(id)
+  if c and (c[9] or 0) > 0 and ns.vendorRefuses and ns.vendorRefuses(id) then
+    local n = noBuy[id]
+    if not n or n.edbOf ~= c then
+      n = {}
+      for k, v in pairs(c) do n[k] = v end
+      n[9], n.edbOf = 0, c
+      noBuy[id] = n
+    end
+    return n
+  end
+  return c
 end
 ns.itemInfo = itemInfo
 ns.packItem, ns.unpackItem = packItem, function(t) return unpackItem(t) end   -- for tests/run.py

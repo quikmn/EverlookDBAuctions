@@ -349,7 +349,7 @@ end
 
 -- The quiet line: "4 deals", or nil when there are none.
 function D.countText(n)
-  n = n or #D.list
+  n = n or D.mainCount()
   if n <= 0 then return nil end
   return ("%d %s"):format(n, n == 1 and "deal" or "deals")
 end
@@ -362,9 +362,9 @@ end
 D.FILTERS = {
   { id = "all", label = "All" },
   { id = "cheap", label = "Under usual price" },
-  { id = "vendor", label = "Below vendor" },
   { id = "flips", label = "Disenchant flips" },
   { id = "watch", label = "Watch list" },
+  { id = "vendor", label = "Below vendor" },
 }
 local FILTER_KIND = { cheap = "cheap", vendor = "vendor", watch = "watch" }
 -- Words that pick a filter (commands and old page names): /eah flips, /eah vendor, /eah deals...
@@ -388,18 +388,47 @@ function D.filterLabel(id)
   return "All"
 end
 
+-- Below vendor is kept apart (the owner: gray items don't belong in Deals; below vendor price is its own list): every
+-- other filter, the "4 deals" count and Home leave out gray items and deals whose only reason is a vendor price. Below
+-- vendor shows every item under what a vendor pays, gray ones included.
+function D.isMain(d)
+  if type(d) ~= "table" or d.quality == "poor" then return false end
+  local vendor = false
+  for _, r in ipairs(d.reasons or {}) do
+    if r.kind ~= "vendor" then return true end
+    vendor = true
+  end
+  return not vendor
+end
+
 -- The deals (or flips) a filter shows, in the list's order.
 function D.filtered(list, filter, flips)
   if filter == "flips" then return flips or {} end
   local kind = FILTER_KIND[filter]
-  if not kind then return list or {} end
   local out = {}
   for _, d in ipairs(list or {}) do
-    for _, r in ipairs(d.reasons or {}) do
-      if r.kind == kind then out[#out + 1] = d; break end
+    if kind == "vendor" then
+      for _, r in ipairs(d.reasons or {}) do
+        if r.kind == "vendor" then out[#out + 1] = d; break end
+      end
+    elseif D.isMain(d) then
+      if not kind then
+        out[#out + 1] = d
+      else
+        for _, r in ipairs(d.reasons or {}) do
+          if r.kind == kind then out[#out + 1] = d; break end
+        end
+      end
     end
   end
   return out
+end
+
+-- How many deals count for the quiet "4 deals" (Below vendor's own aren't deals).
+function D.mainCount()
+  local n = 0
+  for _, d in ipairs(D.list or {}) do if D.isMain(d) then n = n + 1 end end
+  return n
 end
 
 -- How many each filter shows: { all = 12, cheap = 4, ... }.
