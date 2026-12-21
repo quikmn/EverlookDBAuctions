@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.56.0 (2026-12-21)
 
 - New: High interest (Plan & profit menu, or /eah interest <item>). Follow up to 100 items closely. Every price the addon sees for them is kept with its time and where it came from: your searches, your full scans, the Price Feed and the daily lows. Each item gets a chart by the hour, day, week, month, quarter or year, and one line that says if the price is cheap, normal or high right now. At the auction house, Refresh all checks the whole list in one request, and Check next looks one item up in full. The price points are kept in a small extra addon, EverlookDB Auctions: price history, which comes in the same download.
 - Crafting profit: costs are the current price again. Using what you paid in the last 3 days (the blue costs) is now off unless you turn it on in the settings.
