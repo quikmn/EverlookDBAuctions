@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.55.0 (2026-12-21)
 
 - Quick sell: "Post anyway?" no longer ends in "Interface action failed because of an AddOn". When you have already said yes to our own price check, the auction house's second ask is confirmed in the same click, so Blizzard's confirm box (whose button failed) is never needed.
 - Loot cards are now slim bars: about half as tall and a bit narrower, one line with the icon, the name in its quality colour and the price on the right, on a see-through shade instead of a solid grey card. The small > on the right still opens the Loot log.
