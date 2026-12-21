@@ -10,3 +10,6 @@ ignore:
   - screenshots
   - docs
   - Media/market_art.py
+
+move-folders:
+  EverlookDBAuctions/EverlookDBAuctions_History: EverlookDBAuctions_History

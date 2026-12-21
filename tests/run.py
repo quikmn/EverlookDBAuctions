@@ -105,6 +105,7 @@ def main() -> int:
     check(len(lists2) == 2 and lists2[1].name == "Trinkets" and lists2[1].want is None, "other lists untouched")
 
     failures += crafting_box()
+    failures += interest()
     failures += scroll_bars()
     failures += below_vendor()
     failures += vendor_price()
@@ -7124,6 +7125,9 @@ def profit_paid_check():
             failures.append("profit paid/check: " + what)
 
     lua, ns, W, DB, settings = profit_window_setup(craft_api=True)
+    check(W.paid() is None, "off by default: every cost is the current price")
+    settings.profitpaid.set(True)   # the rest of this test: turned on in the settings
+    check(settings.profitpaid.get() is True and W.paid() is not None, "turned on: what you paid counts")
     Pr = ns.profit
     G = lua.globals()
     tbl = lua.eval("function(...) return { ... } end")
@@ -13093,6 +13097,194 @@ def sale_rate():
     lua.execute("EverlookDB_SaleRates = 'broken'")
     R.reset()
     check(R.line("Test-Alliance", 2589) is None, "a broken file is none")
+    return failures
+
+
+def interest():
+    """High interest (Interest.lua, InterestPage.lua): the list (up to 100), points kept with their source and time
+    (a repeat kept as its moment only), every search and full scan of a followed item adds one, day lows and the Price
+    Feed fill the days nobody was online, candles per view, the verdict, Refresh all and Check next, and the page."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("interest: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    lua.execute("""
+        CHAT = {}
+        DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) CHAT[#CHAT + 1] = m end }
+        STANDARD_TEXT_FONT = "font"
+        wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+        date = os.date
+        NOW = os.time({ year = 2026, month = 12, day = 21, hour = 15 })
+        function time(t) if t then return os.time(t) end return NOW end
+        GetServerTime = function() return NOW end
+        EverlookAuctionsHistoryDB = nil
+    """)
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookUI.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    run(VENDOR_SETUP, "setup", ns)
+    G_ = lua.globals()
+    now = G_.NOW
+    day = 86400
+    # 14 days of lows: one a day, 100c, today's missing (the Price Feed fills the days nobody was online)
+    G_.DAYS = lua.table()
+    for k in range(1, 15):
+        G_.DAYS[(now - k * day) // day] = 100
+    ns.historyDays = lua.eval("function(id) if id == 2589 then return DAYS end end")
+    ns.today = lua.eval("function() return math.floor(NOW / 86400) end")
+    ns.houseOrFaction = lua.eval("function() return 'Test-Alliance' end")
+    ns.itemFor = lua.eval("function(id) if id == 2589 then return { 70, 40, 3, NOW - 600, shared = true } end end")
+    G_.LIVE = lua.table()
+    ns.noteLivePrice = lua.eval("function(id, rows) LIVE[#LIVE + 1] = id end")
+    for name in ["Skin.lua", "Interest.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    I = ns.interest
+    I.hook()
+
+    # --- the list ---------------------------------------------------------------------------------------------------
+    check(I.add(2589, "Linen Cloth") is True and I.has(2589), "an item is added")
+    check(I.add(2589)[0] is False, "not twice")
+    for k in range(1, 100):
+        I.add(10000 + k, f"Item {k}")
+    check(I.count() == 100, f"100 items: {I.count()}")
+    full = I.add(99999, "One too many")
+    check(full[0] is False and full[1] == "full", "the 101st is refused")
+    for k in range(1, 100):
+        I.remove(10000 + k)
+    check(I.count() == 1, "removed again")
+
+    # --- points: kept with their source, a repeat as its moment only -----------------------------------------------
+    rows = lua.eval("{ { unit = 80, qty = 5 }, { unit = 80, qty = 3 }, { unit = 90, qty = 10 }, { unit = 200, qty = 2 } }")
+    p = I.fromRows(rows)
+    check(p.low == 80 and p.qty == 20 and p.ladder[1][1] == 80 and p.ladder[1][2] == 8 and p.ladder[2][1] == 90, "a search's numbers")
+    check(p.p10 == 80 and p.med == 90, f"10th percentile and middle by units: {p.p10} {p.med}")
+    ns.noteLivePrice(2589, rows)
+    check(len(list(G_.LIVE.values())) == 1, "the original noteLivePrice still runs")
+    lua.execute("NOW = NOW + 60")
+    ns.noteLivePrice(2589, rows)
+    ns.noteLivePrice(4306, rows)   # not followed: nothing kept
+    text = lua.eval("EverlookAuctionsHistoryDB")
+    check(text is None, "without the history addon: kept for the session")
+    kept = I.kept(2589, None, None)
+    check(len(list(kept.values())) == 2 and kept[2].same and kept[2].low == 80 and kept[2].src == "L", "two points, the second a repeat")
+    check(I.kept(4306, None, None)[1] is None, "an item not followed keeps nothing")
+    line = I.encode(lua.eval("{ t = 5, src = 'B', low = 12, qty = 3, ladder = { { 12, 3 } } }"))
+    back = I.decode(line)
+    check(line == "5,B,12,3,,,,,12:3" and back.low == 12 and back.qty == 3 and back.ladder[1][2] == 3, f"a line and back: {line}")
+
+    # --- a full scan adds a point with every step ---------------------------------------------------------------
+    scanItems = lua.eval("{ [2589] = { 75, 30, 4, vs = { { units = { 75, 95 }, counts = { 10, 20 } } } }, [4306] = { 9, 1, 1, vs = {} } }")
+    lua.execute("NOW = NOW + 60")
+    I.noteScan(scanItems, G_.NOW)
+    pts = I.points(2589, G_.NOW - 30 * day, G_.NOW)
+    srcs = [pts[k].src for k in range(1, len(list(pts.values())) + 1)]
+    check(srcs.count("S") == 1 and srcs.count("L") == 2, f"the scan's point: {srcs}")
+    check(srcs.count("D") == 14, f"the day lows fill the days: {srcs.count('D')}")
+
+    # --- candles ------------------------------------------------------------------------------------------------
+    for vid, minb in (("hour", 3), ("week", 7), ("month", 14), ("year", 1)):
+        bs = I.buckets(pts, G_.NOW - I.view(vid).span, G_.NOW, I.view(vid).bucket)
+        n = len(list(bs.values()))
+        check(n >= minb, f"{vid}: {n} buckets")
+    bs = I.buckets(pts, G_.NOW - 2 * 3600, G_.NOW, 0)
+    last = bs[len(list(bs.values()))]
+    check(last.c == 75 and last.last.src == "S", "the newest point is the scan's")
+
+    # --- the verdict ----------------------------------------------------------------------------------------------
+    usual = 100
+    v = I.verdict(lua.eval("{ t = NOW - 30, src = 'L', low = 70 }"), usual, 80, 80, None, None, -0.2, G_.NOW)
+    check(v[0].startswith("Cheap now: 70c, 30% under its usual price, lowest this month.") and "just now, your search." in v[0], f"cheap: {v[0]}")
+    check(v[1] == "Falling: down 20% this week.", f"the trend: {v[1]}")
+    v = I.verdict(lua.eval("{ t = NOW - 7200, src = 'F', low = 130 }"), usual, None, None, 120, 125, None, G_.NOW)
+    check(v[0].startswith("High now: 130c, 30% over its usual price, highest this month. A good time to sell.") and "2 h old, Price Feed." in v[0], f"high: {v[0]}")
+    v = I.verdict(lua.eval("{ t = NOW, src = 'B', low = 105 }"), usual, None, None, None, None, None, G_.NOW)
+    check(v[0].startswith("Normal price: 105c, usual is 100c."), f"normal: {v[0]}")
+    check(I.verdict(None)[0].startswith("No price yet."), "no price")
+
+    # --- Refresh all and Check next (at the auction house) -------------------------------------------------------
+    check(I.refreshAll() is False, "Refresh all only at the auction house")
+    ns.ahDock = lua.eval("{ ahOpen = function() return true end }")
+    G_.SENT = lua.table()
+    ns.ahq = lua.eval("""{
+      searchKeys = function(keys, opts, cb) SENT.n = #keys; SENT.cb = cb end,
+      browse = function(name, id, opts, cb) SENT.browse = name; SENT.bcb = cb end,
+      items = function(key, opts, cb) SENT.items = (SENT.items or 0) + 1; SENT.icb = cb end,
+    }""")
+    G_.C_AuctionHouse = lua.eval("""{
+      MakeItemKey = function(id) return { itemID = id } end,
+      GetItemKeyInfo = function() return { isCommodity = true } end,
+      GetNumCommoditySearchResults = function() return 2 end,
+      GetCommoditySearchResultInfo = function(id, i) return ({ { unitPrice = 60, quantity = 4 }, { unitPrice = 66, quantity = 9 } })[i] end,
+    }""")
+    I.add(4306, "Silk Cloth")
+    check(I.refreshAll() is True and G_.SENT.n == 2 and I.busy == "refresh", "one request for the whole list")
+    lua.execute("NOW = NOW + 60")
+    G_.SENT.cb(lua.eval("{ ok = true, full = true, entries = { { itemKey = { itemID = 2589 }, minPrice = 68, totalQuantity = 31 } } }"))
+    check(I.busy is None and "Refreshed 1 of 2 items, 1 changed." == I.status, f"Refresh all: {I.status}")
+    b = I.kept(2589, G_.NOW - 1, G_.NOW)
+    check(b[1] is not None and b[1].src == "B" and b[1].low == 68 and b[1].qty == 31, "a Refresh all point")
+    none = I.kept(4306, G_.NOW - 1, G_.NOW)
+    check(none[1] is not None and none[1].qty == 0, "an item nobody sells: none up")
+    check(I.nextItem().id == 2589, "Check next: the one that changed first")
+    check(I.checkNext() is True and G_.SENT.browse == "Linen Cloth", "Check next looks it up")
+    G_.SENT.bcb(lua.eval("{ ok = true, entries = { { itemKey = { itemID = 2589 } } } }"))
+    G_.SENT.icb(lua.eval("{ itemID = 2589 }"), True, True)
+    check(I.busy is None and I.status == "Looked up Linen Cloth.", f"Check next done: {I.status}")
+    newest = I.latest(I.kept(2589, G_.NOW - 1, G_.NOW))
+    check(newest is not None and newest.src == "L" and newest.low == 60 and newest.ladder[2][1] == 66, "Check next keeps every step")
+    check(I.nextItem().id == 4306, "then the one unchecked longest")
+
+    # --- the history file -------------------------------------------------------------------------------------------
+    lua.execute("EverlookAuctionsHistoryDB = { v = 1, houses = {} }")
+    lua.execute("NOW = NOW + 60")
+    I.triedLoad = None
+    ns.noteLivePrice(2589, rows)
+    saved = lua.eval("EverlookAuctionsHistoryDB.houses['Test-Alliance']")
+    check(saved is not None and saved[2589] is not None and I.saved is True, "points go to the history addon's file")
+    month = int(lua.eval("os.date('!%Y%m', NOW)"))
+    check(saved is not None and all(l.count(",") >= 2 for l in saved[2589][month].split("\n")), "one line per point, a text per month (the session's points moved in)")
+
+    # --- the page builds -----------------------------------------------------------------------------------------------
+    ns.sellSettings = lua.eval("function() local t = {}; return function() return t end end")()
+    ns.undercutShort = lua.eval("function() return '1s' end")
+    ns.setUndercut = lua.eval("function() return true end")
+    ns.tipOn = lua.eval("function() return true end")
+    run(source_of("Options.lua"), "Options.lua", "EverlookDBAuctions", ns)
+    fire = lua.eval("function(e, a) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then pcall(f.scripts.OnEvent, f, e, a) end end end")
+    fire("ADDON_LOADED", "EverlookDBAuctions")
+    run(source_of("InterestPage.lua"), "InterestPage.lua", "EverlookDBAuctions", ns)
+    app = ns.app
+    ns.interest.page(app, lua.eval('(LibStub("EverlookUI-1"))'))
+    built = lua.eval("""function(app)
+      local UI = LibStub("EverlookUI-1")
+      local parent = CreateFrame("Frame", nil, UIParent)
+      local stack = UI.Stack(parent, 700, app.T, { cards = true })
+      local sec = app.sections.interest
+      local okB, err = pcall(sec.build, stack, app, sec)
+      return okB, tostring(err)
+    end""")(app)
+    check(built[0], f"the page builds: {built[1]}")
+    P = I.pageState
+    check(P.chart is not None and P.chart.drawError is False, f"the chart draws without an error: {P.chart and P.chart.drawError}")
+    for vid in ("hour", "day", "week", "month", "quarter", "year"):
+        ns.db().interestView = vid
+        I.refreshPage()
+        d = P.chart.drawn
+        check(P.chart.drawError is False and d is not None and d.buckets > 0, f"{vid} draws: {P.chart.drawError} {d and d.buckets}")
+        if vid == "hour":
+            check(d is not None and d.dots >= 3, f"hour: a dot per point ({d and d.dots})")
+        elif d is not None:
+            check(d.candles == d.buckets, f"{vid}: candles")
+    verdict = P.verdict.text.GetText(P.verdict.text)
+    check("Linen Cloth" in verdict and "under its usual price" in verdict, f"the verdict: {verdict}")
+    rows_ = I.rows()
+    check(rows_[1].id == 2589 and rows_[1].diff < 0, "the list: the biggest move first")
+    check(app.sections.interest is not None, "High interest is a page")
     return failures
 
 if __name__ == "__main__":

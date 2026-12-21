@@ -49,6 +49,7 @@ Leveling.lua
 Deals.lua
 Flips.lua
 Watch.lua
+Interest.lua
 Market.lua
 RecipeList.lua
 Profit.lua
@@ -76,6 +77,7 @@ Hub.lua
 AHDock.lua
 Where.lua
 Gold.lua
+InterestPage.lua
 MinimapButton.lua
 FeedNudge.lua
 API.lua

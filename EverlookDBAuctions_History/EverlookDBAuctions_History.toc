@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: EverlookDB Auctions: price history
+## Notes: Keeps the price points of your High interest items (EverlookDB Auctions). Loaded only when it is needed.
+## Author: EverlookDB
+## Version: 1
+## Dependencies: EverlookDBAuctions
+## LoadOnDemand: 1
+## SavedVariables: EverlookAuctionsHistoryDB
+
+History.lua

@@ -1404,6 +1404,8 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
       if noteQty and it[2] then noteQty(h, id, it[2], day) end
     end
     if ns.market then pcall(ns.market.prune, h, day); pcall(ns.market.forget) end
+    -- High interest (Interest.lua): a point with every price step for each followed item
+    if ns.interest and ns.interest.noteScan then pcall(ns.interest.noteScan, items, now) end
     h.scanned = now
     h.ench, h.enchanted = ench, enchanted
     logScan(h, scan.aborted and "done (AH closed; item details skipped)" or "done")

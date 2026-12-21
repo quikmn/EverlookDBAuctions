@@ -13,8 +13,8 @@
 --   it (two clicks), and Add to shopping list / Buy materials buy what the whole queue still misses (Crafting works that
 --   out from what you have on every character, as its queue window shows it). Without it, planned crafts stay here.
 --   The table is a "worth a look" hint, estimated from the last scan; Check prices gives the verdict before you buy.
---   What you paid: a material you bought at this auction house in the last 3 days (the AH log, db.bought) costs what
---   you paid, not the market price; such a row's cost is blue with a "paid" tag, and its tooltip says "paid X each"
+--   What you paid (off unless turned on in the settings: costs are the current price): a material you bought at this
+--   auction house in the last 3 days (the AH log, db.bought) costs what you paid, not the market price; such a row's cost is blue with a "paid" tag, and its tooltip says "paid X each"
 --   against "market Y". Profit, margin, the sort and the filters follow from it.
 --   Check prices (plain, right before the gold button; auction house open): looks at the listings right now for the
 --   queued recipes' materials and what they make (one search at a time, through AHQuery.lua). The fresh prices
@@ -320,10 +320,11 @@ function W.usualPrice(id)
   return list[math.floor((#list + 1) / 2)]
 end
 
--- What you paid lately for each item at this auction house (the AH log), unless that's turned off.
+-- What you paid lately for each item at this auction house (the AH log), only when turned on: by default every cost
+-- is the current price.
 function W.paid()
   local d = db()
-  if not d or settings().noPaid then return nil end
+  if not d or not settings().usePaid then return nil end
   return Pr.paidPrices(d.bought, houseKey(), time(), Pr.PAID_DAYS)
 end
 
@@ -2122,8 +2123,8 @@ local function addToApp(app)
   app:Setting({
     key = "profitpaid", type = "bool", label = ("Use what you paid for materials bought in the last %d days"):format(Pr.PAID_DAYS),
     chatLabel = "Profit: what you paid", keywords = { "profit", "crafting", "paid", "bought", "cost", "materials", "purchases" },
-    get = function() return not settings().noPaid end,
-    set = function(v) settings().noPaid = not v or nil end,
+    get = function() return settings().usePaid == true end,
+    set = function(v) settings().usePaid = v and true or nil end,
     after = W.refresh,
   })
   -- silver, as it always was (the page's box takes gold and copper too; both write the same copper amount)

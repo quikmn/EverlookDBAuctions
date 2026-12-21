@@ -45,7 +45,7 @@ H.GROUPS = { { id = "main" }, { id = "ah", title = "Auction house" }, { id = "pl
 H.MENU = {
   { "main", { "home" } },
   { "ah", { "buy", "sell", "quicksell", "auctions" } },
-  { "plan", { "search", "deals", "shopping", "crafts", "skillup", "gear", "leveling", "raidkit", "quests", "disenchant", "favor" } },
+  { "plan", { "search", "deals", "interest", "shopping", "crafts", "skillup", "gear", "leveling", "raidkit", "quests", "disenchant", "favor" } },
   { "gold", { "log", "gold", "where" } },
 }
 
@@ -950,6 +950,8 @@ function H.addPages(a)
   page("log", function() end, showLog, hideLog)
   -- Gold (Gold.lua): gold per day on all characters, income and costs per week, best sellers, flips
   if ns.gold and ns.gold.page then ns.gold.page(a, EUI) end
+  -- High interest (Interest.lua, InterestPage.lua): items you follow closely, charted by the hour to the year
+  if ns.interest and ns.interest.page then ns.interest.page(a, EUI) end
   -- Shopping lists (Shopping.lua): its lists view, the same at the auction house and away from it
   local shopShow, shopHide = viewPage("shopping")
   page("shopping", function() end, shopShow, shopHide, { escape = function() return ns.shopping and ns.shopping.escape and ns.shopping.escape() end })
