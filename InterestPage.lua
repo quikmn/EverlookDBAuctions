@@ -29,6 +29,7 @@ local function now() return (GetServerTime and GetServerTime()) or time() end
 -- source colours: your own in green, the feed in blue, day lows grey
 local SRC_COLOR = {
   L = { 0.40, 0.85, 0.45 }, S = { 0.30, 0.70, 0.95 }, B = { 0.95, 0.80, 0.30 }, F = { 0.60, 0.55, 0.95 }, D = { 0.55, 0.55, 0.55 },
+  P = { 0.85, 0.55, 0.85 }, Z = { 0.45, 0.80, 0.80 },
 }
 local UP, DOWN = { 0.40, 0.85, 0.45 }, { 0.93, 0.36, 0.36 }
 
@@ -349,6 +350,22 @@ function I.page(app, UI)
   app:Section("interest", "High interest", function(stack)
     page.stack = stack
     UI.Header(stack, "High interest", ("Up to %d items you follow closely: every price the addon sees, kept with its time and where it came from."):format(I.MAX))
+    -- add items: type names (several with commas), IDs, or Shift-click items into the box; Enter or Add
+    local function addText(text, box)
+      if not (text or ""):match("%S") then return end
+      local n = I.addMany(text)
+      if box and box.SetText then box:SetText("") end
+      -- the newest one added is the one charted
+      if n > 0 then
+        local newest, at
+        for _, e in ipairs(I.list()) do if not at or (e.at or 0) > at then newest, at = e, e.at or 0 end end
+        if newest then select(newest.id) end
+      end
+      refresh()
+    end
+    page.add = UI.Input(stack, { placeholder = "Add items: type names (commas between them), or Shift-click items in your bags", width = 420,
+      onEnter = addText, button = { label = "Add", width = 80, onClick = addText } })
+    I.addText = addText
     -- the verdict for the picked item
     page.verdict = UI.Note(stack, function()
       local id = I.selected()
@@ -378,7 +395,7 @@ function I.page(app, UI)
     page.chart = buildChart(stack)
     page.legend = UI.Note(stack, function()
       local parts = {}
-      for _, k in ipairs({ "L", "S", "B", "F", "D" }) do
+      for _, k in ipairs({ "L", "S", "B", "F", "P", "Z", "D" }) do
         local c = SRC_COLOR[k]
         parts[#parts + 1] = ("|cff%02x%02x%02x%s|r"):format(c[1] * 255, c[2] * 255, c[3] * 255, I.SOURCES[k])
       end
@@ -392,16 +409,19 @@ function I.page(app, UI)
           if not I.atAH() then I.status = "Refresh all works at the auction house." ; refresh(); return end
           if not I.refreshAll() then refresh() end
         end, desc = "One request for every item on the list: the lowest price and how many are up. At the auction house." },
-      { label = "Check next", width = 220, onClick = function()
+      { label = "Check next", width = 330, onClick = function()
           if not I.atAH() then I.status = "Check next works at the auction house."; refresh(); return end
           if not I.checkNext() then refresh() end
-        end, desc = "Looks up one item in full (every price step): the one that changed at the last Refresh all, else the one unchecked longest." },
+        end, desc = "Looks up one item in full (every price step): the one that changed at the last Refresh all, else the one unchecked longest. The number in brackets: how many changed at the last Refresh all." },
       refresh = function(row)
         local b = row.buttons[2]
         local e = I.nextItem()
         if b and b.SetText then
           local moved = I.movedCount()
-          b:SetText(e and (("Check next: %s"):format(e.name) .. (moved > 0 and (" (%d changed)"):format(moved) or "")) or "Check next")
+          -- the name shortened so the label always fits the button
+          local nm = e and e.name or ""
+          if #nm > 22 then nm = nm:sub(1, 20) .. "..." end
+          b:SetText(e and (("Check next: %s"):format(nm) .. (moved > 0 and (" (%d)"):format(moved) or "")) or "Check next")
         end
         for _, btn in ipairs(row.buttons) do if btn.SetUsable then btn:SetUsable(I.busy == nil) end end
       end,
@@ -413,12 +433,6 @@ function I.page(app, UI)
     end)
 
     UI.Header(stack, "Your items", "Click one to chart it. The biggest move from its usual price is at the top.")
-    UI.Input(stack, { placeholder = "Item name, ID, or Shift-click an item", width = 300,
-      button = { label = "Add", width = 80, onClick = function(text, box)
-        I.command(text)
-        if box and box.SetText then box:SetText("") end
-        refresh()
-      end } })
     UI.ButtonRow(stack, {
       { label = "Add my watched items", width = 180, onClick = function()
           local W, n = ns.watch, 0
@@ -455,3 +469,23 @@ function I.page(app, UI)
     if page.stack and page.stack.parent and page.stack.parent:IsVisible() then refresh() end
   end)
 end
+
+-- Shift-click of an item (bags, chat, the auction house): added at once while the add box has the focus, or while the
+-- page is open and you aren't typing in the chat.
+local function linked(link)
+  local box = page.add and page.add.box
+  local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+  if not id then return end
+  local focused = box and box.HasFocus and box:HasFocus()
+  local open = page.stack and page.stack.parent and page.stack.parent.IsVisible and page.stack.parent:IsVisible()
+  local chat = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+  if not (focused or (open and not chat)) then return end
+  if focused and box.SetText then
+    -- the game may have put the link in the box too: the box is cleared, the item is added once
+    C_Timer.After(0, function() if box:GetText():find("|Hitem:") then box:SetText("") end end)
+  end
+  if I.addText then I.addText(link) end
+end
+I.linked = linked
+if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", linked) end
+if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", linked) end

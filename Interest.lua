@@ -6,6 +6,8 @@
 --                B  Refresh all (one request for the whole list): the lowest price and how many are up
 --                F  the Price Feed (other players' newest scan, from everlookdb.com): its time, to the second
 --                D  a day's lowest price (your scans and the Price Feed's, 30 days): the day only, drawn at noon
+--                P  everlookdb.com's hourly history of players' scans of your auction house, Z its hourly Blizzard
+--                   data (35 days, through the EverlookDB App's Interest.lua): a point at each scan's second
 --              Two sources at the same moment both stay. Nothing is merged away or dropped.
 --   Saved      the list in EverlookAuctionsDB.interest; the points in EverlookAuctionsHistoryDB, the saved file of the
 --              small EverlookDBAuctions_History addon (loaded when needed), so the main saved file doesn't grow. One
@@ -23,8 +25,9 @@ I.LADDER = 5                 -- price steps kept per point (the cheapest ones)
 I.HISTORY = "EverlookDBAuctions_History"
 I.SOURCES = {
   L = "your search", S = "your full scan", B = "Refresh all", F = "Price Feed", D = "day low",
+  P = "site: players' scans", Z = "site: Blizzard hourly",
 }
-I.RANK = { L = 6, S = 5, B = 4, F = 3, D = 1 }   -- the drawn line takes the strongest source at one moment
+I.RANK = { L = 6, S = 5, B = 4, F = 3, P = 3, Z = 2, D = 1 }   -- the drawn line takes the strongest source at one moment
 I.VIEWS = {
   { id = "hour", label = "Hour", span = 90 * 60, bucket = 0 },
   { id = "day", label = "Day", span = 86400, bucket = 15 * 60 },
@@ -250,10 +253,59 @@ function I.kept(id, from, to, hk)
   return out
 end
 
--- Every point to draw: the kept ones, the Price Feed's newest (when newer than any kept one from it), and the day
+-- The site's hourly history of an item (Interest.lua, written by the EverlookDB App): a point at every scan, from the
+-- row in effect at that hour. { { t, src = "P"|"Z", low, qty, n, p10, med } }, read once per item.
+local siteCache = {}
+function I.sitePoints(id, from, to, hk)
+  local f = _G.EverlookDB_Interest
+  hk = hk or houseKey()
+  local h = type(f) == "table" and type(f.houses) == "table" and f.houses[hk]
+  if type(h) ~= "table" or type(h.items) ~= "table" then return {} end
+  local key = hk .. "|" .. id .. "|" .. tostring(f.updated)
+  local all = siteCache[key]
+  if not all then
+    all = {}
+    local e = h.items[id]
+    for src, letter in pairs({ own = "P", api = "Z" }) do
+      local text = type(e) == "table" and e[src]
+      local scans = type(h.scans) == "table" and h.scans[src]
+      if type(text) == "string" and type(scans) == "string" then
+        local rows = {}
+        for row in text:gmatch("[^;]+") do
+          local hr, low, p10, med, qty, n = row:match("^(%-?%d+),(%d*),(%d*),(%d*),(%d*),(%d*)$")
+          if hr then rows[#rows + 1] = { tonumber(hr), tonumber(low), tonumber(p10), tonumber(med), tonumber(qty), tonumber(n) } end
+        end
+        local k = 0
+        for ts in scans:gmatch("%d+") do
+          local t = tonumber(ts)
+          local hour = math.floor(t / 3600)
+          while rows[k + 1] and rows[k + 1][1] <= hour do k = k + 1 end
+          local r = rows[k]
+          if r then
+            if (r[5] or 0) > 0 and r[2] then
+              all[#all + 1] = { t = t, src = letter, low = r[2], p10 = r[3], med = r[4], qty = r[5], n = r[6] }
+            else
+              all[#all + 1] = { t = t, src = letter, qty = 0 }
+            end
+          end
+        end
+      end
+    end
+    table.sort(all, function(a, b) return a.t < b.t end)
+    siteCache[key] = all
+  end
+  local out = {}
+  for _, p in ipairs(all) do
+    if (not from or p.t >= from) and (not to or p.t <= to) then out[#out + 1] = p end
+  end
+  return out
+end
+
+-- Every point to draw: the kept ones, the site's hourly ones, the Price Feed's newest (when newer than any kept one from it), and the day
 -- lows of the last 30 days (yours and the Price Feed's), each at noon of its day.
 function I.points(id, from, to)
   local out = I.kept(id, from, to)
+  for _, p in ipairs(I.sitePoints(id, from, to)) do out[#out + 1] = p end
   local lastF
   for _, p in ipairs(out) do if p.src == "F" then lastF = p.t end end
   local it = ns.itemFor and ns.itemFor(id)
@@ -675,10 +727,50 @@ function I.hook()
   end
 end
 
+-- Several items at once: shift-clicked links, IDs or names, separated by commas, semicolons or new lines.
+-- Returns how many were added, and the texts that weren't items. Says what happened in the page's status line.
+function I.addMany(text)
+  text = tostring(text or "")
+  local W = ns.watch
+  local parts = {}
+  -- links first (a name in a link can hold a comma), then the rest split up
+  local rest = text:gsub("|c%x+|Hitem:[^|]+|h%[[^%]]*%]|h|r", function(link) parts[#parts + 1] = link; return "," end)
+  rest = rest:gsub("|Hitem:[^|]+|h%[[^%]]*%]|h", function(link) parts[#parts + 1] = link; return "," end)
+  for piece in (rest .. ","):gmatch("([^,;\n]*)[,;\n]") do
+    if piece:match("%S") then parts[#parts + 1] = piece end
+  end
+  local added, have, unknown, full = {}, 0, {}, false
+  for _, piece in ipairs(parts) do
+    local id, name
+    if W and W.resolve then id, name = W.resolve(piece) end
+    if not id then
+      unknown[#unknown + 1] = (piece:match("^%s*(.-)%s*$"))
+    elseif I.has(id) then
+      have = have + 1
+    else
+      local okA, why = I.add(id, name)
+      if okA then added[#added + 1] = name or ("item " .. id) elseif why == "full" then full = true end
+    end
+  end
+  local msg = {}
+  if #added > 0 then msg[#msg + 1] = ("Added %s."):format(table.concat(added, ", ")) end
+  if have > 0 then msg[#msg + 1] = ("%d already on the list."):format(have) end
+  if #unknown > 0 then msg[#msg + 1] = ("Not found: %s. Check the spelling, or Shift-click the item."):format(table.concat(unknown, ", ")) end
+  if full then msg[#msg + 1] = ("The list is full (%d items)."):format(I.MAX) end
+  if #msg > 0 then I.status = table.concat(msg, " ") end
+  I.changed()
+  return #added, unknown
+end
+
 -- "/eah interest <item>": adds it (or says the list); "/eah interest" on its own opens the page.
 function I.command(rest)
   local W = ns.watch
   local id, name
+  if (rest or ""):find("[,;]") or select(2, (rest or ""):gsub("|Hitem:", "")) > 1 then
+    local n = I.addMany(rest)
+    say(I.status or ("added %d items to High interest."):format(n))
+    return
+  end
   if W and W.resolve then id, name = W.resolve(rest) end
   if not id then
     if (rest or ""):match("%S") then

@@ -1,5 +1,12 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- At the auction house you can move the window by its top bar: hold the left mouse button and drag, and the whole auction house comes along. It opens where you left it. Reset spot in the General settings puts it back where the game opens it.
+- High interest charts get every hourly price everlookdb.com has from the last 35 days (players' scans and Blizzard's hourly data), also hours nobody with the addon was online. It comes through the Price Feed and needs the EverlookDB App 0.10 or newer.
+- High interest: the Check next button no longer runs over Refresh all when an item's name is long.
+- High interest: adding items is easier. The box is at the top of the page and Enter adds what you typed. Several items at once work too, with commas between them (Flask of the Titans, Black Lotus). While the page is open, Shift-clicking an item in your bags adds it.
+
 ## v0.56.1 (2026-12-22)
 
 - Item tooltips show Last bought: what you paid each the last time you bought the item at the auction house, and how long ago. It can be turned off with the other tooltip lines in the settings.

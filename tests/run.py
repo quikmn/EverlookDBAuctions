@@ -13253,6 +13253,20 @@ def interest():
     check(srcs.count("S") == 1 and srcs.count("L") == 2, f"the scan's point: {srcs}")
     check(srcs.count("D") == 14, f"the day lows fill the days: {srcs.count('D')}")
 
+    # --- the site's hourly history (Interest.lua from the EverlookDB App): a point at each scan ----------------------
+    h0 = (G_.NOW - 5 * 3600) // 3600
+    lua.execute(f"""EverlookDB_Interest = {{ v = 1, updated = 1, houses = {{ ['Test-Alliance'] = {{
+      scans = {{ own = "{h0 * 3600 + 100},{(h0 + 2) * 3600 + 50}", api = "{h0 * 3600 + 1380},{(h0 + 1) * 3600 + 1380},{(h0 + 3) * 3600 + 1380}" }},
+      items = {{ [2589] = {{ own = "{h0},81,82,90,12,3", api = "{h0},79,80,85,30,6;{h0 + 2},77,78,80,25,5;{h0 + 3},,,,0,0" }} }} }} }} }}""")
+    sp = I.sitePoints(2589, None, None)
+    got = [(sp[k].src, sp[k].low, sp[k].qty) for k in range(1, len(list(sp.values())) + 1)]
+    check(got == [("P", 81, 12), ("Z", 79, 30), ("Z", 79, 30), ("P", 81, 12), ("Z", None, 0)], f"a point per scan, from the row in effect: {got}")
+    check(sp[1].t == h0 * 3600 + 100, "at the scan's second")
+    allp = I.points(2589, G_.NOW - 30 * day, G_.NOW)
+    check(any(allp[k].src == "Z" for k in range(1, len(list(allp.values())) + 1)), "the chart's points include the site's")
+    check(I.sitePoints(4306, None, None)[1] is None, "an item the file doesn't have: none")
+    lua.execute("EverlookDB_Interest = nil")
+
     # --- candles ------------------------------------------------------------------------------------------------
     for vid, minb in (("hour", 3), ("week", 7), ("month", 14), ("year", 1)):
         bs = I.buckets(pts, G_.NOW - I.view(vid).span, G_.NOW, I.view(vid).bucket)
@@ -13351,6 +13365,18 @@ def interest():
     check("Linen Cloth" in verdict and "under its usual price" in verdict, f"the verdict: {verdict}")
     rows_ = I.rows()
     check(rows_[1].id == 2589 and rows_[1].diff < 0, "the list: the biggest move first")
+    # several at once: names with commas, an ID, a link; unknown names said
+    ids = {"Flask of the Titans": 13510, "Black Lotus": 13468}
+    ns.listImport = lua.table(idOf=lambda n: ids.get(n))
+    if ns.watch is None:
+        run(source_of("Watch.lua"), "Watch.lua", "EverlookDBAuctions", ns)
+    lua.execute("C_Item = C_Item or {}; C_Item.GetItemInfoInstant = function(x) if type(x) == 'number' then return x end end")
+    n = I.addMany("Flask of the Titans, Black Lotus; 2592\n|cff1eff00|Hitem:2589::::::::|h[Linen Cloth]|h|r, Nonsense Item")
+    check(n[0] == 3 and I.has(13510) and I.has(13468) and I.has(2592), f"three added: {n[0]} {I.status}")
+    check("1 already on the list" in I.status and "Not found: Nonsense Item" in I.status, f"said: {I.status}")
+    before = I.count()
+    I.linked("|cffffffff|Hitem:4338::::::::|h[Mageweave Cloth]|h|r")
+    check(I.has(4338) and I.count() == before + 1, "a Shift-click while the page is open adds it")
     check(app.sections.interest is not None, "High interest is a page")
     return failures
 
