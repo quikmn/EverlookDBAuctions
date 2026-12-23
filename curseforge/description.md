@@ -36,6 +36,9 @@ After every price update the addon looks for bargains: auctions under 60% of the
 Price alerts  
 Watch an item with /eah watch (or Ctrl+right-click it in Quick sell). When a price update or a quick search finds it clearly under its usual price, you get one chat line and it's marked "watched" in Deals. Once per price level, never spam. Materials your crafting queue still needs can count too.
 
+High interest  
+Follow up to 100 items closely (/eah interest). Each gets a price chart by the hour, day, week, month, quarter or year, and one line that says if it is cheap, normal or high right now. At the auction house, Refresh all checks the whole list in one request. With the free EverlookDB App, the charts also have every hourly price everlookdb.com saw in the last 35 days.
+
 How your auctions did  
 The AH log's Results tab shows each item you sold over 7 or 30 days: how many sold and expired, how fast they went, what they made after the cut and lost deposits, and a plain tip like "Keeps expiring: 6 of 8 expired. Try a lower price or a longer duration." Quick sell shows the short version: "Sold 5 of 8 here, within 4 h". Tooltips add one quiet line when something stands out: "Rising: up 40% this week" or "Many listed: 400, about 4x the usual".
 
