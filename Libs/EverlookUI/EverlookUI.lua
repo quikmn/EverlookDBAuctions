@@ -79,7 +79,7 @@
 -- StartMoving/StartSizing in every window of ours (see "Moving and resizing windows"): the window follows the mouse,
 -- is held by its top left corner and nothing else places it while it moves. "/x debug moves" prints the move log.
 local LIB_ADDON = ... -- the folder of the addon whose copy this is (its Media\ sits next to this file)
-local MAJOR, MINOR = "EverlookUI-1", 34
+local MAJOR, MINOR = "EverlookUI-1", 36
 local UI = LibStub:NewLibrary(MAJOR, MINOR)
 if not UI then return end
 UI.version = MINOR
@@ -2330,11 +2330,13 @@ function UI.TextArea(parent, width, height)
 	box:SetScript("OnCursorChanged", function(_, _, y, _, h)
 		y = -y
 		local top = scroll:GetVerticalScroll()
-		if y < top then want = y
-		elseif y + h > top + scroll:GetHeight() then want = y + h - scroll:GetHeight()
+		local to
+		if y < top then to = y
+		elseif y + h > top + scroll:GetHeight() then to = y + h - scroll:GetHeight()
 		else want = nil return end
-		setScroll(want)
-		if math.abs(scroll:GetVerticalScroll() - want) < 1 then want = nil end
+		want = to
+		setScroll(to) -- may run OnSizeChanged below, which clears want
+		if math.abs(scroll:GetVerticalScroll() - to) < 1 then want = nil end
 	end)
 	box:HookScript("OnSizeChanged", function()
 		update()
@@ -6573,6 +6575,9 @@ UI.Family = {
 	{ folder = "EverlookDBSummons", color = { 0.70, 0.56, 1.00 }, name = "EverlookDB Summons", short = "Summons", what = "warlock summons", icon = "globe",
 	  slash = "/esum", app = true,
 	  blurb = "Find a warlock to summon you and whisper them in one click. Warlocks: tell everyone where you summon to." },
+	{ folder = "EverlookDBLockouts", color = { 0.92, 0.52, 0.72 }, name = "EverlookDB Lockouts", short = "Lockouts", what = "dungeon runs per hour", icon = "clock",
+	  slash = "/elock", app = true,
+	  blurb = "How many times you entered each dungeon this hour, when the next run opens, a history of your runs, and your raid lockouts." },
 	{ folder = "EverlookPets", color = { 0.56, 0.80, 0.42 }, name = "EverlookDB Pets", short = "Pets", what = "hunter pets", icon = "paw",
 	  slash = "/epets", cf = true, app = true,
 	  blurb = "For hunters: what your pet knows, the best rank its level allows and where to learn it, and a bestiary of tameable beasts." },
