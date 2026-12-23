@@ -11,8 +11,9 @@
 -- on" can say Buy or Quick sell). When the auction house closes, the window leaves it: back where it was if it was
 -- open before, else closed. The setting "Show this window inside the auction house" (General) turns all of this
 -- off: Blizzard's auction house as it comes, and /eah as a window of its own beside it.
--- Inside the auction house the window doesn't move or resize by itself, never hands its place to another window,
--- and its close button and Escape close the auction house, as Blizzard's would.
+-- Inside the auction house the window is part of it: dragging its top bar (or its empty space) moves the whole auction
+-- house, which stays where you leave it (db.ahSpot). It doesn't resize by itself, never hands its place to another
+-- window, and its close button and Escape close the auction house, as Blizzard's would.
 local ADDON, ns = ...
 
 local D = {}
@@ -260,6 +261,124 @@ local function hookTabs(ah)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
+-- Moving the auction house. The window's top bar covers Blizzard's, and Blizzard's auction house can't be dragged, so
+-- the bar moves the auction house itself. Blizzard's window manager puts its windows back in their place whenever one
+-- opens or changes its width; the place you dragged the auction house to goes back on after it, each time. With the
+-- setting off (no window of ours in it) the auction house is where Blizzard puts it.
+
+D.TABS_H = 32                 -- the tabs hanging under the auction house stay on the screen too
+local moving, placing         -- the drag under way; true while we place it ourselves
+local mover                   -- follows the mouse while you drag
+
+-- Where the auction house goes for a wished place (x from the screen's left, y from its top, 0 or less): all of it on
+-- the screen when it fits, else its top left corner, so the bar is always in reach.
+function D.keepOn(x, y, w, h, sw, sh)
+  x = math.max(0, math.min(x, math.max(0, sw - w)))
+  y = math.min(0, math.max(y, -math.max(0, sh - h)))
+  return x, y
+end
+
+-- the auction house's scale against the screen's, and the screen's own
+local function scales(ah)
+  local a = ah.GetEffectiveScale and ah:GetEffectiveScale() or 1
+  local u = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+  if not a or a <= 0 then a = 1 end
+  if not u or u <= 0 then u = 1 end
+  return a / u, u
+end
+
+-- the game lets no addon move a protected window in combat
+local function heldByCombat(ah)
+  return InCombatLockdown and InCombatLockdown() and ah.IsProtected and ah:IsProtected() and true or false
+end
+
+local function put(ah, x, y)
+  local k = scales(ah)
+  x, y = D.keepOn(x, y, (ah:GetWidth() or 0) * k, ((ah:GetHeight() or 0) + D.TABS_H) * k,
+    UIParent:GetWidth() or 0, UIParent:GetHeight() or 0)
+  placing = true
+  local okP, err = pcall(function()
+    ah:ClearAllPoints()
+    ah:SetPoint("TOPLEFT", UIParent, "TOPLEFT", x / k, y / k)
+  end)
+  placing = nil
+  if not okP then report(err) end
+  return x, y
+end
+
+-- The auction house back where you dragged it. False when you never did, or the setting is off.
+function D.placeAH()
+  local ah, d = ahFrame(), db()
+  local p = d and d.ahSpot
+  if not ah or type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" then return false end
+  if moving or not D.enabled() or heldByCombat(ah) then return false end
+  put(ah, p.x, p.y)
+  return true
+end
+
+-- Blizzard's own place for it, now.
+local function blizzardPlace()
+  local ah = ahFrame()
+  if ah and ah:IsShown() and UpdateUIPanelPositions and not heldByCombat(ah) then pcall(UpdateUIPanelPositions, ah) end
+end
+
+-- Forgets where you dragged it (General: Reset spot).
+function D.resetSpot()
+  local d = db()
+  if d then d.ahSpot = nil end
+  blizzardPlace()
+end
+
+function D.stopMove()
+  local m = moving
+  if not m then return end
+  moving = nil
+  if mover then mover:Hide() end
+  local d = db()
+  if d and m.nx then d.ahSpot = { x = math.floor(m.nx + 0.5), y = math.floor(m.ny + 0.5) } end
+end
+
+function D.moveTick()
+  local m, ah = moving, ahFrame()
+  if not m then if mover then mover:Hide() end return end
+  if not (ah and ah:IsShown() and D.docked) or heldByCombat(ah) or (IsMouseButtonDown and not IsMouseButtonDown("LeftButton")) then
+    D.stopMove()
+    return
+  end
+  local cx, cy = GetCursorPosition()
+  if not (cx and cy) or (cx == m.lx and cy == m.ly) then return end
+  m.lx, m.ly = cx, cy
+  m.nx, m.ny = put(ah, m.x + (cx - m.cx) / m.u, m.y + (cy - m.cy) / m.u)
+end
+
+function D.startMove()
+  local ah = ahFrame()
+  if moving or not (ah and D.docked) or heldByCombat(ah) then return end
+  local l, t = ah:GetLeft(), ah:GetTop()
+  local cx, cy = GetCursorPosition()
+  if not (l and t and cx and cy) then return end
+  local k, u = scales(ah)
+  moving = { cx = cx, cy = cy, lx = cx, ly = cy, u = u, x = l * k, y = t * k - (UIParent:GetHeight() or 0) }
+  if not mover then
+    mover = CreateFrame("Frame")
+    mover:Hide()
+    mover:SetScript("OnUpdate", D.moveTick)
+  end
+  mover:Show()
+end
+
+-- After Blizzard places the auction house: back to your place, in the same moment.
+local placeHooked
+local function hookPlace()
+  local ah = ahFrame()
+  if placeHooked or not (ah and hooksecurefunc) then return end
+  placeHooked = true
+  hooksecurefunc(ah, "SetPoint", function()
+    if not placing and not moving then D.placeAH() end
+  end)
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- In and out
 
 local function closeAH()
@@ -330,8 +449,14 @@ function D.dock(page)
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", ah, "TOPLEFT", 0, 0)
     f:SetPoint("BOTTOMRIGHT", ah, "BOTTOMRIGHT", 0, (ns.BAR_H or 0) + 2)   -- the money and the price bar stay
-    f:SetScript("OnDragStart", nil)
-    f:SetScript("OnDragStop", nil)
+    -- the window's empty space, and its top bar (EverlookUI's bar drags the outermost window: the auction house)
+    f:SetScript("OnDragStart", D.startMove)
+    f:SetScript("OnDragStop", D.stopMove)
+    if ah.GetScript and not ah:GetScript("OnDragStart") then
+      saved.ahDrag = true
+      ah:SetScript("OnDragStart", D.startMove)
+      ah:SetScript("OnDragStop", D.stopMove)
+    end
     if f.resizeGrip then f.resizeGrip:Hide(); saved.hidden[#saved.hidden + 1] = f.resizeGrip end
     -- the close button and Escape close the auction house, as Blizzard's own would (ours sits over its title)
     local close = f.close
@@ -369,6 +494,8 @@ function D.dock(page)
     makeRoom(ah, D.side)
     if ns.ahWidth and ns.ahWidth.apply then ns.ahWidth.apply() end
     hookTabs(ah)
+    hookPlace()
+    D.placeAH()
     f:Show()
     settle(f)
   end)
@@ -392,11 +519,17 @@ function D.release(why)
   if not s then return end
   local a = app()
   local f = a and a.window
+  D.stopMove()
   D.busy = true
   pcall(D.passthrough, false)
   D.docked, D.through = nil, nil
   pcall(giveRoomBack)
   if ns.ahWidth and ns.ahWidth.apply then pcall(ns.ahWidth.apply) end
+  local ah = ahFrame()
+  if s.ahDrag and ah then
+    ah:SetScript("OnDragStart", nil)
+    ah:SetScript("OnDragStop", nil)
+  end
   if f then
     pcall(function()
       if a.HidePanels then a:HidePanels(nil) end
@@ -471,6 +604,7 @@ function D.apply()
     if D.ahOpen() then D.dock() end
   else
     D.release("closed")
+    blizzardPlace()
   end
 end
 
@@ -489,6 +623,9 @@ if CreateFrame then
       if a and a:IsShown() and a.current and D.AH_ONLY[a.current] then pcall(a.ShowSection, a, a.current) end
       return
     end
+    -- where you left it, from the first moment
+    hookPlace()
+    D.placeAH()
     -- after the auction house's own frames and the addon's views are made (0.2 to 0.5 s after it opens)
     C_Timer.After(0.6, function()
       if not D.ahOpen() then return end

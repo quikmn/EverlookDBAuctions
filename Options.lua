@@ -261,7 +261,7 @@ local function build()
     key = "ahdock", type = "bool", label = "Show this window inside the auction house",
     chatLabel = "Window inside the auction house",
     keywords = { "auction house", "inside", "dock", "docked", "menu", "tabs", "blizzard", "default", "layout", "buy", "sell" },
-    desc = "At the auction house, this window's menu and pages sit inside it, beside Blizzard's Buy, Sell and Auctions. Off: Blizzard's auction house as it comes, and this window on its own beside it.",
+    desc = "At the auction house, this window's menu and pages sit inside it, beside Blizzard's Buy, Sell and Auctions. Drag its top bar to move the auction house. Off: Blizzard's auction house as it comes, and this window on its own beside it.",
     get = function() return db().ahDock ~= false end,
     set = function(v) db().ahDock = (not v) and false or nil end,
     after = function() if ns.ahDock then ns.ahDock.apply() end end,
@@ -381,6 +381,11 @@ local function build()
   app:Section("general", "General", function(stack)
     UI.Header(stack, "General")
     app:Widget(stack, "ahdock")
+    UI.ButtonRow(stack, {
+      { label = "Reset spot", width = 124, onClick = function() if ns.ahDock then ns.ahDock.resetSpot() end end,
+        desc = "The auction house opens where the game puts it again. It stays where you drag it by its top bar.",
+        keywords = { "reset", "position", "move", "drag", "auction house", "window" } },
+    })
     app:Widget(stack, "openon")
     app:Widget(stack, "auto")
     app:Widget(stack, "feed")

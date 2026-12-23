@@ -8376,9 +8376,67 @@ def ah_dock():
           f"one of our pages puts Blizzard's Buy view back under it (not My auctions): {ah.selectedTab}")
     app.Open(app, "quicksell")
     check(H.ahNote("quicksell", True) != H.AWAY, "at the auction house no away note")
+    # the top bar (and the window's empty space) moves the whole auction house, which stays where you leave it
+    lua.execute("""
+      UIParent.GetWidth = function() return 1920 end
+      UIParent.GetHeight = function() return 1080 end
+      UIParent.GetEffectiveScale = function() return 0.5 end
+      local ah = AuctionHouseFrame
+      ah.GetEffectiveScale = function() return 0.5 end
+      ah.GetWidth = function() return 1000 end
+      ah.GetHeight = function() return 538 end
+      MX, MY, DOWN = 400, 500, true
+      GetCursorPosition = function() return MX, MY end
+      IsMouseButtonDown = function() return DOWN end
+      UpdateUIPanelPositions = function(f) f:ClearAllPoints(); f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116) end
+    """)
+    # the hook sits on ah.SetPoint already (docking put it there): the place is read from the point it was given
+    place = lua.eval("""function()
+      local p = AuctionHouseFrame.point
+      if p then AuctionHouseFrame.l, AuctionHouseFrame.t = p[4], 1080 + p[5] end
+      return AuctionHouseFrame.l, AuctionHouseFrame.t
+    end""")
+    G.UpdateUIPanelPositions(ah)
+    check(place() == (16, 964), f"where Blizzard puts it: {place()}")
+    drag = lua.eval("function(f, k) local s = f:GetScript(k); if s then s(f) end return s ~= nil end")
+    check(drag(ah, "OnDragStart"), "the bar's drag (it goes to the outermost window, the auction house) does something")
+    lua.execute("MX, MY = 600, 450")          # 200 right and 50 down in pixels: 400 and 100 at this scale
+    D.moveTick()
+    check(place() == (416, 864), f"it follows the mouse: {place()}")
+    lua.execute("AuctionHouseFrame:SetPoint('TOPLEFT', UIParent, 'TOPLEFT', 16, -116)")
+    lua.execute("MX = 601")
+    D.moveTick()
+    check(place() == (418, 864), f"Blizzard placing it meanwhile doesn't throw it off: {place()}")
+    lua.execute("MX, MY = 5000, -5000")
+    D.moveTick()
+    check(place() == (920, 570), f"it stops at the screen's edges, tabs included: {place()}")
+    lua.execute("MX, MY = 500, 480")
+    D.moveTick()
+    drag(ah, "OnDragStop")
+    check(place() == (216, 924) and db.ahSpot is not None and (db.ahSpot.x, db.ahSpot.y) == (216, -156),
+          f"dropped and kept: {place()} {db.ahSpot and (db.ahSpot.x, db.ahSpot.y)}")
+    lua.execute("MX = 900")
+    D.moveTick()
+    check(place() == (216, 924), "after the drop it no longer follows the mouse")
+    G.UpdateUIPanelPositions(ah)
+    check(place() == (216, 924), f"another window opening doesn't put it back: {place()}")
+    check(drag(win, "OnDragStart"), "the window's empty space moves it too")
+    lua.execute("DOWN = false")
+    D.moveTick()
+    check(place() == (216, 924), "letting go outside the bar ends the drag")
+    db.ahDock = False
+    G.UpdateUIPanelPositions(ah)
+    check(place() == (16, 964), f"the setting off: Blizzard's place: {place()}")
+    db.ahDock = None
+    G.UpdateUIPanelPositions(ah)
+    check(place() == (216, 924), "on again: yours")
+    D.resetSpot()
+    check(db.ahSpot is None and place() == (16, 964), f"Reset spot: Blizzard's place again: {place()}")
+
     ah.shown = False
     fire("AUCTION_HOUSE_CLOSED")
     check(not D.isDocked() and not same(win.parent, ah), "closing the auction house gives the window back")
+    check(ah.GetScript(ah, "OnDragStart") is None, "Blizzard's auction house is left as it came")
     check(win.shown, "and it stays open where it was before (it was open)")
     check(db.ahPage == "quicksell", "the auction house page is kept for the next visit")
 
