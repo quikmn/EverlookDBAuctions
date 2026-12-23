@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.57.0 (2026-12-23)
 
 - At the auction house you can move the window by its top bar: hold the left mouse button and drag, and the whole auction house comes along. It opens where you left it. Reset spot in the General settings puts it back where the game opens it.
 - High interest charts get every hourly price everlookdb.com has from the last 35 days (players' scans and Blizzard's hourly data), also hours nobody with the addon was online. It comes through the Price Feed and needs the EverlookDB App 0.10 or newer.
