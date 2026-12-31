@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.58.0 (2026-12-31)
 
 - Item lists work like the game's own item buttons: Shift-click puts the item's link in chat (it opens the chat box if none is open), and Ctrl-click or Shift-right-click shows it in the dressing room. This works in Advanced search, Buy, Deals, Quick sell, Sell all, Gear upgrades, Profit, the AH log, Raid kit and Leveling. In Quick sell's bag list, Shift-right-click still hides an item.
 - Advanced search takes queries copied from everlookdb.com: the `| project ...` step is accepted (the list keeps its own columns), and a column the addon doesn't have, such as dodge or parry, is named in the message instead of "can't go here".
