@@ -100,16 +100,10 @@ end
 
 local function itemClick(e, button)
   if not e then return end
-  if e.bought then
-    if IsShiftKeyDown and IsShiftKeyDown() and e.link and ChatEdit_InsertLink then ChatEdit_InsertLink(e.link) end
-    return true
-  end
+  -- Shift: link in chat; Ctrl or Shift + right: the dressing room (ItemTip.lua)
+  if ns.itemClick and ns.itemClick(e.bought and e.link or linkOf(e) or e.id, button) then return true end
+  if e.bought then return true end
   if button == "RightButton" then findInBuy(e); return true end
-  if IsShiftKeyDown and IsShiftKeyDown() then
-    local link = linkOf(e)
-    if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
-    return true
-  end
 end
 
 local function itemTip(owner, e)

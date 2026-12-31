@@ -335,8 +335,11 @@ local function buildRow(list)
   r.head:SetPoint("BOTTOMLEFT", 4, 5)
   r.headNote = text(r, T.fontSmall, T.muted, "RIGHT")
   r.headNote:SetPoint("BOTTOMRIGHT", -12, 6)
-  r:SetScript("OnClick", function(self)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r:SetScript("OnClick", function(self, button)
     local row = self.edbRow
+    if row and ns.itemClick and ns.itemClick(row.id, button) then return end   -- Shift: link in chat; Ctrl: dressing room
+    if button == "RightButton" then return end
     local name = row and nameOf(row.id)
     if name and ns.hub and ns.hub.searchPrices then
       ns.hub.searchPrices(ns.raidKit and ns.raidKit.query and ns.raidKit.query(name) or name, "leveling")

@@ -574,11 +574,6 @@ local function chip(parent, label, onClick)
   return b
 end
 
-local function chatOpen()
-  local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
-  return eb ~= nil
-end
-
 local function toggleMark(e)
   e.m = not e.m or nil
   B.render()
@@ -677,7 +672,7 @@ end
 local function makeRow(parent)
   local row = CreateFrame("Button", nil, parent)
   row:SetHeight(ROW)
-  row:RegisterForClicks("LeftButtonUp")
+  row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   row.bg = U.Round(row, 4, "BACKGROUND")
   row.bg:SetPoint("TOPLEFT", -6, 1)
   row.bg:SetPoint("BOTTOMRIGHT", 6, -1)
@@ -709,18 +704,12 @@ local function makeRow(parent)
   row.name = text(row, T.font)
   row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
   row.name:SetPoint("RIGHT", row.qty, "LEFT", -8, 0)
-  row:SetScript("OnClick", function(self)
+  row:SetScript("OnClick", function(self, button)
     local e = self.entry
     if not e then return end
-    if IsShiftKeyDown() and chatOpen() then
-      local link = e.link
-      if not link and e.id then
-        local okInfo, _, l = pcall(C_Item.GetItemInfo, e.id)
-        link = okInfo and l or nil
-      end
-      if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
-      return
-    end
+    -- Shift: link in chat; Ctrl or Shift + right: the dressing room (ItemTip.lua)
+    if ns.itemClick and ns.itemClick(e.link or e.id, button) then return end
+    if button == "RightButton" then return end
     if B.mode == "income" then
       if e.cat and openCategories then openCategories(self, e) end
       return

@@ -2108,6 +2108,17 @@ def audit_search():
     check(got is not None and "isn't a number" in got and "e.g. reqlevel le 29" in got, f"reqlevel le abc: {got}")
     check(perr(P, "price lt vendor") is None and perr(P, "profit ge 1s") is None, "columns and money still parse")
     check(perr(P, "name has 50s") is None and perr(P, "ilvl has 2") is None, "text comparisons aren't checked")
+    # a query copied from EverlookDB.com: == and > as the site writes them, sort by two columns, project, take
+    site = ('items | where type has "wand" and reqlevel > 10 and (sta == 0 or ilvl != 0) | sort by ilvl desc, price desc'
+            ' | project id, name, reqlevel, dps, dodge, parry, source_names | take 2')
+    check(perr(P, site) is None, f"the site's query parses: {perr(P, site)}")
+    check(names(site) == names('type has wand and reqlevel gt 10 sort by ilvl desc, price desc take 2'),
+          f"project changes nothing: {names(site)}")
+    got = perr(P, 'items | where type has "dagger" and reqlevel > 48 and (sta > 0 or defense > 0 or agi > 0 or dodge > 0'
+                  ' or parry > 0) | sort by defense desc, sta desc | project id, name, reqlevel, dps, sta, agi, str,'
+                  ' defense, dodge, parry, armor, source_names | take 30')
+    check(got is not None and "no dodge column" in got and "can't go here" not in got, f"a column EAH lacks is named: {got}")
+    check(perr(P, "type has wand | project") is not None, "project with no columns says so")
 
     # everyday words for slots and qualities; unknown ones are errors with an example
     check(names("slot is cloak") == names("slot is back"), "cloak means back")
@@ -2180,6 +2191,45 @@ def audit_search():
     ns.query("type has wand sort by price")
     f = G.EverlookAuctionsQueryResults
     check(f is not None and len(calls) == 1 and calls[0][0] == "Greater Magic Wand", f"first row checked first: {calls}")
+    # Shift + left click on a result: its link in chat (the chat box opened with it when none is open); Ctrl + left
+    # or Shift + right: the dressing room; a plain right click does nothing
+    lua.execute("""
+      SHIFT, CTRL, INSERTED, OPENED, DRESSED, BOUGHT = false, false, {}, {}, {}, 0
+      function IsShiftKeyDown() return SHIFT end
+      function IsControlKeyDown() return CTRL end
+      CHAT_OPEN = true
+      function ChatEdit_InsertLink(l) if CHAT_OPEN then INSERTED[#INSERTED + 1] = l; return true end return false end
+      function ChatFrame_OpenChat(t) OPENED[#OPENED + 1] = t end
+      function DressUpItemLink(l) DRESSED[#DRESSED + 1] = l end
+      C_Item.GetItemInfo = function(x) local id = tonumber(tostring(x):match("item:(%d+)"))
+        return "Wand", "|cff1eff00|H" .. tostring(x) .. "|h[Wand " .. tostring(id) .. "]|h|r" end
+    """)
+    ns.itemClick = None
+    run(source_of("ItemTip.lua"), "ItemTip.lua", "EverlookDBAuctions", ns)
+    rowB = lua.eval("""function() for _, fr in ipairs(MOCK_FRAMES) do
+      local r = rawget(fr, "row")
+      if r and not r.header and r.id and fr.scripts and fr.scripts.OnClick then return fr end end end""")()
+    check(rowB is not None, "a result row to click")
+    if rowB is not None:
+        bought = []
+        ns.openBuy = lambda r: bought.append(r.id) or True
+        link = "|cff1eff00|Hitem:%d|h[Wand %d]|h|r" % (rowB.row.id, rowB.row.id)
+        G.SHIFT = True
+        rowB.scripts.OnClick(rowB, "LeftButton")
+        check(list(G.INSERTED.values()) == [link] and not bought, f"Shift-click: the link in chat: {list(G.INSERTED.values())}")
+        G.CHAT_OPEN = False
+        rowB.scripts.OnClick(rowB, "LeftButton")
+        check(list(G.OPENED.values()) == [link], f"no chat box open: one opens with the link: {list(G.OPENED.values())}")
+        rowB.scripts.OnClick(rowB, "RightButton")
+        G.SHIFT, G.CTRL = False, True
+        rowB.scripts.OnClick(rowB, "LeftButton")
+        check(list(G.DRESSED.values()) == [link, link] and not bought, f"Shift+right and Ctrl-click: the dressing room: {list(G.DRESSED.values())}")
+        G.CTRL = False
+        rowB.scripts.OnClick(rowB, "RightButton")
+        check(not bought and len(G.DRESSED) == 2, "a plain right click does nothing")
+        rowB.scripts.OnClick(rowB, "LeftButton")
+        check(bought == [rowB.row.id] or ns.openBuy is None, f"a plain click still opens Buy: {bought}")
+        ns.openBuy = None
     # no answer: the row says so (never "none up"), the next row is asked
     calls[0][2](lua.table(ok=False))
     G.advance(0.2)

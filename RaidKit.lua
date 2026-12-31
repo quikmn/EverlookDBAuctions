@@ -887,7 +887,12 @@ local function buildRow(list)
   r.head:SetPoint("BOTTOMLEFT", 4, 5)
   r.headNote = text(r, T.fontSmall, T.muted, "RIGHT")
   r.headNote:SetPoint("BOTTOMRIGHT", -12, 6)
-  r:SetScript("OnClick", function(self) if self.edbRow then RK.search(self.edbRow.id) end end)
+  r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  r:SetScript("OnClick", function(self, button)
+    if not self.edbRow then return end
+    if ns.itemClick and ns.itemClick(self.edbRow.id, button) then return end   -- Shift: link in chat; Ctrl: dressing room
+    if button ~= "RightButton" then RK.search(self.edbRow.id) end
+  end)
   r:SetScript("OnEnter", function(self)
     if not self.edbRow then return end
     self.bg:SetVertexColor(rgba(T.surface))

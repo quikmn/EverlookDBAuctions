@@ -570,12 +570,9 @@ local function makeRow(parent)
   row:SetScript("OnClick", function(self, button)
     local r = self.data
     if not r then return end
+    -- Shift: link in chat; Ctrl or Shift + right: the dressing room (ItemTip.lua)
+    if ns.itemClick and ns.itemClick(r.id, button) then return end
     if button == "RightButton" then W.sell(r); return end
-    if IsShiftKeyDown() then
-      local okInfo, _, link = pcall(C_Item.GetItemInfo, r.id)
-      if okInfo and link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
-      return
-    end
     -- with the crafting queue: a click on a row with nothing queued queues 5 (the box can change it)
     local was = self.crafts:GetText()
     local queued = queueAPI() and r.rid and not W.planned(r)

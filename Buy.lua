@@ -502,7 +502,10 @@ local function buildRow(L)
   b.total:SetWidth(120)
   b.total:SetJustifyH("RIGHT")
   b.tag:SetPoint("RIGHT", b.total, "LEFT", -10, 0)
-  b:SetScript("OnClick", function(self)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:SetScript("OnClick", function(self, button)
+    if self.item and ns.itemClick and ns.itemClick(self.item.link or B.id, button) then return end   -- ItemTip.lua
+    if button == "RightButton" then return end
     if B.commodity or not self.item then return end
     B.sel = self.item
     B.armed = nil

@@ -917,6 +917,7 @@ local function buildRow(L)
   b:SetScript("OnClick", function(self, button)
     local deal = self.item
     if not deal then return end
+    if ns.itemClick and ns.itemClick(deal.id, button) then return end   -- Shift: link in chat; Ctrl: dressing room
     if button == "RightButton" then D.takeOff(deal.key); return end
     D.sel = deal.key
     V.render()

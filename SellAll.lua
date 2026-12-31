@@ -560,6 +560,7 @@ local function buildRow(L)
   b:SetScript("OnClick", function(self, button)
     local e = self.item
     if not e then return end
+    if ns.itemClick and ns.itemClick(e.g.link or e.g.id, button) then return end   -- Shift: link in chat; Ctrl: dressing room
     if button == "RightButton" then
       -- skipped ones come back; others are skipped
       if e.skipped then A.skipped[e.g.key] = nil else A.skipped[e.g.key] = "you" end

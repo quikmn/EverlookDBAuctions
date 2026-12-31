@@ -1768,6 +1768,8 @@ local function buildBagRow(L)
   b:SetScript("OnClick", function(self, button)
     local g = self.item
     if not g then return end
+    -- Shift: link in chat; Ctrl: the dressing room (ItemTip.lua). Shift + right stays "hide" here.
+    if button ~= "RightButton" and ns.itemClick and ns.itemClick(g.link or g.id, button) then return end
     local s = sdb()
     if button == "RightButton" and IsControlKeyDown and IsControlKeyDown() and ns.watch then
       ns.watch.toggle(g.id, g.name, true)   -- a price alert for it (Watch.lua)
@@ -1874,8 +1876,11 @@ local function buildOwnRow(L)
   b.name = UI.text(b, "body")
   b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
   b.name:SetPoint("RIGHT", b.qty, "LEFT", -6, 0)
-  b:SetScript("OnClick", function(self)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:SetScript("OnClick", function(self, button)
     local a = self.item
+    if a and ns.itemClick and ns.itemClick(a.link or a.itemID, button) then return end   -- ItemTip.lua
+    if button == "RightButton" then return end
     if a and not a.sold then
       request(a.key, a.commodity, true)
       setStatus(("Checking the live auctions for %s..."):format(a.name), T.dim)

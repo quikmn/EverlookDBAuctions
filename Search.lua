@@ -13,6 +13,7 @@
 -- has, in and the like compare whole ways, so `source is vendor` finds everything vendors sell, as on EverlookDB.com),
 -- profession (that makes it), skill (needed to make it) and droprate (best drop chance, %).
 -- Steps: sort by <col> [asc|desc] (no column: price), top <n> [by <col>], count; a | between steps is optional.
+-- project <cols> (the site's choice of columns) is read and left out: the result list shows its own columns.
 -- Below vendor price (Vendor.lua): `belowvendor` on its own, or a money column compared with another column
 -- (`price lt vendor`). profit is the vendor price minus the lowest buyout, each; stackprofit is that for a full stack.
 -- belowvendor works from the scan's single auctions (Vendor.lua): deals is how many auctions are under vendor price
@@ -141,7 +142,7 @@ local ALIAS = {
   buyout = "price", med = "median", typical = "median", quantity = "qty", count = "qty", up = "auctions",
   strength = "str", agility = "agi", stamina = "sta", stam = "sta", intellect = "int", intel = "int", spirit = "spi",
   ac = "armor", armour = "armor", firres = "fire_res", fireres = "fire_res", frostres = "frost_res",
-  drop = "droprate", dropchance = "droprate", chance = "droprate", bagslots = "slots", size = "slots", prof = "profession", craftedby = "profession", from = "source",
+  drop = "droprate", dropchance = "droprate", chance = "droprate", bagslots = "slots", size = "slots", prof = "profession", craftedby = "profession", from = "source", source_names = "source",
   vendorprofit = "profit", flip = "profit", totalprofit = "dealprofit", dealsprofit = "dealprofit", stack_profit = "stackprofit", perstack = "stackprofit",
   topdmg = "maxdmg", maxdamage = "maxdmg", hidmg = "maxdmg", highdmg = "maxdmg", mindamage = "mindmg", lowdmg = "mindmg",
   weaponspeed = "speed", swing = "speed", swingspeed = "speed",
@@ -458,7 +459,7 @@ end
 -- Step words. Without a | in front, one starts a step only where a new condition or the end could come, and only
 -- when what follows fits the step: "type has wand sort by price", while "name has sort" and "count gt 5" stay as
 -- they are.
-local STEP = { where = true, sort = true, order = true, top = true, take = true, limit = true, count = true }
+local STEP = { where = true, sort = true, order = true, top = true, take = true, limit = true, count = true, project = true }
 local DIR = { asc = true, ascending = true, desc = true, descending = true }
 
 function Parser:atStep()
@@ -478,7 +479,7 @@ function Parser:atStep()
   elseif w == "count" then
     return not n or n.t == "op" or STEP[nw] or false
   end
-  return n ~= nil and n.t == "word"   -- where
+  return n ~= nil and n.t == "word"   -- where, project
 end
 
 function Parser:primary()
@@ -526,6 +527,10 @@ function Parser:primary()
   local col = t.t == "word" and column(t.v)
   if col and nxt and (OPS[nxt.v:lower()] or nxt.v:lower() == "not" or nxt.v == "!") then
     return self:comparison(col, t.v)
+  end
+  -- a word the site has as a column but EAH doesn't (dodge, parry), compared: say so, not "> can't go here"
+  if not col and t.t == "word" and nxt and nxt.t == "op" and OPS[nxt.v] then
+    self:fail(("there is no %s column here; e.g. %s"):format(t.v, EG))
   end
   -- a word on its own searches names
   return { k = "cmp", col = "name", op = "has", values = { t.v } }
@@ -639,6 +644,16 @@ local function parse(text)
       steps[#steps + 1] = step
     elseif word == "count" then
       steps[#steps + 1] = { k = "count" }
+    elseif word == "project" then
+      -- EverlookDB.com's choice of columns: the result list shows its own, so the names are read and left out,
+      -- also ones EAH doesn't have (id, dodge)
+      repeat
+        local t = p:peek()
+        if not t or t.t ~= "word" then p:fail("project which columns? e.g. | project name, reqlevel, sta") end
+        p:next()
+        local more = p:isOp(",")
+        if more then p:next() end
+      until not more
     end
   end
   steps.vendor = p.vendor   -- a below-vendor search: shows profit columns, sorted by profit unless it says otherwise
@@ -2235,8 +2250,14 @@ local function makeHeader(f, label, col, right, width, mode)
   Q.headers[#Q.headers + 1] = h
 end
 
+-- A result row's item, with its "of the Bear" version when it has one.
+local function rowLink(r)
+  return "item:" .. r.id .. ((r.suffix and r.suffix ~= 0) and ("::::::::::::1:" .. r.suffix) or "")
+end
+
 local function makeRow(f, k)
   local b = UI.row(f, ROW_H)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:SetPoint("TOPLEFT", 1, -ROW_TOP - (k - 1) * ROW_H)
   b:SetPoint("RIGHT", -(BAR_SHIFT + 1), 0)
   b.icon = b:CreateTexture(nil, "ARTWORK")
@@ -2266,8 +2287,7 @@ local function makeRow(f, k)
   b:SetScript("OnEnter", function(self)
     if not self.row or self.row.header then return end
     ns.itemTipOwner(self)   -- next to the mouse; "Equipped" only with Shift (ItemTip.lua)
-    local link = "item:" .. self.row.id .. (self.row.suffix ~= 0 and ("::::::::::::1:" .. self.row.suffix) or "")
-    pcall(GameTooltip.SetHyperlink, GameTooltip, link)
+    pcall(GameTooltip.SetHyperlink, GameTooltip, rowLink(self.row))
     local r = self.row
     local p = get(r, "profit")
     if p and p > 0 then
@@ -2289,8 +2309,11 @@ local function makeRow(f, k)
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  b:SetScript("OnClick", function(self)
+  b:SetScript("OnClick", function(self, button)
     if not self.row or self.row.header then return end
+    -- Shift: link in chat; Ctrl or Shift + right: the dressing room (ItemTip.lua)
+    if ns.itemClick and ns.itemClick(rowLink(self.row), button) then return end
+    if button == "RightButton" then return end
     if Q.away then return end   -- buying needs the auction house; the tooltip has the prices
     if ns.openBuy and ns.openBuy(self.row) then return end
     -- Blizzard's own search for the name shows its live auctions; buy from there as usual

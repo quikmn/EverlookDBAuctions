@@ -79,6 +79,34 @@ function ns.itemTooltip(owner, item, fill)
   return ok
 end
 
+-- The game's modified clicks on our list rows, as on its own item buttons: Shift + left click puts the item's link in
+-- chat (it opens the chat box with the link when none is open), Ctrl + left click or Shift + right click shows it in
+-- the dressing room. item: an item link ("item:..." or |H link) or an item ID. Call it first in a row's OnClick:
+-- true means the click was one of these and is done; the row's own plain left and right clicks are left alone.
+function ns.itemClick(item, button)
+  local shift = IsShiftKeyDown and IsShiftKeyDown() or false
+  local ctrl = IsControlKeyDown and IsControlKeyDown() or false
+  local right = button == "RightButton"
+  local chat = shift and not ctrl and not right
+  local dress = (ctrl and not shift and not right) or (shift and not ctrl and right)
+  if not (chat or dress) then return false end
+  if not item then return true end
+  -- a whole link for chat: the item's name and colour (the row's tooltip has loaded it)
+  local link = type(item) == "string" and item:find("|H", 1, true) and item or nil
+  if not link then
+    local info = (_G.C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+    local ok, _, l = false, nil, nil
+    if info then ok, _, l = pcall(info, type(item) == "number" and ("item:" .. item) or item) end
+    link = ok and l or nil
+  end
+  if chat then
+    if link and not (ChatEdit_InsertLink and ChatEdit_InsertLink(link)) and ChatFrame_OpenChat then ChatFrame_OpenChat(link) end
+  elseif DressUpItemLink then
+    pcall(DressUpItemLink, link or (type(item) == "number" and ("item:" .. item)) or item)
+  end
+  return true
+end
+
 -- Blizzard's own auction list too (user 2026-11-23: "I see my equipped item first, then off to the side the thing I'm
 -- hovering"): its rows put the tooltip at the far end of the row, so the "Equipped" comparison lands nearer the mouse
 -- and is read first. A tooltip owned by anything inside the auction house window opens next to the mouse like ours,
