@@ -125,6 +125,7 @@ def main() -> int:
     failures += tooltip_text()
     failures += tooltip_reads_last()
     failures += shared_tooltip()
+    failures += crafting_tooltip()
     failures += reload_logged()
     failures += scan_storage()
     failures += commodity_note()
@@ -3445,6 +3446,150 @@ def shared_tooltip():
     check(ns.sellChoice(2589, False, True)[0] == "auction", "disenchant just below the auction: auction")
     ns.deMaterials = keepDE
     ns.itemFor = keepItem
+    return failures
+
+
+def crafting_tooltip():
+    """The Crafting section (CraftTip.lua): what an item is made from with each reagent's price, most expensive first
+    and capped at six, vendor reagents marked, buy ready-made against make it with the verdict, who of you can make it
+    (EverlookDB Crafting's lines for that left out), craft to sell, per item for a recipe that makes several, and the
+    lines kept per item until a price changes."""
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("crafting tooltip: " + what)
+
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    lua.execute(CORE_SETUP)
+    lua.execute("""
+        SHIFT = false
+        function IsShiftKeyDown() return SHIFT end
+        ERRORS = {}
+        function geterrorhandler() return function(e) ERRORS[#ERRORS + 1] = e end end
+        Enum = { TooltipDataType = { Item = 0, Unit = 2 } }
+        HOOKS = {}
+        TooltipDataProcessor = { AddTooltipPostCall = function(t, fn) HOOKS[t] = fn end }
+        C_Item.GetItemInfo = function() end
+        C_Item.GetItemMaxStackSizeByID = function() return 20 end
+        C_Item.GetItemQualityByID = function(id) return id == 4305 and 2 or 1 end
+        ITEM_QUALITY_COLORS[2] = { r = 0.12, g = 1, b = 0 }
+        for id, n in pairs({ [4305] = "Bolt of Silk Cloth", [4306] = "Silk Cloth", [9000] = "Big Thing", [2321] = "Fine Thread",
+            [9002] = "Makes Two" }) do MOCK_ITEMS[id] = n end
+        for i = 1, 7 do MOCK_ITEMS[9100 + i] = "Part " .. i end
+        local h = EverlookAuctionsDB.houses["Test-Alliance"]
+        local at = MOCK_TIME - 600
+        h.items[4305] = { 858, 10, 1, at }; h.items[4306] = { 192, 100, 1, at }
+        h.items[9000] = { 100000, 1, 1, at }; h.items[9002] = { 500, 1, 1, at }
+        for i = 1, 7 do h.items[9100 + i] = { i * 100, 1, 1, at } end
+        h.items[2321] = { 900, 1, 1, at }
+        h.scanned = at
+        EverlookAuctionsDB.tip = {}
+        GUILD = { "Anna" }
+        EverlookCraftAPI = { version = 10,
+          allRecipes = function() return {
+            { spell = 3839, name = "Bolt of Silk Cloth", skill = 197, prof = "Tailoring", learn = 125, learnKnown = true, creates = 4305, yield = 1, mats = { { 4306, 4 } } },
+            { spell = 9001, name = "Big Thing", skill = 197, prof = "Tailoring", learn = 200, learnKnown = true, creates = 9000, yield = 1,
+              mats = { { 9101, 1 }, { 9102, 1 }, { 9103, 1 }, { 9104, 1 }, { 9105, 1 }, { 9106, 1 }, { 9107, 1 }, { 2321, 3 } } },
+            { spell = 9003, name = "Makes Two", skill = 197, prof = "Tailoring", learn = 50, learnKnown = false, creates = 9002, yield = 2, mats = { { 4306, 2 } } },
+          } end,
+          characters = function() return {
+            { key = "me", name = "Me", class = "MAGE", me = true, profs = { { skill = 197, name = "Tailoring", rank = 87 } } },
+            { key = "isa", name = "Isa", class = "PRIEST", profs = { { skill = 197, name = "Tailoring", rank = 150 } } } } end,
+          recipesOf = function(key)
+            if key == "isa" then return { { spell = 3839, skill = 197, creates = 4305 } } end
+            return { { spell = 9003, skill = 197, creates = 9002 } }
+          end,
+          guildKnows = function(spell) if spell == 3839 then return GUILD end return {} end,
+        }
+    """)
+    for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookTooltip.lua"):
+        run(source_of(lib), lib)
+    ns = lua.table()
+    run(source_of("EverlookDBAuctions.lua"), "EverlookDBAuctions.lua", "EverlookDBAuctions", ns)
+    run(source_of("CraftTip.lua"), "CraftTip.lua", "EverlookDBAuctions", ns)
+    ns.deMaterials = None
+    ns.VENDORBUY = lua.eval("{ [2321] = 10 }")
+    fire = lua.eval("function(e, a) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e, a) end end end")
+    fire("ADDON_LOADED", "EverlookDBAuctions")
+    # EverlookDB Crafting's own contribution, as it registers it: its who-can-make lines and a material line
+    lua.execute("""
+      local Tip = LibStub("EverlookTooltip-1")
+      Tip:Register({ id = "EverlookDBCrafting.crafting", kind = "item", order = Tip.ORDER.crafting, add = function(t, ctx)
+        t:Line("Your alt can make this", "Isa"); t:Detail("Isa", "Tailoring 150")
+        t:Line("Guild can make this", "Anna")
+        t:Line("Used in", "26 of your recipes")
+      end })
+    """)
+    show = lua.eval("""function(id)
+      local tip = { lines = {} }
+      local function s(x) return (x:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T[^|]-UI%-(%a)%a+Icon[^|]*|t", function(c) return c:lower() end):gsub("|T[^|]-|t", "")) end
+      function tip:GetOwner() return MOCK_OWNER end
+      function tip:AddLine(l) self.lines[#self.lines + 1] = s(l) end
+      function tip:AddDoubleLine(l, r) self.lines[#self.lines + 1] = s(l) .. " = " .. s(r) end
+      HOOKS[0](tip, { id = id })
+      return tip.lines
+    end""")
+    G = lua.globals()
+
+    def lines(id):
+        t = show(id)
+        return [t[i] for i in range(1, len(t) + 1)]
+
+    got = lines(4305)
+    start = got.index("Crafting") if "Crafting" in got else -1
+    want = ["Crafting",
+            "Made from",
+            "     4 \u00d7 Silk Cloth  1s 92c each = 7s 68c",
+            "Buy ready-made  each = 8s 58c",
+            "Make it  each = 7s 68c",
+            "Making saves  each = 90c",
+            "You  Tailoring 87, learn at 125 = not learned",
+            "Your alt can make it = Isa",
+            "Guild can make this = Anna",
+            "Craft to sell",
+            "Sells on AH for  each, after 5% cut = 8s 15c",
+            "Crafting earns  each = +47c",
+            "Used in = 26 of your recipes"]
+    check(got[start:start + len(want)] == want, f"Bolt of Silk Cloth: {got[start:]}")
+    check(not any("can make this =" in x and "Guild" not in x for x in got) and sum("Guild can make this" in x for x in got) == 1,
+          f"Crafting's who lines left out, nothing twice: {got}")
+    check(not any("Materials cost" in x for x in got), "no Materials cost line any more")
+
+    # eight reagents: most expensive first, six shown, then "+2 more" with what they cost; the vendor thread marked
+    got = lines(9000)
+    mats = [x for x in got if "\u00d7" in x or x.startswith("    +")]
+    check(mats[0] == "     1 \u00d7 Part 7 = 7s" and mats[1] == "     1 \u00d7 Part 6 = 6s", f"most expensive first: {mats}")
+    check(len(mats) == 7 and mats[6] == "    +2 more = 1s 30c", f"six then +2 more: {mats}")
+    check(not any("Fine Thread" in x for x in mats), f"the cheap vendor thread is in the +2: {mats}")
+    check("You  Tailoring 87, learn at 200 = not learned" in got and "Making saves  each, once learned = 9g 72s" in got,
+          f"nobody can make it: the verdict says so: {got}")
+
+    # a recipe that makes two: reagents per craft, the rest per item; you know it
+    got = lines(9002)
+    check("Made from  per craft, makes 2" in got and "     2 \u00d7 Silk Cloth  1s 92c each = 3s 84c" in got, f"per craft: {got}")
+    check("Make it  each = 1s 92c" in got and "Making saves  each = 3s 8c" in got, f"per item: {got}")
+    check("You  Tailoring 87 = learned" in got, f"learned: {got}")
+
+    # kept: a second hover builds nothing; a new price builds again
+    calls = lua.eval("{ n = 0 }")
+    G.CALLS = calls
+    ct = ns.craftTip
+    orig = ct.build
+    ct.build = lua.eval("function(orig) return function(...) CALLS.n = CALLS.n + 1; return orig(...) end end")(orig)
+    lines(4305); lines(4305)
+    check(calls.n == 0, f"kept between hovers: built {calls.n} times")
+    lua.execute("EverlookAuctionsDB.houses['Test-Alliance'].items[4306] = { 150, 100, 1, MOCK_TIME }")
+    ns.priceGen = (ns.priceGen or 0) + 1
+    got = lines(4305)
+    check(calls.n == 1 and "Make it  each = 6s" in got, f"a new price: built again: {calls.n} {got}")
+    # off: no lines, and Crafting's own who lines come back
+    G.EverlookAuctionsDB.tip.craft = False
+    got = lines(4305)
+    check("Made from" not in got and "Your alt can make this = Isa" in got, f"setting off: Crafting's lines: {got}")
+    check(len(G.ERRORS) == 0, f"no errors: {list(G.ERRORS.values()) if G.ERRORS else ''}")
     return failures
 
 

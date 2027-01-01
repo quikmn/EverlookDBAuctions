@@ -550,6 +550,7 @@ local function setItem(h, id, v)
   local n = itemCounts[h.items]
   if n and h.items[id] == nil then itemCounts[h.items] = n + 1 end
   h.items[id] = v
+  ns.priceGen = (ns.priceGen or 0) + 1   -- the tooltip's kept crafting lines (CraftTip.lua) are built again
 end
 
 local function unfinished(h)
@@ -1393,6 +1394,7 @@ local function finishScan(h, vars, total, noLink, linkRounds, unlinked, extra)
     mine.beat = GetTime()
     local now, day = time(), today()
     h.items = {}
+    ns.priceGen = (ns.priceGen or 0) + 1
     local noteQty = ns.market and ns.market.noteQty   -- the usual count per item, for the tooltip's market hint
     for id, it in pairs(items) do
       h.items[id] = { it[1], it[2], it[3], now }
@@ -2165,34 +2167,14 @@ function ns.craftProfit(id, cost, oldest)
   return math.floor(ah * (1 - cut / 100)) - cost, old
 end
 
--- What crafting one costs from the latest AH prices, for items you know a recipe for (Purchases.lua reads your
--- recipes when a profession window opens).
--- Under the "Crafting" header, the options on aligned lines, then the verdict:
---   Materials cost  each        1g 21s
---   Sells on AH for  after 5% cut   41s 80c
---   Crafting loses  each        -79s 20c
+-- The Crafting section (CraftTip.lua): what the item is made from with each reagent's price, buy ready-made or make
+-- it and which saves, who of you can make it, and what crafting it to sell earns.
 local function craftLine(t, id)
-  if not db or not tipOn("craft") or not (ns.purchases and ns.purchases.craftLine) then return end
-  local cost, missing, oldest = ns.purchases.craftLine(id)
-  if cost then
-    -- green when crafting it is cheaper than buying it, red when dearer
-    local it = ns.itemFor and ns.itemFor(id)
-    local ah = it and it[1]
-    local tone = type(ah) == "number" and ah > 0 and (cost < ah and "good" or cost > ah and "bad") or nil
-    local old = oldest ~= nil and time() - oldest >= STALE
-    t:Line("Materials cost", Tip.Money(cost), { note = "each", stale = old, tone = tone or nil })
-    if old then t:Detail("Material prices " .. oldText(oldest), nil, { always = true }) end
-    -- buy the materials, craft, sell on the AH: its lowest after the cut minus the materials, each
-    local profit, pold = ns.craftProfit(id, cost, oldest)
-    if profit then
-      local cut = tostring(ns.houseOrFaction and ns.houseOrFaction() or ""):match("%-Neutral$") and 15 or 5
-      t:Line("Sells on AH for", Tip.Money(profit + cost), { note = "after " .. cut .. "% cut", stale = pold })
-      t:Line(profit >= 0 and "Crafting earns" or "Crafting loses", Tip.Money(profit, { sign = true }),
-        { note = "each", stale = pold, tone = profit > 0 and "good" or profit < 0 and "bad" or nil })
-    end
-  elseif missing and missing > 0 then
-    t:Line("Materials cost", missing .. " unpriced", { stale = true })
+  if not db or not tipOn("craft") then
+    if ns.craftTip then ns.craftTip.whoFor = nil end
+    return
   end
+  if ns.craftTip then ns.craftTip.lines(t, id) end
 end
 
 -- Whether the game already put its own "Sell Price" on this tooltip (it does in bags, not on quest rewards, loot or links)
