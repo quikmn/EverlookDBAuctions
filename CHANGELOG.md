@@ -1,5 +1,13 @@
 # EverlookDB Auctions
 
+## v0.59.2 (2027-01-01)
+
+- Hovering something you can craft shows what it is made from. Under Crafting, a "Made from" list gives each reagent with its icon, how many, its name in its quality colour and what that many cost, for example "4 × Silk Cloth  1s 92c each  7s 68c". Reagents a vendor sells are marked "vendor" and use the vendor's price when it is cheaper. The most expensive reagents come first; after six the rest are one line, "+2 more", with what they cost. A recipe that makes several lists the reagents for one craft and gives every other figure per item.
+- Make or buy in three lines: "Buy ready-made" (the lowest auction, or a vendor when cheaper), "Make it" (the reagents for one) and "Making saves" or "Buying saves", each per item. When none of your characters can make it yet, the line says "once learned".
+- Who can make it: "You: learned" with your skill, or "You: not learned" with the profession and the skill it is learned at, then your alts and your guild. These need EverlookDB Crafting; its own "You can make this" and "Your alt can make this" lines are left out so nothing shows twice.
+- Selling what you craft has its own small heading, "Craft to sell", over "Sells on AH for" and "Crafting earns". "Materials cost" is gone: "Make it" replaces it.
+- The lines are worked out once per item and kept until a price changes, so hovering costs nothing extra.
+
 ## v0.59.1 (2027-01-01)
 
 - Item tooltips are much narrower and easier to read. Our lines never make a tooltip wider than about 300 pixels; long facts go on their own line under the value. On Black Mageweave Gloves the tooltip went from about 500 to about 310 pixels wide.
