@@ -27,6 +27,12 @@
 --                                         is new, or false and why: "no name", "no items", "loading" (the game hasn't
 --                                         loaded every item's name yet: call again in a moment) or "not ready" (before
 --                                         the addon has loaded its saved data). Only item names and counts are saved.
+--   api.search(text[, exact])             (version 8) searches text at the open auction house: the window goes to its
+--                                         Buy page, text goes in the search box and the search runs as pressing
+--                                         Search does. True when it searched; false when the auction house is closed
+--                                         or text is empty. exact: text is a whole item name (Blizzard's search has
+--                                         no exact mode, so the same search runs; the name's own item is among the
+--                                         results).
 --
 --   api.mail                              (version 4) for EverlookDB Mail, the income ledger's door for the mailbox:
 --     api.mail.scanned(list)              the inbox as a mail addon read it, every mail at once: a list of mails in
@@ -65,7 +71,7 @@
 -- returned are copies. addShoppingList is the one call that writes: it only adds or replaces a list.
 local _, ns = ...
 
-local api = { version = 7 }
+local api = { version = 8 }
 
 local function idOf(item)
   if type(item) == "number" then return item end
@@ -117,6 +123,22 @@ function api.addShoppingList(name, items)
   if not l then return false, why end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
   return true, why and true or false
+end
+
+-- version 8: a search at the open auction house, as the player would type it (AHQuery.lua's showInBlizzard runs it)
+function api.search(text, exact)
+  if type(text) ~= "string" then return false end
+  text = text:gsub("^%s+", ""):gsub("%s+$", "")
+  local D, Q = ns.ahDock, ns.ahq
+  if text == "" or not (D and D.ahOpen() and Q and Q.showInBlizzard) then return false end
+  local a = ns.app
+  if D.docked then
+    if a and a.current ~= "buy" and a.sections and a.sections.buy then pcall(a.ShowSection, a, "buy") end
+  else
+    D.showBlizzard("buy")
+  end
+  Q.showInBlizzard(text)
+  return true
 end
 
 -- version 4: the mailbox's door into the income ledger (LedgerWatch.lua does the work)

@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Shift-click on an item in EverlookDB Crafting's guide searches it at the auction house when it is open: the Buy page comes up with the name in its search box. For addon authors: EverlookDBAuctionsAPI version 8 adds `search(text, exact)`.
+
 ## v0.58.1 (2027-01-01)
 
 - Mail on its way to one of your characters is named as such, with who sent it ("mail on its way from Bulbasaur"), instead of just "mail".

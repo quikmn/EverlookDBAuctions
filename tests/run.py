@@ -6641,7 +6641,7 @@ def profit_api():
         if not cond:
             failures.append("profit api: " + what)
 
-    check(api.version == 7, "version 7")
+    check(api.version == 8, "version 8")
     ok_add, new = api.addShoppingList("Linen Bags", lua.eval("{ { 2589, 24 }, { 2320, 12 } }"))
     check(ok_add is True and new is True and len(DB.lists) == 1 and DB.lists[1].want['name is "Linen Cloth"'] == 24,
           "addShoppingList saves a list")
@@ -6656,6 +6656,29 @@ def profit_api():
     check(bad3 is False and why3 == "no items", "items not a table")
     setter = lua.eval("function(api) return (pcall(function() api.price = nil end)) end")
     check(setter(api) is False, "the API table is still read-only")
+
+    # version 8: search(text, exact) at the open auction house, as pressing Search does
+    G = lua.globals()
+    G.SEARCH_NS = ns
+    lua.execute("""
+      AH_OPEN, SEARCHED, SHOWN, TABS = false, {}, {}, {}
+      SEARCH_NS.ahDock = { docked = true, ahOpen = function() return AH_OPEN end,
+        showBlizzard = function(id) TABS[#TABS + 1] = id; return true end }
+      SEARCH_NS.ahq = { showInBlizzard = function(t) SEARCHED[#SEARCHED + 1] = t end }
+      SEARCH_NS.app = { current = "shopping", sections = { buy = {} },
+        ShowSection = function(self, id) SHOWN[#SHOWN + 1] = id; self.current = id end }
+    """)
+    check(api.search("Bolt of Mageweave", True) is False and len(G.SEARCHED) == 0, "auction house closed: false, no search")
+    G.AH_OPEN = True
+    check(api.search("  ", True) is False and api.search(None) is False, "empty or no text: false")
+    check(api.search("  Bolt of Mageweave ", True) is True, "auction house open: true")
+    check(G.SEARCHED[1] == "Bolt of Mageweave" and len(G.SEARCHED) == 1, f"the name went to the search box, trimmed: {G.SEARCHED[1]}")
+    check(G.SHOWN[1] == "buy" and ns.app.current == "buy", "the docked window went to its Buy page")
+    check(api.search("Mageweave Cloth") is True and len(G.SHOWN) == 1 and G.SEARCHED[2] == "Mageweave Cloth",
+          "already on Buy: searched again without switching pages")
+    ns.ahDock.docked = False
+    check(api.search("Runecloth", True) is True and G.TABS[1] == "buy" and G.SEARCHED[3] == "Runecloth",
+          "window not in the auction house: Blizzard's Buy tab, then the search")
     return failures
 
 
@@ -9395,7 +9418,7 @@ def ledger():
 
     # --- the AH API door ----------------------------------------------------------------------------------------------
     api = G.EverlookDBAuctionsAPI
-    check(api.version == 7 and api.mail.version == 1 and lua.eval("rawequal")(api.mail.classifier(), C), "API version 7 with mail")
+    check(api.version >= 7 and api.mail.version == 1 and lua.eval("rawequal")(api.mail.classifier(), C), "API version 7 with mail")
     check(api.mail.scanned(lua.eval("{ { cat = 'player', subject = 'x', sender = 'y', exp = 1 } }")) is True, "scanned answers")
     check(api.mail.taken(lua.eval("{ }"), "money") is True, "taken ignores a mail without a category quietly")
     okW = lua.eval("function(a) return (pcall(function() a.mail.version = 2 end)) end")(api)

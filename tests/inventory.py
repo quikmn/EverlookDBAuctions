@@ -274,7 +274,7 @@ def inventory(source_of, vendor_setup):
 
     # the API: copies, read-only
     api = G.EverlookDBAuctionsAPI
-    check(api.version == 7 and api.inventory.version == 1, "API v7 with inventory")
+    check(api.version >= 7 and api.inventory.version == 1, "API v7 with inventory")
     c = api.inventory.count(2589)
     c.total = -1
     check(I.count(2589).total != -1, "count is a copy")
