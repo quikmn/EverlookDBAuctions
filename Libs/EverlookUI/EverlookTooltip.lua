@@ -43,7 +43,11 @@
 --   spec.brief = nil    (older addons) its lines with a value only: no details, lists or sub-headers.
 -- The lines are kept per tooltip and item for Tip.CACHE_SECS, so the game's 5-per-second refresh of a hovered bag
 -- slot costs nothing; pressing or letting go of Shift redraws the tooltip.
-local MAJOR, MINOR = "EverlookTooltip-1", 7
+--
+-- Section titles (EverlookTooltip 8): t:Title("Prices, stack of 20") words its section's header in the full tooltip,
+-- so a fact every line shares (the quantity) is said once, there, and not in each line's note. The first title
+-- given in a section wins; the short tooltip has no headers, so its lines keep their own unit.
+local MAJOR, MINOR = "EverlookTooltip-1", 8
 local Tip = LibStub:NewLibrary(MAJOR, MINOR)
 if not Tip then return end
 Tip.version = MINOR
@@ -285,6 +289,8 @@ function Sink:Text(label, text, opt)
 end
 -- The short tooltip left something out that Shift shows (EverlookTooltip 7).
 function Sink:More() self.more = true end
+-- The header of this contribution's section in the full tooltip (EverlookTooltip 8), e.g. "Prices, stack of 20".
+function Sink:Title(text) if type(text) == "string" and text ~= "" then self.title = text end end
 -- Indented rows, at most opt.max (default 4), then "and N more" (opt.more = "more recipes" words it; never "and 1
 -- more": that row is shown instead). Items are strings or { text, right, color = { r, g, b }, rightColor }. Finer
 -- print, so behind Shift when details are, unless opt.always.
@@ -393,6 +399,7 @@ function Tip:Collect(kind, ctx, shift)
 	end)
 	local H = self.COLOR.header
 	local lines, lastGroup, more = {}, nil, false
+	local parts, titles = {}, {}
 	for _, c in ipairs(sorted) do
 		local sink = setmetatable({ rows = {} }, Sink)
 		local okAdd, err = true, nil
@@ -409,12 +416,19 @@ function Tip:Collect(kind, ctx, shift)
 		end
 		if sink.more then more = true end
 		local rendered = self:Render(rows, shift)
-		if #rendered > 0 and brief then
-			for _, l in ipairs(rendered) do lines[#lines + 1] = l end
-		elseif #rendered > 0 then
+		if #rendered > 0 then
 			local g = Tip.GroupOf(c.order)
+			parts[#parts + 1] = { g, rendered }
+			if sink.title and not titles[g] then titles[g] = sink.title end
+		end
+	end
+	for _, part in ipairs(parts) do
+		local g, rendered = part[1], part[2]
+		if brief then
+			for _, l in ipairs(rendered) do lines[#lines + 1] = l end
+		else
 			if g ~= lastGroup then
-				local title = kind == "item" and Tip.GROUPS[g] and Tip.GROUPS[g][2]
+				local title = kind == "item" and (titles[g] or (Tip.GROUPS[g] and Tip.GROUPS[g][2]))
 				if title then
 					lines[#lines + 1] = { title, nil, H[1], H[2], H[3], header = true }
 				elseif lastGroup then

@@ -1893,17 +1893,17 @@ def core_and_lists():
 
     now = 100 * 86400
     line = ns.auctionLine
-    left, note, price, fresh, word = line("Auction house", "", lua.table(None, 4, 2, now), None, now - 3600, now, now)
+    left, note, price, fresh, word, _old = line("Auction house", "", lua.table(None, 4, 2, now), None, now - 3600, now, now)
     check(price is None and "bids only" in note and note.startswith("4 ") and word == "no buyout",
           f"bid-only auctions aren't 'none listed': {note} / {word}")
-    left, note, price, fresh, word = line("Auction house", "", None, None, now - 7200, now, now)
+    left, note, price, fresh, word, _old = line("Auction house", "", None, None, now - 7200, now, now)
     check(price is None and word == "none" and "2 h old" in note, f"'none listed' says how old the scan is: {note}")
-    left, note, price, fresh, word = line("Auction house", "", lua.table(500, 3, 1, now - 2 * 86400), None, None, now, now)
+    left, note, price, fresh, word, _old = line("Auction house", "", lua.table(500, 3, 1, now - 2 * 86400), None, None, now, now)
     check(price == 500 and fresh is False and "2 days old" in note, f"an old price is marked old: {note}")
     row = lua.table(low=900, qty=2, at=now - 60)
-    left, note, price, fresh, word = line("Auction house", " x20", lua.table(500, 3, 1, now), row, None, now, now)
+    left, note, price, fresh, word, _old = line("Auction house", " x20", lua.table(500, 3, 1, now), row, None, now, now)
     check(price == 900 and fresh and "this roll" in note and left == "Auction house", f"random-stat version priced: {left} {note}")
-    left, note, price, fresh, word = line("Auction house", "", lua.table(500, 3, 1, now), False, None, now, now)
+    left, note, price, fresh, word, _old = line("Auction house", "", lua.table(500, 3, 1, now), False, None, now, now)
     check(price == 500 and "any roll" in note, f"a version missing from the scan says it's any version's: {note}")
     check("(" not in left + note, "no brackets in the auction line")
     check(line("Auction house", " x20", None, None, None, now, now) is None, "nothing known: no line")
@@ -3294,11 +3294,10 @@ def shared_tooltip():
     lines = show(2589)
     got = [lines[i] for i in range(1, len(lines) + 1)]
     want = [" ",
-            "Prices",
-            "Sell on AH  each, after 5% cut = 90c",   # one Sell line: the best place, the other under it
+            "Prices, each",                           # the quantity once, in the section's title (0.61.0)
+            "Sell on AH  after 5% cut = 90c",         # one Sell line: the best place, the other under it
             "    Vendor pays = 13c",
-            "AH price  each = 95c",
-            "    3,365 listed, 76 min old",
+            "AH price  3,365 listed, 76 min old = 95c",  # how many and how old on the line itself
             "    30-day low = 93c",
             "    30-day median = 95c",
             "Disenchant",
@@ -3313,7 +3312,7 @@ def shared_tooltip():
     got = short()
     want = [" ",
             "Sell to vendor  each = 13c",                  # not in your bags: the plain vendor price, no verdict
-            "AH price  each, 3,365 listed, 76 min old = 95c",
+            "AH price  each, 76 min old = 95c",        # the age only: the count is Shift's
             "Disenchant  each, more than selling = ~1g 23s",
             "Shift: details"]
     check(got == want, f"short tooltip, not yours: {got}")
@@ -3334,7 +3333,7 @@ def shared_tooltip():
     # Shift shows the detailed tooltip again, the same as before
     lua.execute("SHIFT = true")
     got = short()
-    check(got[0:2] == [" ", "Prices"] and "Shift: details" not in got, f"Shift: the full sections: {got}")
+    check(got[0:2] == [" ", "Prices, stack of 20"] and "Shift: details" not in got, f"Shift: the full sections: {got}")
     lua.execute("SHIFT = false")
     lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')
     # "Most profit" in the winner's colour all along the line (label and value), and 7% bigger
@@ -3408,26 +3407,27 @@ def shared_tooltip():
     check(abs(mx - 12 * 1.07) < 0.01 and abs(after - 12) < 0.01, f"with clears: 7% while shown, normal after: {mx} {after}")
     G.SHIFT = True
     lines = show(2589)
-    check(lines[3].endswith("= 18s") and "for 20" in lines[3] and lines[4] == "    Vendor pays  for 20 = 2s 60c", f"Shift: a full stack: {lines[3]} {lines[4]}")
+    check(lines[2] == "Prices, stack of 20" and lines[3].endswith("= 18s") and "for 20" not in lines[3]
+          and lines[4] == "    Vendor pays = 2s 60c", f"Shift: a full stack, said once in the title: {lines[2]} {lines[3]} {lines[4]}")
     G.SHIFT = False
     # Ctrl: the stack under the mouse (a bag button showing 14), over Shift's full stack
     lua.execute("MOCK_OWNER = { Count = { GetText = function() return '14' end } }; IsControlKeyDown = function() return true end")
     lines = show(2589)
-    check("for 14" in lines[3] and lines[3].endswith("= 12s 60c"), f"Ctrl: the hovered stack's price: {lines[3]}")
+    check(lines[2] == "Prices, your stack of 14" and lines[3].endswith("= 12s 60c"), f"Ctrl: the hovered stack's price: {lines[2]} {lines[3]}")
     lua.execute("MOCK_OWNER = nil")
     lines = show(2589)
-    check("for 14" not in lines[3] and "each" in lines[3], f"Ctrl with no stack under the mouse: one: {lines[3]}")
+    check(lines[2] == "Prices, each" and "for 14" not in lines[3], f"Ctrl with no stack under the mouse: one: {lines[2]} {lines[3]}")
     lua.execute("IsControlKeyDown = nil")
     # what a vendor sells it for, under what a vendor pays; a warning when the AH asks clearly more than the vendor
     ns.VENDORBUY = lua.eval("{ [2589] = 20 }")
     lines = show(2589)
-    check(lines[5] == "Buy from vendor  each = 20c" and lines[6].startswith("    The AH asks "), f"buy from vendor, dearer on the AH: {lines[5]} {lines[6]}")
+    check(lines[5] == "Buy from vendor = 20c" and lines[6].startswith("    The AH asks "), f"buy from vendor, dearer on the AH: {lines[5]} {lines[6]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 90 }")
     lines = show(2589)
-    check(lines[5] == "Buy from vendor  each = 90c" and lines[6].startswith("AH price"), f"buy from vendor, the AH no cheaper: {lines[5]}")
+    check(lines[5] == "Buy from vendor = 90c" and lines[6].startswith("AH price"), f"buy from vendor, the AH no cheaper: {lines[5]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 120 }")
     lines = show(2589)
-    check(lines[5] == "Buy on AH  each = 95c" and lines[6] == "    Vendor asks = 1s 20c", f"the AH cheaper: buy there, the vendor under it: {lines[5]} {lines[6]}")
+    check(lines[5] == "Buy on AH = 95c" and lines[6] == "    Vendor asks = 1s 20c", f"the AH cheaper: buy there, the vendor under it: {lines[5]} {lines[6]}")
     ns.VENDORBUY = None
     # item level: weapons and armor only, the tooltip's own version first
     lua.execute("""C_Item.GetItemInfo = function(id)
@@ -3616,7 +3616,7 @@ def crafting_tooltip():
     lua.execute('LibStub("EverlookTooltip-1"):SetCompact(true, 0)')
     got = lines(4305)
     want = [" ",
-            "AH price  each, 10 listed, 10 min old = 8s 58c",
+            "AH price  each, 10 min old = 8s 58c",
             "Make it  each = 7s 68c",
             "Making saves  each = 90c",
             "Your alt can make it = Isa",
@@ -3749,7 +3749,8 @@ def shared_prices():
     check(G.EverlookAuctionsDB.shared is None and G.EverlookAuctionsDB.houses["EU-4-Alliance"] is None,
           "nothing shared goes into the saved variables")
     tip = show(2589)
-    check("AH price  each = 80c ;;     4,002 listed, 12 min old, other players' scan" in tip, f"the tooltip says whose and how old: {tip}")
+    check("AH price  4,002 listed, 12 min old = 80c" in tip and "other players' scan" not in tip,
+          f"the tooltip says how many and how old on the line; whose scan is the Price Feed line's: {tip}")
     # no market values anywhere yet: the market value is the newest (shared) scan's median
     check("30-day low = 88c" in tip and "Market value = 94c" in tip, f"the 30-day low uses the shared daily lows too: {tip}")
     check("Last bought" not in tip, f"nothing bought: no Last bought line: {tip}")
@@ -3758,8 +3759,12 @@ def shared_prices():
       { id = 2589, q = 5, c = 550, t = MOCK_TIME - 2 * 3600, h = 'Test-Alliance' },
       { id = 4306, q = 1, c = 999, t = MOCK_TIME - 60 } }""")
     tip = show(2589)
-    check("You last paid  each, 2 h ago = 1s 10c" in tip, f"the newest purchase, each: {tip}")
+    check("Prices, each" in tip and "You last paid  2 h ago = 1s 10c" in tip, f"the newest purchase, each (the title says each): {tip}")
     e = ns.lastBought(2589)
+    # the short tooltip's neutral house: only when it changes a decision, by how much
+    check(ns.neutralWhy(1500, 958) == "40% more after cut", f"pays more after its 15% cut: {ns.neutralWhy(1500, 958)}")
+    check(ns.neutralWhy(700, 958) == "27% cheaper", f"cheaper to buy: {ns.neutralWhy(700, 958)}")
+    check(ns.neutralWhy(1000, 958) is None and ns.neutralWhy(1100, 958) is None, "about the same: no line")
     check(e is not None and e.unit == 110 and e.q == 5, "lastBought: the newest one")
     row = ns.scanRowFor("2589:0")
     check(row is not None and row.low == 90 and row.shared and row.at == G.MOCK_TIME - 720, "a version's row from the shared scan")
@@ -3918,7 +3923,7 @@ def price_feed_behind(start, said):
     check(line == "Price Feed: Alliance, 9 h old · is the app running?", f"the bar's short line: {line}")
     check(any("is the EverlookDB App running?" in l for l in ns.statusLines().values()), "/eah status says it too")
     tip = show(2589)
-    check("Old prices: is the EverlookDB App running?" in tip, f"the tooltip says why the price is old: {tip}")
+    check("9 h old" in tip and "Old prices" not in tip, f"the tooltip says how old; why is the Price Feed line's: {tip}")
     check(not said(G), "nothing is said before the login")
     lua.eval("function(e) for _, f in ipairs(MOCK_FRAMES) do if f.scripts.OnEvent then f.scripts.OnEvent(f, e) end end end")("PLAYER_LOGIN")
     lines = said(G)
@@ -4217,7 +4222,7 @@ def reload_nudge():
     check("/reload" not in tip, f"no hint without Shift: {tip}")
     G.SHIFT = True
     tip = show(2589)
-    check(tip.count("/reload for newer prices") == 1, f"the hint with Shift, once: {tip}")
+    check("/reload" not in tip and "h old" in tip, f"no /reload hint on tooltips (0.61.0), the age is there: {tip}")
     G.MOCK_TIME = T0 + 20 * MIN
     check("/reload" not in show(2589), "no hint while fresh, even with Shift")
     check(len(G.ERRORS) == 0, f"no errors: {list(G.ERRORS.values())}")
@@ -13141,9 +13146,11 @@ def results_alerts_market():
     G.HIST[5000] = up
     lines = lua.eval("function(M, id) local out = {}; local t = { Line = function(_, l, v) out[#out + 1] = l .. ': ' .. tostring(v) end }; M.forget(); M.tooltip(t, id); return out end")
     got = lines(M, 5000)
-    check(len(got) == 1 and got[1] == "Rising: up 40% this week", f"tooltip line: {list(got.values())}")
+    check(len(got) == 0, f"the trend is no line of its own (0.61.0): {list(got.values())}")
+    check(M.trendText(5000) == "up 40% this week", f"it is said on the AH price line: {M.trendText(5000)}")
     DB.tip = lua.table(market=False)
-    check(len(lines(M, 5000)) == 0, "setting off: no line")
+    M.forget()
+    check(M.trendText(5000) is None, "setting off: no trend")
     DB.tip = None
     check(len(lines(M, 4306)) == 0, "nothing notable: no line")
     src = source_of("Options.lua")

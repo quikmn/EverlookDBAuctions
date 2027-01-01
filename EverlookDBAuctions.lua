@@ -1954,25 +1954,28 @@ ns.unitText = unitText
 -- What the tooltip's auction line says for one auction house. it = the saved price { low, quantity, auctions, time }
 -- or nil; row = the newest full scan's row for this random-stat version ("of the Bear") or nil; scanned = when the
 -- last full scan finished. Returns the label, the sentence under it ("308 listed, 30 min old"), the price (nil for a
--- line without one), whether it is current, and for a line without a price the word on the right. The unit of the
--- price ("each", "for 20") is the caller's note. Every line says how old it is: a price is never shown as if it
--- were live.
+-- line without one), whether it is current, for a line without a price the word on the right, and the age alone
+-- ("3 h old", what the short tooltip shows). The unit of the price ("each", "for 20") is the caller's note or its
+-- section's title. Every line says how old it is: a price is never shown as if it were live. Whose scan it is (yours
+-- or the Price Feed's) is left to the Price Feed's own line: on a tooltip the age is what matters (0.61.0).
 function ns.auctionLine(label, stack, it, row, scanned, now, serverNow)
-  -- shared prices (SharedPrices.lua) say whose scan they are
-  local function src(p) return type(p) == "table" and p.shared and "other players' scan" or nil end
   if row and row.low then
     local at = now - (serverNow - (row.at or serverNow))
-    return label, comma(listed(row.qty) .. " listed of this roll", oldText(at), src(row)), row.low, now - at < STALE, nil
+    return label, comma(listed(row.qty) .. " listed of this roll", oldText(at)), row.low, now - at < STALE, nil, oldText(at)
   end
   if it and it[1] then
-    return label, comma(listed(it[2]) .. " listed" .. (row == false and " of any roll" or ""), oldText(it[4]), src(it)),
-      it[1], now - (it[4] or 0) < STALE, nil
+    return label, comma(listed(it[2]) .. " listed" .. (row == false and " of any roll" or ""), oldText(it[4])),
+      it[1], now - (it[4] or 0) < STALE, nil, oldText(it[4])
   end
   if it and (it[2] or 0) > 0 then
     -- the last full scan found some, but only with a bid and no buyout
-    return label, comma(listed(it[2]) .. " listed with bids only", oldText(it[4]), src(it)), nil, false, "no buyout"
+    local about = comma(listed(it[2]) .. " listed with bids only", oldText(it[4]))
+    return label, about, nil, false, "no buyout", about
   end
-  if scanned then return label, comma("none listed", "scan " .. oldText(scanned)), nil, false, "none" end
+  if scanned then
+    local about = comma("none listed", "scan " .. oldText(scanned))
+    return label, about, nil, false, "none", about
+  end
 end
 
 -- How many are in the stack the mouse is over (a bag or bank slot), or nil: from the slot itself, else the count the
@@ -1997,21 +2000,59 @@ local function hoveredCount(tooltip)
 end
 
 -- How many the price lines are for: Ctrl = the stack under the mouse (14 flowers), Shift = a full stack, else one.
+-- Also which of them: "hovered", "stack" or nil.
 local function tipMultiplier(id, tooltip)
   if IsControlKeyDown and IsControlKeyDown() and tipOn("stack") then
     local n = hoveredCount(tooltip)
-    if n then return n end
+    if n then return n, "hovered" end
   end
-  return IsShiftKeyDown() and tipOn("stack") and stackSize(id) or 1
+  if IsShiftKeyDown() and tipOn("stack") then
+    local n = stackSize(id) or 1
+    return n, n > 1 and "stack" or nil
+  end
+  return 1, nil
 end
 
--- The auction house lines and their 30-day low and market value, for the tooltip's item id. brief (the short
--- tooltip, EverlookTooltip 7): one line, your side's house (else the neutral one), with how many and how old beside it.
+-- The Prices section's title in the full tooltip (EverlookTooltip 8): the quantity every price line is for, said once
+-- there instead of "for 20" on each line (0.61.0). "Prices, stack of 20", "Prices, your stack of 14", "Prices, each".
+function ns.priceTitle(stack, how)
+  stack = stack or 1
+  if stack <= 1 then return "Prices, each" end
+  if how == "hovered" then return "Prices, your stack of " .. stack end
+  return "Prices, stack of " .. stack
+end
+-- The unit a price line's note carries: in the short tooltip "each" / "for 20" on the line; in the full one nil, with
+-- the quantity in the section's title (t.Title: EverlookTooltip 8; with an older copy of the library the lines keep
+-- their unit).
+function ns.priceUnit(t, stack, how, brief)
+  if not brief and t.Title then
+    t:Title(ns.priceTitle(stack, how))
+    return nil
+  end
+  return unitText(stack)
+end
+
+-- The auction house lines and their 30-day low and market value, for the tooltip's item id.
+-- Full tooltip (Shift): per house one line, "AH price  1,250 listed, 3 h old, up 35% this week", its 30-day low and
+-- market value under it, then "You last paid". The quantity is in the section's title.
+-- Short tooltip (EverlookTooltip 7): your side's house (else the neutral one) with its age, and the neutral house
+-- only when it matters: cheaper to buy by NEUTRAL_DIFF, or paying that much more after its 15% cut (0.61.0).
+ns.NEUTRAL_DIFF = 0.2
+-- Why the short tooltip shows the neutral house (its price against your side's, both each), or nil: "36% cheaper",
+-- or "40% more after cut" (what selling there pays after its 15% cut against your side's 5%).
+function ns.neutralWhy(neutral, mine)
+  if type(neutral) ~= "number" or type(mine) ~= "number" or neutral <= 0 or mine <= 0 then return nil end
+  if neutral <= mine * (1 - ns.NEUTRAL_DIFF) then
+    return math.floor((1 - neutral / mine) * 100 + 0.5) .. "% cheaper"
+  end
+  local more = (neutral * 0.85) / (mine * 0.95) - 1
+  if more >= ns.NEUTRAL_DIFF then return math.floor(more * 100 + 0.5) .. "% more after cut" end
+end
 local function auctionLines(t, id, tooltip, brief)
   if not db then return end
-  local stack = tipMultiplier(id, tooltip)
+  local stack, how = tipMultiplier(id, tooltip)
   local function each(p) return stack > 1 and (p * stack) or p end
-  local unit = unitText(stack)
+  local unit = ns.priceUnit(t, stack, how, brief)
   local keys = { factionKey() }
   local neutral = realmKey() .. "-Neutral"
   if db.houses[neutral] or (ns.shared and ns.shared.house(neutral)) then keys[#keys + 1] = neutral end
@@ -2022,50 +2063,50 @@ local function auctionLines(t, id, tooltip, brief)
     local key, sfx = variantOf(id, okItem and ok(link) or nil)
     if key and sfx and sfx ~= 0 then vkey = key end
   end
-  local hinted, behindSaid
+  -- the week's trend on your side's house (Market.lua), said on its price line
+  local trend
+  if ns.market and ns.market.trendText then
+    local okT, tt = pcall(ns.market.trendText, id)
+    trend = okT and tt or nil
+  end
+  local shown, first = false, nil   -- the short tooltip: whether a house line is written, and its price
   for _, key in ipairs(keys) do
     local h = db.houses[key]
     local side = key:match("%-(%a+)$")
+    local isNeutral = side == "Neutral"
     -- our own prices and other players' shared scan, the newer of the two (ns.itemFor)
     local it = ns.itemFor(id, side)
     local d = ns.historyDays(id, side)
-    local label = side == "Neutral" and "Neutral AH price" or "AH price"
+    local label = isNeutral and "Neutral AH price" or "AH price"
     if tipOn("auction") and (h or (ns.shared and ns.shared.house(key))) then
       -- false: a version that isn't in the newest scan, so the line says the price is for any version
       local row = vkey and (ns.scanRowFor(vkey, side) or false) or nil
-      local left, about, price, fresh, word = ns.auctionLine(label, "", it, row, d and ns.pricesAt(side),
+      local left, about, price, fresh, word, old = ns.auctionLine(label, "", it, row, d and ns.pricesAt(side),
         time(), GetServerTime and GetServerTime() or time())
+      local tr = not isNeutral and trend or nil
       if left and brief then
-        t:Line(left, price and Tip.Money(each(price)) or word,
-          { note = price and comma(unit, about) or about, stale = not fresh })
+        if not shown then
+          -- the age only: the count and the week's trend are Shift's (the line must fit on one row)
+          t:Line(left, price and Tip.Money(each(price)) or word,
+            { note = price and comma(unit, old) or about, stale = not fresh })
+          shown, first = true, price
+        elseif price and first and fresh then
+          -- the neutral house, only when it changes a decision, by how much: cheaper to buy there, or it pays more
+          -- after its 15% cut than your side's does after 5%
+          local why = ns.neutralWhy(price, first)
+          if why then t:Line("Neutral AH", Tip.Money(each(price)), { note = comma(unit, why) }) end
+        end
         t:More()
-        return
-      end
-      if left then
-        t:Line(left, price and Tip.Money(each(price)) or word, { note = price and unit or nil, stale = not fresh })
-        if about and about ~= "" then t:Detail(about, nil, { always = true }) end
+      elseif left then
+        t:Line(left, price and Tip.Money(each(price)) or word,
+          { note = comma(about, price and tr or nil), stale = not fresh })
         -- how fast it sells here, from EverlookDB players' auctions (SaleRate.lua, the Price Feed's SaleRates.lua)
         if ns.saleRate then
           local okS, sl = pcall(ns.saleRate.line, key, id)
           if okS and sl then t:Detail(sl, nil, { always = true }) end
         end
-        -- with Shift only: the Price Feed may have newer prices than this game session read (FeedNudge.lua)
-        if not hinted and it and it.shared and IsShiftKeyDown() and ns.feedNudge then
-          local okS, age = pcall(ns.feedNudge.stale)
-          if okS and age then
-            hinted = true
-            t:Detail("/reload for newer prices", nil, { always = true })
-          end
-        end
-        -- prices that were already hours old when the game read them say why, once per tooltip (SharedPrices.lua)
-        if not behindSaid and it and it.shared and ns.shared and ns.shared.behind then
-          local okB, b = pcall(ns.shared.behind, key)
-          if okB and b then
-            behindSaid = true
-            t:Detail(b.why == "site" and "Old prices: no newer scan on everlookdb.com yet"
-              or "Old prices: is the EverlookDB App running?")
-          end
-        end
+        -- (why prices are old, "is the EverlookDB App running?", is the Price Feed line's to say, not every
+        -- tooltip's: the age on this line is enough here, 0.61.0)
       end
     end
     if d and tipOn("history") and not brief then
@@ -2076,9 +2117,8 @@ local function auctionLines(t, id, tooltip, brief)
         -- one price per line, so every price sits in the right-hand column. The low is the real lowest; the market
         -- value is what it usually goes for (ns.marketValue: two weeks of full scans, bait and spikes damped). Without
         -- full scans (prices from searches only): the middle of the day lows, as before.
-        local low = list[1]
-        local note = stack > 1 and unit or nil
-        t:Detail(HISTORY_DAYS .. "-day low", Tip.Money(each(low)), { note = note })
+        local note = unit ~= "each" and unit or nil
+        t:Detail(HISTORY_DAYS .. "-day low", Tip.Money(each(list[1])), { note = note })
         local mv = ns.marketValue(id, side)
         if mv then
           t:Detail("Market value", Tip.Money(each(mv)), { note = note })
@@ -2088,11 +2128,12 @@ local function auctionLines(t, id, tooltip, brief)
       end
     end
   end
-  -- what you paid each the last time you bought it at an auction house (the AH log), and how long ago
+  -- what you paid the last time you bought it at an auction house (the AH log), and how long ago: a line of its own,
+  -- not a detail that reads as the neutral house's
   if brief then return end
   if tipOn("bought") then
     local e = ns.lastBought(id)
-    if e then t:Detail("You last paid", Tip.Money(each(e.unit)), { note = comma(unit, ageText(e.t) .. " ago") }) end
+    if e then t:Line("You last paid", Tip.Money(each(e.unit)), { note = comma(unit, ageText(e.t) .. " ago") }) end
   end
 end
 
@@ -2240,11 +2281,11 @@ local function vendorLine(t, id, tt, brief)
   -- 0.46.1: one Sell line and one Buy line (the owner: "buy from ah, sell to ah, most profit ah but also vendor ... a
   -- mess"). The Sell line is the verdict's (verdictLine) when it has one; this is only the plain vendor price without it.
   if ns.tipVerdict and ns.tipVerdict(id, tt) and not (brief and not ns.tipOwned(id, tt)) then return end
-  local stack = tipMultiplier(id, tt)
+  local stack, how = tipMultiplier(id, tt)
   local info = { pcall(C_Item.GetItemInfo, id) }
   local sell = ok(info[1] and info[12])
   if sell and sell > 0 then
-    t:Line("|cffffd100Sell to vendor|r", Tip.Money(sell * stack), { big = true, note = unitText(stack) })
+    t:Line("|cffffd100Sell to vendor|r", Tip.Money(sell * stack), { big = true, note = ns.priceUnit(t, stack, how, brief) })
   end
 end
 
@@ -2257,19 +2298,19 @@ local function buyLine(t, id, tt, brief)
     local sink = t
     t = setmetatable({ Detail = function() sink:More() end }, { __index = sink })
   end
-  local stack = tipMultiplier(id, tt)
+  local stack, how = tipMultiplier(id, tt)
   local buy = ns.VENDORBUY and ns.VENDORBUY[id]
   -- what you pay there: your reputation and other discounts (VendorPrice.lua), else the list price
   local yours, yhow = nil, nil
   if ns.vendorPrice then yours, yhow = ns.vendorPrice.of(id) end
   if yours and yours > 0 then buy = yours end
   if not (type(buy) == "number" and buy > 0) then return end
-  local unit = unitText(stack)
+  local unit = ns.priceUnit(t, stack, how, brief)
   local it = ns.itemFor and ns.itemFor(id)
   local ah = it and it[1]
   if type(ah) == "number" and ah > 0 and ah < buy then
     t:Line("|cffffd100Buy on AH|r", Tip.Money(ah * stack), { big = true, note = unit })
-    t:Detail("Vendor asks", Tip.Money(buy * stack), { always = true, note = stack > 1 and unit or nil })
+    t:Detail("Vendor asks", Tip.Money(buy * stack), { always = true, note = unit ~= "each" and unit or nil })
     return
   end
   local why = yhow == "seen" and "What you paid there" or yhow == "about" and "With your discount" or nil
@@ -2424,8 +2465,8 @@ local function verdictLine(t, id, tt, brief)
   if brief and not ns.tipOwned(id, tt) then return end
   local which, diff, stale, cut = ns.tipVerdict(id, tt)
   if not which then return end
-  local stack = tipMultiplier(id, tt)
-  local unit = unitText(stack)
+  local stack, how = tipMultiplier(id, tt)
+  local unit = ns.priceUnit(t, stack, how, brief)
   local info = { pcall(C_Item.GetItemInfo, id) }
   local sell = ok(info[1] and info[12])
   sell = type(sell) == "number" and sell > 0 and sell or 0
@@ -2443,7 +2484,7 @@ local function verdictLine(t, id, tt, brief)
     opt.note = comma(unit, "after " .. (cut or 5) .. "% cut")
     t:Line("Sell on AH", Tip.Money((sell + diff) * stack), opt)
     if sell > 0 and brief then t:More()
-    elseif sell > 0 then t:Detail("Vendor pays", Tip.Money(sell * stack), { always = true, note = stack > 1 and unit or nil }) end
+    elseif sell > 0 then t:Detail("Vendor pays", Tip.Money(sell * stack), { always = true, note = unit ~= "each" and unit or nil }) end
   else
     local why = diff <= 0 and not tipBound(id, tt)
     -- the short tooltip says why on the line: the vendor pays more, or the AH no more (and the vendor pays now)

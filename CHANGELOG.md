@@ -1,5 +1,16 @@
 # EverlookDB Auctions
 
+## v0.61.0 (2027-01-01)
+
+- Item tooltips say less, and each fact once. Lesser Astral Essence with Shift went from 32 lines to 27, together with EverlookDB 0.19.2 and EverlookDB Inventory 0.4.3:
+  - With Shift, the quantity is in the section's title, once: "Prices, stack of 20" (Ctrl: "Prices, your stack of 14"; without Shift: "Prices, each"). The lines under it no longer each say "for 20".
+  - One line per auction house: "AH price  1,250 listed, 3 h old" with the price on the right. "Other players' scan" and "/reload for newer prices" are gone from tooltips; the price's age stays on the line. Why prices are old ("is the EverlookDB App running?") is said on the Price Feed's line and by /eah status, not on every tooltip.
+  - The week's trend is on the AH price line ("up 35% this week") instead of a "Rising" line of its own. "Many listed" stays a line.
+  - "You last paid  24 days ago" is a line of its own under the prices; before, it was indented under the neutral house as if it were that house's.
+- The short tooltip (without Shift) shows the AH price with its age only ("AH price  each, 3 h old"); the number listed is Shift's. The neutral auction house shows only when it changes a decision, with by how much: "Neutral AH  each, 40% more after cut" (what selling there pays after its 15% cut against your side's after 5%) or "27% cheaper".
+- Checked: a neutral price of "3" next to a 1g+ market value was 3 gold for a stack of 20 (15s each, 570 listed), the real lowest buyout at Booty Bay, Gadgetzan and Everlook then, not a per-item or per-stack mix-up.
+- The shared tooltip layout is EverlookTooltip 8: an addon can word its section's header (t:Title).
+
 ## v0.60.1 (2027-01-01)
 
 - Buy this list shows its figures as rows, with the label on the left and the amount on the right. Each amount sits on one line with its coins, so it never wraps and no coin comes loose from its number. The box is wider (340 px) and grows to fit its rows.

@@ -10,7 +10,7 @@
 --     fight starts. A click reloads (ReloadUI from the click).
 --   * the minimap button: a small dot while the prices are that old, its tooltip says so, Shift-click reloads.
 --   * the auction house's bar: a quiet Reload button beside Update prices.
---   * item tooltips: "/reload for newer prices" under the price, only while Shift is held.
+--   * (item tooltips no longer say "/reload for newer prices" since 0.61.0: the price line's age is enough there.)
 -- Only when the prices shown come from the feed (not a newer scan of your own), the feed has this auction house, the
 -- loaded copy is older than the setting (90 min), and the app looks like it is running: a copy already 6 hours old at
 -- login means it isn't, and a reload that brought the same copy back keeps everything quiet for 2 hours. The addon

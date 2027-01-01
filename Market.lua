@@ -1,10 +1,11 @@
--- EverlookDB Auctions: market hints on item tooltips, the light version. At most one quiet line, and only when it is
--- notable and there are enough days behind it:
---   "Rising   up 40% this week" / "Falling   down 30% this week": the middle of the last 3 days' prices against
+-- EverlookDB Auctions: market hints on item tooltips, the light version. Only when notable and there are enough days
+-- behind it:
+--   "up 40% this week" / "down 30% this week", said on the AH price line (M.trendText, 0.61.0; before, a line of its
+--             own, "Rising   up 40% this week"): the middle of the last 3 days' prices against
 --             the middle of those 6 to 10 days ago (ns.marketDays: each day's market value from your full scans, else
 --             the day low from your scans and the Price Feed's). Needs MIN_DAYS
 --             days of lows, 2 in each window, and a change of TREND or more.
---   "Many listed   400, about 4x the usual": the newest count against a running average of the counts your own price
+--   "Many listed   400, about 4x the usual", a quiet line in the full tooltip: the newest count against a running average of the counts your own price
 --             updates saw (one per day, about two weeks' worth). Needs QTY_DAYS days, QTY_X times the usual and at
 --             least QTY_MIN up; the newest count must be from the last day.
 -- Tooltip setting "tipmarket" (Tooltips page) turns it off. A hover costs a lookup and a 30-entry pass at most, and the
@@ -110,24 +111,44 @@ end
 local cache, cached = {}, 0
 function M.forget() cache, cached = {}, 0 end
 
--- The tooltip line (EverlookTooltip's t), for your faction's house.
-function M.tooltip(t, id)
-  if not id or not (ns.tipOn and ns.tipOn("market")) then return end
+-- An item's hints, for your faction's house, kept CACHE_SECS: { many = { label, value } or nil, trend = change or nil }.
+function M.hints(id)
   local clock = GetTime and GetTime() or time()
   local c = cache[id]
-  if not c or clock - c.at >= M.CACHE_SECS then
-    local h = ns.houseData and ns.houseData()
-    -- the days' market values where full scans gave one (a bait listing doesn't make a trend), else the day lows
-    local days = ns.marketDays and ns.marketDays(id) or (ns.historyDays and ns.historyDays(id))
-    local okH, label, value, tone = pcall(M.hint, days, ns.today and ns.today(),
-      h and h.qty and h.qty[id], ns.itemFor and ns.itemFor(id), time())
-    if not okH then label = nil end
-    c = { at = clock, label = label, value = value, tone = tone }
-    if cached > 2000 then M.forget() end
-    cache[id] = c
-    cached = cached + 1
+  if c and clock - c.at < M.CACHE_SECS then return c end
+  local h = ns.houseData and ns.houseData()
+  -- the days' market values where full scans gave one (a bait listing doesn't make a trend), else the day lows
+  local days = ns.marketDays and ns.marketDays(id) or (ns.historyDays and ns.historyDays(id))
+  c = { at = clock }
+  local it = ns.itemFor and ns.itemFor(id)
+  if type(it) == "table" and time() - (it[4] or 0) <= M.FRESH then
+    local okM, n, x = pcall(M.many, h and h.qty and h.qty[id], it[2])
+    if okM and n then
+      c.many = { "Many listed", ("%s, about %dx the usual"):format(ns.num and ns.num(n) or tostring(n), math.floor(x + 0.5)) }
+    end
   end
-  if c.label then t:Line(c.label, c.value, { tone = c.tone }) end
+  local okT, change = pcall(M.trend, days, ns.today and ns.today())
+  c.trend = okT and change or nil
+  if cached > 2000 then M.forget() end
+  cache[id] = c
+  cached = cached + 1
+  return c
+end
+
+-- "up 35% this week" / "down 30% this week" for the AH price line, or nil (setting "tipmarket" off, or not notable).
+function M.trendText(id)
+  if not id or not (ns.tipOn and ns.tipOn("market")) then return nil end
+  local change = M.hints(id).trend
+  if not change then return nil end
+  local pct = math.floor(math.abs(change) * 100 + 0.5)
+  return (change > 0 and "up %d%% this week" or "down %d%% this week"):format(pct)
+end
+
+-- The tooltip line (EverlookTooltip's t): "Many listed" in the full tooltip. The trend is on the AH price line.
+function M.tooltip(t, id)
+  if not id or not (ns.tipOn and ns.tipOn("market")) then return end
+  local many = M.hints(id).many
+  if many then t:Line(many[1], many[2], { tone = "note" }) end
 end
 
 local Tip = LibStub and LibStub("EverlookTooltip-1", true)

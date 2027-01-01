@@ -24,7 +24,7 @@ local TIP_LINES = {
   { "tipprice", "auction", "Auction price, how many are up and how old the price is" },
   { "tiphistory", "history", "30-day low and market value" },
   { "tipbought", "bought", "Last bought: what you paid each the last time you bought it at the auction house, and how long ago" },
-  { "tipmarket", "market", "Market hints: rising, falling, or many more up than usual (one quiet line, only when notable)" },
+  { "tipmarket", "market", "Market hints: rising or falling on the AH price line, or many more up than usual (only when notable)" },
   { "tipdisenchant", "disenchant", "What disenchanting it is worth, from material prices" },
   { "tipcraft", "craft", "What crafting one costs, for items you can craft (materials at the latest AH prices)" },
   { "tipvendor", "vendor", "Buy: the cheapest place, vendor or AH, at your vendor price (and the plain vendor price when there is no AH price)" },
