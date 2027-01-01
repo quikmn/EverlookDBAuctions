@@ -1,5 +1,15 @@
 # EverlookDB Auctions
 
+## v0.59.1 (2027-01-01)
+
+- Item tooltips are much narrower and easier to read. Our lines never make a tooltip wider than about 300 pixels; long facts go on their own line under the value. On Black Mageweave Gloves the tooltip went from about 500 to about 310 pixels wide.
+- Our lines come in sections with a short header: Prices, Crafting, Disenchant, Gear, Who has it.
+- Every price says its unit: "each", or "for 20" while Shift or Ctrl shows a stack. "Sell on AH" shows what you get after the cut, with "Vendor pays" on the line under it.
+- The auction house line is "AH price" with its facts under it in words: "308 listed, 30 min old, other players' scan".
+- Crafting is three aligned lines: Materials cost, Sells on AH for (after the cut) and Crafting earns or Crafting loses. This replaces "Craft" and "Craft and sell".
+- Disenchant shows the value first, then the materials, then where the odds come from ("Odds from players' disenchants", "Odds from the original game's records") and how old the prices are. Your own results say how many disenchants they come from.
+- Gear upgrades put "Instead of <your item>" and "Needs level 38" on their own lines under the upgrade.
+
 ## v0.59.0 (2027-01-01)
 
 - Every shopping list shows where it came from. Under its name: who made it, when, and which addon and page made it (for example "Made by Why · 01 Jan 04:58 · EverlookDB Crafting · Merchant's Favor"), with the reason on its own line. Hovering a list on the left shows the same lines. Lists you make with New say "by hand", imported lists say "imported", and lists saved before this version say "Made before this was recorded". Adding searches later records who changed the list and when, and each search's tooltip says who added it.

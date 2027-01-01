@@ -1882,12 +1882,12 @@ def core_and_lists():
     check(price is None and "bids only" in note and note.startswith("4 ") and word == "no buyout",
           f"bid-only auctions aren't 'none listed': {note} / {word}")
     left, note, price, fresh, word = line("Auction house", "", None, None, now - 7200, now, now)
-    check(price is None and word == "none" and "2h" in note, f"'none listed' says how old the scan is: {note}")
+    check(price is None and word == "none" and "2 h old" in note, f"'none listed' says how old the scan is: {note}")
     left, note, price, fresh, word = line("Auction house", "", lua.table(500, 3, 1, now - 2 * 86400), None, None, now, now)
-    check(price == 500 and fresh is False and "2d" in note, f"an old price is marked old: {note}")
+    check(price == 500 and fresh is False and "2 days old" in note, f"an old price is marked old: {note}")
     row = lua.table(low=900, qty=2, at=now - 60)
     left, note, price, fresh, word = line("Auction house", " x20", lua.table(500, 3, 1, now), row, None, now, now)
-    check(price == 900 and fresh and "this roll" in note and left == "Auction house x20", f"random-stat version priced: {left} {note}")
+    check(price == 900 and fresh and "this roll" in note and left == "Auction house", f"random-stat version priced: {left} {note}")
     left, note, price, fresh, word = line("Auction house", "", lua.table(500, 3, 1, now), False, None, now, now)
     check(price == 500 and "any roll" in note, f"a version missing from the scan says it's any version's: {note}")
     check("(" not in left + note, "no brackets in the auction line")
@@ -3273,11 +3273,16 @@ def shared_tooltip():
     lines = show(2589)
     got = [lines[i] for i in range(1, len(lines) + 1)]
     want = [" ",
-            "Sell on AH  (vendor pays 13c each) = 90c",   # one Sell line: the best place, the other as a note
-            "AH  3,365 · 76m = 95c",
-            "    30d low = 93c",
-            "    30d median = 95c",
-            "Disenchant  estimate · 10m = 1g 23s"]
+            "Prices",
+            "Sell on AH  each, after 5% cut = 90c",   # one Sell line: the best place, the other under it
+            "    Vendor pays = 13c",
+            "AH price  each = 95c",
+            "    3,365 listed, 76 min old",
+            "    30-day low = 93c",
+            "    30-day median = 95c",
+            "Disenchant",
+            "Disenchant value  each = 1g 23s",
+            "    Odds estimated, prices 10 min old"]
     check(got == want, f"lines and order: {got}")
     # "Most profit" in the winner's colour all along the line (label and value), and 7% bigger
     raw = lua.eval("""function(id)
@@ -3350,26 +3355,26 @@ def shared_tooltip():
     check(abs(mx - 12 * 1.07) < 0.01 and abs(after - 12) < 0.01, f"with clears: 7% while shown, normal after: {mx} {after}")
     G.SHIFT = True
     lines = show(2589)
-    check(lines[2].endswith("= 18s") and "x20" in lines[2] and "vendor pays 2s 60c" in lines[2], f"Shift: a full stack: {lines[2]}")
+    check(lines[3].endswith("= 18s") and "for 20" in lines[3] and lines[4] == "    Vendor pays  for 20 = 2s 60c", f"Shift: a full stack: {lines[3]} {lines[4]}")
     G.SHIFT = False
     # Ctrl: the stack under the mouse (a bag button showing 14), over Shift's full stack
     lua.execute("MOCK_OWNER = { Count = { GetText = function() return '14' end } }; IsControlKeyDown = function() return true end")
     lines = show(2589)
-    check("x14" in lines[2] and lines[2].endswith("= 12s 60c"), f"Ctrl: the hovered stack's price: {lines[2]}")
+    check("for 14" in lines[3] and lines[3].endswith("= 12s 60c"), f"Ctrl: the hovered stack's price: {lines[3]}")
     lua.execute("MOCK_OWNER = nil")
     lines = show(2589)
-    check("x14" not in lines[2], f"Ctrl with no stack under the mouse: one: {lines[2]}")
+    check("for 14" not in lines[3] and "each" in lines[3], f"Ctrl with no stack under the mouse: one: {lines[3]}")
     lua.execute("IsControlKeyDown = nil")
     # what a vendor sells it for, under what a vendor pays; a warning when the AH asks clearly more than the vendor
     ns.VENDORBUY = lua.eval("{ [2589] = 20 }")
     lines = show(2589)
-    check(lines[3].startswith("Buy from vendor  AH is ") and lines[3].endswith("= 20c"), f"buy from vendor, dearer on the AH: {lines[3]}")
+    check(lines[5] == "Buy from vendor  each = 20c" and lines[6].startswith("    The AH asks "), f"buy from vendor, dearer on the AH: {lines[5]} {lines[6]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 90 }")
     lines = show(2589)
-    check(lines[3] == "Buy from vendor = 90c", f"buy from vendor, the AH no cheaper: {lines[3]}")
+    check(lines[5] == "Buy from vendor  each = 90c" and lines[6].startswith("AH price"), f"buy from vendor, the AH no cheaper: {lines[5]}")
     ns.VENDORBUY = lua.eval("{ [2589] = 120 }")
     lines = show(2589)
-    check(lines[3] == "Buy on AH  (vendor asks 1s 20c each) = 95c", f"the AH cheaper: buy there, the vendor as a note: {lines[3]}")
+    check(lines[5] == "Buy on AH  each = 95c" and lines[6] == "    Vendor asks = 1s 20c", f"the AH cheaper: buy there, the vendor under it: {lines[5]} {lines[6]}")
     ns.VENDORBUY = None
     # item level: weapons and armor only, the tooltip's own version first
     lua.execute("""C_Item.GetItemInfo = function(id)
@@ -3387,7 +3392,7 @@ def shared_tooltip():
     lua.execute("""C_Item.GetItemInfo = function(id) if id == 2589 then return "Linen Cloth", nil, 1, 5, 1, "Trade Goods", "", 200, "", 0, 13 end end""")
     ns.tipDetail("shift")
     lines = show(2589)
-    check(len(lines) == 4 and "30d" not in "".join(lines[i] for i in range(1, len(lines) + 1)),
+    check("30-day" not in "".join(lines[i] for i in range(1, len(lines) + 1)),
           "details hidden without Shift when set so")
     check(G.EverlookAuctionsDB.tip.detail == "shift", "the detail setting is saved")
     ns.tipDetail("always")
@@ -3416,7 +3421,7 @@ def shared_tooltip():
         check(which == want, f"AH {ah}c vs vendor 13c... at {ah}: {which} {diff}")
     ns.itemFor = lua.eval("function() return { 14, 5, 1, time() } end")
     lines = show(2589)
-    check(any("Sell to vendor" in lines[i] and "AH not worth it" in lines[i] for i in range(1, len(lines) + 1)),
+    check(any("Sell to vendor" in lines[i] and "pays too little more" in lines[i + 1] for i in range(1, len(lines))),
           f"AH a hair above vendor: 'Most profit: Vendor', AH not worth it: {list(lines.values())}")
     # bound: never "Auction"; disenchant (an enchanter's choice) wins whenever it pays more than the best sale, after the cut
     ns.itemFor = lua.eval("function() return { 2000, 5, 1, time() } end")
@@ -3527,16 +3532,16 @@ def shared_prices():
     check(G.EverlookAuctionsDB.shared is None and G.EverlookAuctionsDB.houses["EU-4-Alliance"] is None,
           "nothing shared goes into the saved variables")
     tip = show(2589)
-    check("AH  shared · 4,002 · 12m = 80c" in tip, f"the tooltip says whose and how old: {tip}")
+    check("AH price  each = 80c ;;     4,002 listed, 12 min old, other players' scan" in tip, f"the tooltip says whose and how old: {tip}")
     # no market values anywhere yet: the market value is the newest (shared) scan's median
-    check("30d low = 88c" in tip and "Market value = 94c" in tip, f"the 30-day low uses the shared daily lows too: {tip}")
+    check("30-day low = 88c" in tip and "Market value = 94c" in tip, f"the 30-day low uses the shared daily lows too: {tip}")
     check("Last bought" not in tip, f"nothing bought: no Last bought line: {tip}")
     lua.execute("""EverlookAuctionsDB.bought = {
       { id = 2589, q = 20, c = 1600, t = MOCK_TIME - 3 * 86400, h = 'Test-Alliance' },
       { id = 2589, q = 5, c = 550, t = MOCK_TIME - 2 * 3600, h = 'Test-Alliance' },
       { id = 4306, q = 1, c = 999, t = MOCK_TIME - 60 } }""")
     tip = show(2589)
-    check("Last bought  2h ago = 1s 10c" in tip, f"the newest purchase, each: {tip}")
+    check("You last paid  each, 2 h ago = 1s 10c" in tip, f"the newest purchase, each: {tip}")
     e = ns.lastBought(2589)
     check(e is not None and e.unit == 110 and e.q == 5, "lastBought: the newest one")
     row = ns.scanRowFor("2589:0")
@@ -6014,17 +6019,17 @@ def disenchanting():
     end""")
     G.EverlookAuctionsDB.tip = lua.eval("{ verdict = false, vendor = false }")
     text = show(727, G.SWORD)
-    check("Disenchants into  players' disenchants" in text, f"the line says where the odds are from: {text}")
-    check("Strange Dust  1-2 (83%) = 10s" in text and "Disenchant value  10m = 12s 50c" in text,
+    check("Odds from players' disenchants, prices 10 min old" in text, f"the line says where the odds are from: {text}")
+    check("Strange Dust  1-2 (83%) = 10s" in text and "Disenchant value  each = 12s 50c" in text,
           f"players' odds: the material, its count range from the bracket, its worth, the value: {text}")
     check("Your disenchants" not in text, f"no results logged: no line: {text}")
     lua.execute("EverlookDB_DEOdds = nil")
     text = show(727, G.SWORD)
-    check("Disenchants into  estimate" in text, f"classic-db: estimate: {text}")
+    check("Odds estimated" in text, f"classic-db: estimate: {text}")
     check("Lesser Magic Essence  1-2 (80%) = 18s" in text and "Strange Dust  1-2 (20%) = 3s" in text,
           f"each material: count range, chance, worth (chance x average count x price): {text}")
-    check("Disenchant value  10m = 21s" in text, f"then the value: {text}")
-    check(text.index("Disenchants into") < text.index("Lesser Magic Essence") < text.index("Disenchant value"),
+    check("Disenchant value  each = 21s" in text, f"then the value: {text}")
+    check(text.index("Disenchant value") < text.index("Lesser Magic Essence") < text.index("Odds estimated"),
           f"in that order: {text}")
     # the old default (behind Shift) becomes the new one once; a choice made after that stays
     G.EverlookAuctionsDB.de.matsShown = None
@@ -6035,7 +6040,7 @@ def disenchanting():
     ns.deLog.settings()
     check(G.EverlookAuctionsDB.de.breakdown == "shift", "a choice made later stays")
     text = show(727, G.SWORD)
-    check("Lesser Magic Essence" not in text and "Disenchant  estimate · 10m = 21s" in text,
+    check("Lesser Magic Essence" not in text and "Disenchant value  each = 21s" in text,
           f"behind Shift: one line without it: {text}")
     G.SHIFT = True
     text = show(727, G.SWORD)
@@ -6047,19 +6052,19 @@ def disenchanting():
     text = show(727, G.SWORD)
     check("Strange Dust  1-2 (20%)\n" in text + "\n" and "Strange Dust  1-2 (20%) =" not in text,
           f"no price: nothing right: {text}")
-    check("Disenchant value\n" in text + "\n" and "Disenchant value  " not in text, f"no value without every price: {text}")
+    check("Disenchant value = some unpriced" in text, f"no value without every price: {text}")
     check(ns.disenchantValue(727) is None, "and no value for the rest of the addon")
     lua.execute("EverlookAuctionsDB.houses['Test-Alliance'].items[10940] = { 1000, 5, 1, MOCK_TIME - 600 }")
     # green when disenchanting pays more than selling, red when less
     lua.execute("ITEMS[727][11] = 5000")
-    check("Disenchant value  10m = 21s" in show(727, G.SWORD), "vendor 50s: the value still shows")
+    check("Disenchant value  each = 21s" in show(727, G.SWORD), "vendor 50s: the value still shows")
     lua.execute("ITEMS[727][11] = 0")
 
     # 4. measured in vanilla: the bracket's, then the item's own; players' still come first
     ns.DE_KINDS[5] = lua.eval('{ 4, 2, 16, 20, "m", { 10940, 100, 2, 2 } }')
     value, _, out, source, n = ns.disenchantValue(727)
     check(value == 2000 and source == "measured" and n is None, f"the bracket measured in vanilla: {value} {source} {n}")
-    check("Disenchants into  measured in vanilla" in show(727, G.SWORD), "the tooltip says measured in vanilla")
+    check("Odds from the original game's records" in show(727, G.SWORD), "the tooltip says measured in vanilla")
     check(G.EverlookDBAuctionsAPI.disenchant(727)[2] == "measured", "the API says measured")
     ns.DE_ITEM_ODDS[727] = lua.eval("{ 500, 10940, 50, 2, 10938, 50, 1 }")
     value, _, out, source, n = ns.disenchantValue(727)
@@ -6101,7 +6106,7 @@ def disenchanting():
     value, _, _, source = ns.disenchantValue(900)
     check(value is None and source == "unmeasured", f"a new rare bracket: not measured: {value} {source}")
     text = show(900, G.ITEMS[900][2])
-    check("Disenchant = not measured yet" in text, f"the tooltip says so: {text}")
+    check("Disenchant value = not measured yet" in text, f"the tooltip says so: {text}")
     check(G.EverlookDBAuctionsAPI.disenchant(900) is None, "the API has no value for it")
     check(ns.disenchantValue(5000) is None, "an item that can't be disenchanted: nothing")
     ns.DE_ITEM_ODDS[727] = None
@@ -6115,8 +6120,8 @@ def disenchanting():
     """)
     ns.deLog.changed()
     text = show(727, G.SWORD)
-    check("Your disenchants  this item · 1 disenchant = ~20s" in text, f"your results for this item: {text}")
-    check("Your disenchants  item level 16-20 · 2 disenchants = ~25s" in text, f"and for its bracket: {text}")
+    check("Your disenchants  each = ~20s" in text and "From your 1 disenchant of this item" in text, f"your results for this item: {text}")
+    check("Your disenchants  each = ~25s" in text and "From your 2 disenchants of item level 16-20" in text, f"and for its bracket: {text}")
     G.EverlookAuctionsDB.de.observed = False
     check("Your disenchants" not in show(727, G.SWORD), "your results can be turned off")
     G.EverlookAuctionsDB.de.observed = True
@@ -6124,9 +6129,9 @@ def disenchanting():
     lua.execute("DisenchantValue = { ObservedFor = function() end }")
     G.SHIFT = True
     text = show(727, G.SWORD)
-    check("Disenchant  estimate" in text and "Your disenchants" not in text and "Lesser Magic Essence" not in text,
+    check("Disenchant value  each" in text and "Your disenchants" not in text and "Lesser Magic Essence" not in text,
           f"old DisenchantValue: only our value line: {text}")
-    check("Disenchants into" not in text, "and not our materials")
+    check("Strange Dust" not in text, "and not our materials")
     G.SHIFT = False
     lua.execute("DisenchantValue = { merged = true, ObservedFor = function() end }")
     check("Your disenchants" in show(727, G.SWORD), "DisenchantValue 0.3.0 (merged): ours again")
@@ -6149,7 +6154,7 @@ def disenchanting():
     want = int(0.75 * 3.5 * 1000 + 0.2 * 2.5 * 6000 + 0.05 * 2 * 400 + 0.5)
     check(value == want and source == "rough", f"rough: {value} vs {want} {source}")
     text = show(900, G.ITEMS[900][2])
-    check("Disenchants into  rough estimate" in text and "Strange Dust  3-4 (75%)" in text, f"rough on the tooltip: {text}")
+    check("Odds roughly estimated" in text and "Strange Dust  3-4 (75%)" in text, f"rough on the tooltip: {text}")
     check(G.EverlookDBAuctionsAPI.disenchant(900)[2] == "estimate", "the API calls it an estimate")
     ns.DE_KINDS[336] = lua.eval("{ 4, 3, 16, 20, false }")
 

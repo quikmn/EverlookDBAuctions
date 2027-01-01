@@ -1919,29 +1919,58 @@ local function tago(t)
   return math.floor(d / 86400 + 0.5) .. "d"
 end
 ns.tago = tago
+-- How old something is, in words for a tooltip: "just now", "30 min", "4 h", "3 days".
+local function ageText(t)
+  local d = time() - (t or 0)
+  if d < 90 then return "just now" end
+  if d < 5400 then return math.floor(d / 60 + 0.5) .. " min" end
+  if d < 129600 then return math.floor(d / 3600 + 0.5) .. " h" end
+  local n = math.floor(d / 86400 + 0.5)
+  return n .. (n == 1 and " day" or " days")
+end
+ns.ageText = ageText
+-- "30 min old" (or "just now"): the age of a price.
+local function oldText(t)
+  local a = ageText(t)
+  return a == "just now" and "just now" or (a .. " old")
+end
+ns.oldText = oldText
+-- Parts of a sentence joined with ", ", skipping empty ones.
+local function comma(...)
+  local out = {}
+  for i = 1, select("#", ...) do
+    local p = select(i, ...)
+    if type(p) == "string" and p ~= "" then out[#out + 1] = p end
+  end
+  return table.concat(out, ", ")
+end
+ns.comma = comma
+-- The unit a tooltip price is for: "each", or "for 20" while Shift or Ctrl shows a stack.
+local function unitText(stack) return (stack or 1) > 1 and ("for " .. stack) or "each" end
+ns.unitText = unitText
 
--- What the tooltip's auction line says for one auction house. stack = " x20" while Shift shows a full stack's price
--- (only on lines with a price). it = the saved price { low, quantity, auctions, time }
+-- What the tooltip's auction line says for one auction house. it = the saved price { low, quantity, auctions, time }
 -- or nil; row = the newest full scan's row for this random-stat version ("of the Bear") or nil; scanned = when the
--- last full scan finished. Returns the label, the muted note after it ("3,365 listed · 76 min ago"), the price (nil
--- for a line without one), whether it is current, and for a line without a price the word on the right.
--- Every line says how old it is: a price is never shown as if it were live.
+-- last full scan finished. Returns the label, the sentence under it ("308 listed, 30 min old"), the price (nil for a
+-- line without one), whether it is current, and for a line without a price the word on the right. The unit of the
+-- price ("each", "for 20") is the caller's note. Every line says how old it is: a price is never shown as if it
+-- were live.
 function ns.auctionLine(label, stack, it, row, scanned, now, serverNow)
-  -- shared prices (SharedPrices.lua) say whose scan they are: "other players' scan · 12 min ago"
-  local function src(p) return type(p) == "table" and p.shared and "shared" or nil end
+  -- shared prices (SharedPrices.lua) say whose scan they are
+  local function src(p) return type(p) == "table" and p.shared and "other players' scan" or nil end
   if row and row.low then
     local at = now - (serverNow - (row.at or serverNow))
-    return label .. stack, join("this roll", src(row), listed(row.qty), tago(at)), row.low, now - at < STALE, nil
+    return label, comma(listed(row.qty) .. " listed of this roll", oldText(at), src(row)), row.low, now - at < STALE, nil
   end
   if it and it[1] then
-    return label .. stack, join(row == false and "any roll" or nil, src(it), listed(it[2]), tago(it[4])), it[1],
-      now - (it[4] or 0) < STALE, nil
+    return label, comma(listed(it[2]) .. " listed" .. (row == false and " of any roll" or ""), oldText(it[4]), src(it)),
+      it[1], now - (it[4] or 0) < STALE, nil
   end
   if it and (it[2] or 0) > 0 then
     -- the last full scan found some, but only with a bid and no buyout
-    return label, join(listed(it[2]) .. " bids only", src(it), tago(it[4])), nil, false, "no buyout"
+    return label, comma(listed(it[2]) .. " listed with bids only", oldText(it[4]), src(it)), nil, false, "no buyout"
   end
-  if scanned then return label, join("scan " .. tago(scanned)), nil, false, "none" end
+  if scanned then return label, comma("none listed", "scan " .. oldText(scanned)), nil, false, "none" end
 end
 
 -- How many are in the stack the mouse is over (a bag or bank slot), or nil: from the slot itself, else the count the
@@ -1979,7 +2008,7 @@ local function auctionLines(t, id, tooltip)
   if not db then return end
   local stack = tipMultiplier(id, tooltip)
   local function each(p) return stack > 1 and (p * stack) or p end
-  local suffix = stack > 1 and (" x" .. stack) or ""
+  local unit = unitText(stack)
   local keys = { factionKey() }
   local neutral = realmKey() .. "-Neutral"
   if db.houses[neutral] or (ns.shared and ns.shared.house(neutral)) then keys[#keys + 1] = neutral end
@@ -1997,14 +2026,15 @@ local function auctionLines(t, id, tooltip)
     -- our own prices and other players' shared scan, the newer of the two (ns.itemFor)
     local it = ns.itemFor(id, side)
     local d = ns.historyDays(id, side)
-    local label = side == "Neutral" and "Neutral AH" or "AH"
+    local label = side == "Neutral" and "Neutral AH price" or "AH price"
     if tipOn("auction") and (h or (ns.shared and ns.shared.house(key))) then
       -- false: a version that isn't in the newest scan, so the line says the price is for any version
       local row = vkey and (ns.scanRowFor(vkey, side) or false) or nil
-      local left, note, price, fresh, word = ns.auctionLine(label, suffix, it, row, d and ns.pricesAt(side),
+      local left, about, price, fresh, word = ns.auctionLine(label, "", it, row, d and ns.pricesAt(side),
         time(), GetServerTime and GetServerTime() or time())
       if left then
-        t:Line(left, price and Tip.Money(each(price)) or word, { note = note, stale = not fresh })
+        t:Line(left, price and Tip.Money(each(price)) or word, { note = price and unit or nil, stale = not fresh })
+        if about and about ~= "" then t:Detail(about, nil, { always = true }) end
         -- how fast it sells here, from EverlookDB players' auctions (SaleRate.lua, the Price Feed's SaleRates.lua)
         if ns.saleRate then
           local okS, sl = pcall(ns.saleRate.line, key, id)
@@ -2038,12 +2068,13 @@ local function auctionLines(t, id, tooltip)
         -- value is what it usually goes for (ns.marketValue: two weeks of full scans, bait and spikes damped). Without
         -- full scans (prices from searches only): the middle of the day lows, as before.
         local low = list[1]
-        t:Detail(HISTORY_DAYS .. "d low" .. suffix, Tip.Money(each(low)))
+        local note = stack > 1 and unit or nil
+        t:Detail(HISTORY_DAYS .. "-day low", Tip.Money(each(low)), { note = note })
         local mv = ns.marketValue(id, side)
         if mv then
-          t:Detail("Market value" .. suffix, Tip.Money(each(mv)))
+          t:Detail("Market value", Tip.Money(each(mv)), { note = note })
         elseif #list > 2 then
-          t:Detail(HISTORY_DAYS .. "d median" .. suffix, Tip.Money(each(list[math.floor((#list + 1) / 2)])))
+          t:Detail(HISTORY_DAYS .. "-day median", Tip.Money(each(list[math.floor((#list + 1) / 2)])), { note = note })
         end
       end
     end
@@ -2051,7 +2082,7 @@ local function auctionLines(t, id, tooltip)
   -- what you paid each the last time you bought it at an auction house (the AH log), and how long ago
   if tipOn("bought") then
     local e = ns.lastBought(id)
-    if e then t:Detail("Last bought", Tip.Money(each(e.unit)), { note = tago(e.t) .. " ago" }) end
+    if e then t:Detail("You last paid", Tip.Money(each(e.unit)), { note = comma(unit, ageText(e.t) .. " ago") }) end
   end
 end
 
@@ -2073,8 +2104,15 @@ end
 
 -- Where an item's disenchant chances come from, in a few words.
 function ns.deSourceText(source)
-  return (source == "item" or source == "kind") and "players' disenchants" or source == "measured" and "measured in vanilla"
+  return (source == "item" or source == "kind") and "players' disenchants" or source == "measured" and "original game's records"
     or source == "rough" and "rough estimate" or "estimate"
+end
+-- The sentence under the disenchant value: where the odds come from and how old the prices are.
+function ns.deSourceLine(source, oldest)
+  local from = (source == "item" or source == "kind") and "Odds from players' disenchants"
+    or source == "measured" and "Odds from the original game's records"
+    or source == "rough" and "Odds roughly estimated" or "Odds estimated"
+  return comma(from, oldest and ("prices " .. oldText(time() - oldest)) or nil)
 end
 
 -- "|T..|t Strange Dust  1-2 (75%)": a disenchant material as the tooltip and the preview show it.
@@ -2085,36 +2123,34 @@ function ns.deMatText(m, noIcon)
     .. " (" .. ns.deChanceText(m[2]) .. ")"
 end
 
--- The disenchant block of an item tooltip. With the materials shown (the setting "debreakdown", on by default):
---   Disenchants into  measured in vanilla
---       [icon] Strange Dust  1-2 (75%)            12s 30c
---       [icon] Lesser Magic Essence  1-2 (20%)     5s
---   Disenchant value  10m ago                      17s 30c
+-- The disenchant section of an item tooltip (under the "Disenchant" header). With the materials shown (the setting
+-- "debreakdown", on by default):
+--   Disenchant value  each                          17s 30c
+--       [icon] Strange Dust  1-2 (75%)              12s 30c
+--       [icon] Lesser Magic Essence  1-2 (20%)       5s
+--       Odds from players' disenchants, prices 10 min old
 -- each material's worth (chance x average count x its price) right, nothing when it has no price; the value green when
--- it pays more than selling the item would, red when less. Without them, one "Disenchant" line with the value.
+-- it pays more than selling the item would, red when less. Without them, the value and the sentence only.
 local function disenchantLine(t, id)
   if not db or not tipOn("disenchant") or not ns.deMaterials then return end
   local mats, value, oldest, source = ns.deMaterials(id)
   if not mats then
-    if source == "unmeasured" then t:Line("Disenchant", "not measured yet", { stale = true }) end
+    if source == "unmeasured" then t:Line("Disenchant value", "not measured yet", { stale = true }) end
     return
   end
   -- where the chances are from, and how old the oldest material price is, so an old estimate doesn't pass for today's
-  local from = ns.deSourceText(source)
-  local age = value and tago(time() - (oldest or 0)) or nil
   local stale = value ~= nil and (oldest or 0) >= STALE
-  if not (ns.deLog and ns.deLog.showMaterials and ns.deLog.showMaterials()) then
-    if value then t:Line("Disenchant", Tip.Money(value), { note = join(from, age), stale = stale }) end
-    return
-  end
-  t:Line("Disenchants into", nil, { note = from })
-  for _, m in ipairs(mats) do
-    t:Detail(ns.deMatText(m), m[7] and Tip.Money(m[7]) or nil, { always = true })
-  end
+  local about = ns.deSourceLine(source, value and (oldest or 0) or nil)
   local tone
   local best = value and not stale and ns.bestSale(id)
   if best then tone = value > best and "good" or value < best and "bad" or nil end
-  t:Line("Disenchant value", value and Tip.Money(value) or nil, { note = age, stale = stale, tone = tone })
+  t:Line("Disenchant value", value and Tip.Money(value) or "some unpriced", { note = value and "each" or nil, stale = stale or not value, tone = tone })
+  if ns.deLog and ns.deLog.showMaterials and ns.deLog.showMaterials() then
+    for _, m in ipairs(mats) do
+      t:Detail(ns.deMatText(m), m[7] and Tip.Money(m[7]) or nil, { always = true })
+    end
+  end
+  t:Detail(about, nil, { always = true })
 end
 
 -- What buying the materials, crafting one and selling it on the AH makes, in copper (below 0: a loss): the lowest
@@ -2131,23 +2167,31 @@ end
 
 -- What crafting one costs from the latest AH prices, for items you know a recipe for (Purchases.lua reads your
 -- recipes when a profession window opens).
+-- Under the "Crafting" header, the options on aligned lines, then the verdict:
+--   Materials cost  each        1g 21s
+--   Sells on AH for  after 5% cut   41s 80c
+--   Crafting loses  each        -79s 20c
 local function craftLine(t, id)
   if not db or not tipOn("craft") or not (ns.purchases and ns.purchases.craftLine) then return end
-  local cost, missing, oldest, makes = ns.purchases.craftLine(id)
+  local cost, missing, oldest = ns.purchases.craftLine(id)
   if cost then
     -- green when crafting it is cheaper than buying it, red when dearer
     local it = ns.itemFor and ns.itemFor(id)
     local ah = it and it[1]
     local tone = type(ah) == "number" and ah > 0 and (cost < ah and "good" or cost > ah and "bad") or nil
-    t:Line("Craft", Tip.Money(cost), { note = join(makes and makes > 1 and "each" or nil, oldest and tago(oldest) or nil), stale = oldest ~= nil and time() - oldest >= STALE, tone = tone or nil })
-    -- "Craft and sell": buy the materials, craft, sell on the AH: its lowest after the cut minus the materials, each
-    local profit, old = ns.craftProfit(id, cost, oldest)
+    local old = oldest ~= nil and time() - oldest >= STALE
+    t:Line("Materials cost", Tip.Money(cost), { note = "each", stale = old, tone = tone or nil })
+    if old then t:Detail("Material prices " .. oldText(oldest), nil, { always = true }) end
+    -- buy the materials, craft, sell on the AH: its lowest after the cut minus the materials, each
+    local profit, pold = ns.craftProfit(id, cost, oldest)
     if profit then
-      t:Line("Craft and sell", Tip.Money(profit, { sign = true }),
-        { note = makes and makes > 1 and "each" or nil, stale = old, tone = profit > 0 and "good" or profit < 0 and "bad" or nil })
+      local cut = tostring(ns.houseOrFaction and ns.houseOrFaction() or ""):match("%-Neutral$") and 15 or 5
+      t:Line("Sells on AH for", Tip.Money(profit + cost), { note = "after " .. cut .. "% cut", stale = pold })
+      t:Line(profit >= 0 and "Crafting earns" or "Crafting loses", Tip.Money(profit, { sign = true }),
+        { note = "each", stale = pold, tone = profit > 0 and "good" or profit < 0 and "bad" or nil })
     end
   elseif missing and missing > 0 then
-    t:Line("Craft", missing .. " unpriced", { stale = true })
+    t:Line("Materials cost", missing .. " unpriced", { stale = true })
   end
 end
 
@@ -2189,7 +2233,7 @@ local function vendorLine(t, id, tt)
   local info = { pcall(C_Item.GetItemInfo, id) }
   local sell = ok(info[1] and info[12])
   if sell and sell > 0 then
-    t:Line("|cffffd100Sell to vendor|r" .. (stack > 1 and (" x" .. stack) or ""), Tip.Money(sell * stack), { big = true })
+    t:Line("|cffffd100Sell to vendor|r", Tip.Money(sell * stack), { big = true, note = unitText(stack) })
   end
 end
 
@@ -2204,19 +2248,21 @@ local function buyLine(t, id, tt)
   if ns.vendorPrice then yours, yhow = ns.vendorPrice.of(id) end
   if yours and yours > 0 then buy = yours end
   if not (type(buy) == "number" and buy > 0) then return end
-  local x = stack > 1 and (" x" .. stack) or ""
+  local unit = unitText(stack)
   local it = ns.itemFor and ns.itemFor(id)
   local ah = it and it[1]
   if type(ah) == "number" and ah > 0 and ah < buy then
-    t:Line("|cffffd100Buy on AH|r" .. x, Tip.Money(ah * stack), { big = true, note = "(vendor asks " .. Tip.Money(buy * stack) .. (stack > 1 and ")" or " each)") })
+    t:Line("|cffffd100Buy on AH|r", Tip.Money(ah * stack), { big = true, note = unit })
+    t:Detail("Vendor asks", Tip.Money(buy * stack), { always = true, note = stack > 1 and unit or nil })
     return
   end
-  local note = yhow == "seen" and "what you pay" or yhow == "about" and "with your discount" or nil
+  local why = yhow == "seen" and "What you paid there" or yhow == "about" and "With your discount" or nil
   if type(ah) == "number" and ah > buy * 1.1 and ah - buy >= 10 then
     local times = ah / buy
-    note = times >= 2 and ("AH is %dx the price"):format(math.floor(times + 0.5)) or "AH costs more"
+    why = times >= 2 and ("The AH asks %dx as much"):format(math.floor(times + 0.5)) or "The AH asks more"
   end
-  t:Line("|cffffd100Buy from vendor|r" .. x, Tip.Money(buy * stack), { big = true, note = note })
+  t:Line("|cffffd100Buy from vendor|r", Tip.Money(buy * stack), { big = true, note = unit })
+  if why then t:Detail(why, nil, { always = true }) end
 end
 
 -- "Item level  22" in green, on weapons and armor only: the tooltip's own version (a scaled or upgraded item has its
@@ -2334,7 +2380,7 @@ local function verdictLine(t, id, tt)
   local which, diff, stale, cut = ns.tipVerdict(id, tt)
   if not which then return end
   local stack = tipMultiplier(id, tt)
-  local x = stack > 1 and (" x" .. stack) or ""
+  local unit = unitText(stack)
   local info = { pcall(C_Item.GetItemInfo, id) }
   local sell = ok(info[1] and info[12])
   sell = type(sell) == "number" and sell > 0 and sell or 0
@@ -2344,16 +2390,18 @@ local function verdictLine(t, id, tt)
   local c = stale and Tip.COLOR.stale or (which == "auction" and AUCTION or which == "disenchant" and DISENCHANT or VENDOR)
   local opt = { labelColor = c, color = c, scale = 1.07, stale = stale }
   if which == "disenchant" then
-    opt.note = "pays more than selling"
+    opt.note = comma(unit, "over selling")
     t:Line("Disenchant it", Tip.Money(diff * stack, { sign = true }), opt)
   elseif which == "auction" then
-    -- the vendor's price beside it, always: the game's own Sell Price is for the whole hovered stack, ours per item
-    -- (or per stack with Shift/Ctrl), so "each" says which
-    opt.note = sell > 0 and ("(vendor pays " .. Tip.Money(sell * stack) .. (stack > 1 and ")" or " each)")) or nil
-    t:Line("Sell on AH" .. x, Tip.Money((sell + diff) * stack), opt)
+    -- the vendor's price under it, always: the game's own Sell Price is for the whole hovered stack, ours per item
+    -- (or per stack with Shift/Ctrl), so the note says which
+    opt.note = comma(unit, "after " .. (cut or 5) .. "% cut")
+    t:Line("Sell on AH", Tip.Money((sell + diff) * stack), opt)
+    if sell > 0 then t:Detail("Vendor pays", Tip.Money(sell * stack), { always = true, note = stack > 1 and unit or nil }) end
   else
-    opt.note = diff <= 0 and not tipBound(id, tt) and "AH not worth it" or nil
-    t:Line("Sell to vendor" .. x, Tip.Money(sell * stack), opt)
+    opt.note = unit
+    t:Line("Sell to vendor", Tip.Money(sell * stack), opt)
+    if diff <= 0 and not tipBound(id, tt) then t:Detail("The AH pays too little more after its cut", nil, { always = true }) end
   end
 end
 

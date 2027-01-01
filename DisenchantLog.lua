@@ -447,12 +447,15 @@ local function observedLine(t, which, obs)
     local price = ns.deMatPrice and ns.deMatPrice(id)
     if price then value = value + price * m.total / obs.count else missing = true end
   end
-  local note = Tip.Join(which, obs.count .. (obs.count == 1 and " disenchant" or " disenchants"), missing and value > 0 and "partial" or nil)
+  -- the average per disenchant right, "each"; under it how many of what, and whether some materials had no price
+  local about = ("From your %d %s of %s"):format(obs.count, obs.count == 1 and "disenchant" or "disenchants", which)
+    .. ((missing and value > 0) and ", some materials unpriced" or "")
   if value > 0 then
-    t:Line("Your disenchants", Tip.Money(math.floor(value + 0.5), { approx = true }), { note = note })
+    t:Line("Your disenchants", Tip.Money(math.floor(value + 0.5), { approx = true }), { note = "each" })
   else
-    t:Line("Your disenchants", "no prices", { note = note, stale = true })
+    t:Line("Your disenchants", "no prices", { stale = true })
   end
+  t:Detail(about, nil, { always = true })
   -- what you got, each material: behind Shift (the materials of the odds above already show by default)
   if opt("breakdown") ~= "never" and IsShiftKeyDown and IsShiftKeyDown() then
     local rows = {}

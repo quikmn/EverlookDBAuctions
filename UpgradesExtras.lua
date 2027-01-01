@@ -187,7 +187,14 @@ local function tooltipLines(t, ctx)
   -- the verdict right (green for an upgrade); why it's better and its threat indented under it, always; the stat
   -- worth as finer print; a better one in your bags in red. The price is the auction house line's.
   for _, l in ipairs(lines) do
-    t:Line(l.left, l.right, { note = l.note ~= "" and l.note or nil, tone = l.good and "good" or nil, stale = not l.good })
+    t:Line(l.left, l.right, { tone = l.good and "good" or nil, stale = not l.good })
+    -- the note's parts each on their own line under it ("Instead of Elder's Gloves", "Needs level 38"), never beside it
+    for part in ((l.note or "") .. " \194\183 "):gmatch("(.-) \194\183 ") do
+      if part ~= "" then
+        part = part:gsub("^vs ", "Instead of "):gsub("^%l", string.upper)
+        t:Detail(part, nil, { always = true })
+      end
+    end
     if l.why and l.why ~= "" then t:Detail(l.why, nil, { always = true }) end
     if l.threat then t:Detail(l.threat, nil, { always = true }) end
     if l.detail then t:Detail(l.detail) end

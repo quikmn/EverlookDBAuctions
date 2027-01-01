@@ -13,7 +13,10 @@
 --
 -- Layout, the same for every addon:
 --   * our lines sit together in one block under Blizzard's, after a blank line, in a fixed order (Tip.ORDER), in
---     groups: prices, gear upgrades, crafting, where it comes from, notes; a blank line between two groups;
+--     sections with a short header (Tip.GROUPS, EverlookTooltip 6): Prices, Crafting, Disenchant, Gear, Comes from,
+--     Who has it, Notes. Unit tooltips keep a blank line between sections instead;
+--   * never wider than Tip.MAXW (EverlookTooltip 6): a line whose label, note and value don't fit puts its note on a
+--     wrapped line under it (then the label too); lines without a value always wrap. Blizzard's lines decide the rest;
 --   * t:Line(label, value, opt): label left (light neutral), an optional softer note after it, the value right
 --     (white). opt.tone = "good" | "bad" | "note" colours the value (green, red, the soft note tone); opt.stale = an
 --     old value (muted); opt.color = { r, g, b } for the value; opt.labelColor = { r, g, b } colours the label too
@@ -31,7 +34,7 @@
 --
 -- Solid background (Tip:SetSolid, on by default): an opaque layer under the game's own tooltip background, so
 -- nothing shows through. Left alone when a tooltip or UI skin addon (TipTac, ElvUI, ...) is loaded.
-local MAJOR, MINOR = "EverlookTooltip-1", 5
+local MAJOR, MINOR = "EverlookTooltip-1", 6
 local Tip = LibStub:NewLibrary(MAJOR, MINOR)
 if not Tip then return end
 Tip.version = MINOR
@@ -47,23 +50,38 @@ Tip.Plain = plain
 ------------------------------------------------------------------------
 -- Style
 ------------------------------------------------------------------------
--- The order of the lines; the tens say the group (a blank line between two groups).
+-- The order of the lines; the number also says the section (Tip.GroupOf).
 Tip.ORDER = {
-	auction = 10, history = 20, craftCost = 25, disenchant = 30, disenchantOwn = 35, vendor = 40, verdict = 41, -- prices
-	gear = 50,                                                                                                    -- gear upgrades
-	crafting = 60,                                                                                                -- crafting
-	quest = 70, source = 75,                                                                                      -- where it comes from
-	alts = 85, note = 90,                                                                                         -- notes
+	auction = 10, history = 20, vendor = 40, verdict = 41, -- prices (0-24, 40-49)
+	craftCost = 25,                                        -- crafting (25-29, 60-69): what it costs to make
+	disenchant = 30, disenchantOwn = 35,                   -- disenchant (30-39)
+	gear = 50,                                             -- gear (50-59)
+	crafting = 60,                                         -- crafting: who can make it, what it's used in
+	quest = 70, source = 75,                               -- where it comes from (70-79)
+	alts = 85,                                             -- who has it (80-89)
+	note = 90,                                             -- notes (90 on)
 }
--- The group of an order number: below 50 prices, then gear, crafting, where it comes from, notes.
+-- The sections, in the order they show, with their header.
+Tip.GROUPS = {
+	price = { 1, "Prices" }, crafting = { 2, "Crafting" }, disenchant = { 3, "Disenchant" }, gear = { 4, "Gear" },
+	source = { 5, "Comes from" }, have = { 6, "Who has it" }, notes = { 7, "Notes" },
+}
+-- The section of an order number.
 function Tip.GroupOf(order)
 	order = tonumber(order) or 100
+	if order < 25 then return "price" end
+	if order < 30 then return "crafting" end
+	if order < 40 then return "disenchant" end
 	if order < 50 then return "price" end
 	if order < 60 then return "gear" end
 	if order < 70 then return "crafting" end
 	if order < 80 then return "source" end
+	if order < 90 then return "have" end
 	return "notes"
 end
+-- The widest our lines may make a tooltip, in pixels of its own font (a label, its note and the value together).
+Tip.MAXW = 300
+Tip.GAP = 20   -- the room the game leaves between a double line's two texts
 
 Tip.INDENT = "    "
 -- A small palette, readable on the solid dark background.
@@ -76,6 +94,7 @@ Tip.COLOR = {
 	stale  = { 0.66, 0.68, 0.72 },   -- an old price, "not an upgrade"
 	detail = { 0.78, 0.80, 0.85 },   -- indented finer print
 	detailValue = { 0.92, 0.92, 0.94 },
+	header = { 0.98, 0.80, 0.42 },   -- a section's header (Prices, Crafting, ...)
 	bg     = { 0.05, 0.05, 0.10 },   -- the solid layer under the tooltip (the game's own tooltip colour)
 }
 local function hex(c)
@@ -253,13 +272,14 @@ function Tip:Render(rows, shift)
 		local kind, label, value, opt = row[1], row[2], row[3], row[4]
 		if kind == "line" then
 			local LL = opt.labelColor and hex(opt.labelColor) or L
-			local left = LL .. tostring(label or "") .. "|r"
-			if opt.note and opt.note ~= "" then left = left .. "  " .. N .. opt.note .. "|r" end
+			local base = LL .. tostring(label or "") .. "|r"
+			local left, note = base, nil
+			if opt.note and opt.note ~= "" then note = N .. opt.note .. "|r"; left = base .. "  " .. note end
 			local c = opt.color or (opt.tone and C[opt.tone]) or (opt.stale and C.stale) or C.value
 			if value ~= nil and value ~= "" then
-				out[#out + 1] = { left, tostring(value), 1, 1, 1, c[1], c[2], c[3] }
+				out[#out + 1] = { left, tostring(value), 1, 1, 1, c[1], c[2], c[3], base = base, note = note }
 			else
-				out[#out + 1] = { left, nil, 1, 1, 1 }
+				out[#out + 1] = { left, nil, 1, 1, 1, nil, nil, nil, true }
 			end
 			-- opt.big (EverlookTooltip 3): drawn in the tooltip's title font, a line nobody can miss
 			if opt.big then out[#out].big = true end
@@ -269,12 +289,14 @@ function Tip:Render(rows, shift)
 			if opt.always or self.settings.detail ~= "shift" or shift then
 				local d = opt.labelColor or C.detail
 				local dv = opt.color or (opt.tone and C[opt.tone]) or (opt.stale and C.stale) or C.detailValue
-				local left = self.INDENT .. tostring(label or "")
-				if opt.note and opt.note ~= "" then left = left .. "  " .. N .. opt.note .. "|r" end
+				local base = self.INDENT .. tostring(label or "")
+				local left, note = base, nil
+				if opt.note and opt.note ~= "" then note = N .. opt.note .. "|r"; left = base .. "  " .. note end
 				if value ~= nil and value ~= "" then
-					out[#out + 1] = { left, tostring(value), d[1], d[2], d[3], dv[1], dv[2], dv[3] }
+					out[#out + 1] = { left, tostring(value), d[1], d[2], d[3], dv[1], dv[2], dv[3], base = base, note = note }
 				else
-					out[#out + 1] = { left, nil, d[1], d[2], d[3], nil, nil, nil, opt.wrap and true or nil }
+					-- every line without a value wraps (EverlookTooltip 6): a long one never widens the tooltip
+					out[#out + 1] = { left, nil, d[1], d[2], d[3], nil, nil, nil, true }
 				end
 			end
 		elseif kind == "text" then
@@ -286,8 +308,10 @@ function Tip:Render(rows, shift)
 	return out
 end
 
--- Every registered contribution for this tooltip, in Tip.ORDER, as tooltip lines (see Render), with a blank line
--- between two groups. Pure: no tooltip is touched, so it can be tested and reused.
+-- Every registered contribution for this tooltip, by section (Tip.GROUPS) and then Tip.ORDER, as tooltip lines (see
+-- Render). Item tooltips get a header over each section, unit tooltips a blank line between two. Pure: no tooltip
+-- is touched, so it can be tested and reused.
+local function rankOf(order) local g = Tip.GROUPS[Tip.GroupOf(order)]; return g and g[1] or 99 end
 function Tip:Collect(kind, ctx, shift)
 	local list = self.contrib[kind]
 	if not list or #list == 0 then return {} end
@@ -298,9 +322,12 @@ function Tip:Collect(kind, ctx, shift)
 	for i, c in ipairs(sorted) do pos[c] = i end
 	table.sort(sorted, function(a, b)
 		local oa, ob = a.order or 100, b.order or 100
+		local ra, rb = rankOf(oa), rankOf(ob)
+		if ra ~= rb then return ra < rb end
 		if oa ~= ob then return oa < ob end
 		return pos[a] < pos[b]
 	end)
+	local H = self.COLOR.header
 	local lines, lastGroup = {}, nil
 	for _, c in ipairs(sorted) do
 		local sink = setmetatable({ rows = {} }, Sink)
@@ -312,7 +339,14 @@ function Tip:Collect(kind, ctx, shift)
 		local rendered = self:Render(sink.rows, shift)
 		if #rendered > 0 then
 			local g = Tip.GroupOf(c.order)
-			if lastGroup and g ~= lastGroup then lines[#lines + 1] = { " ", nil, 1, 1, 1, gap = true } end
+			if g ~= lastGroup then
+				local title = kind == "item" and Tip.GROUPS[g] and Tip.GROUPS[g][2]
+				if title then
+					lines[#lines + 1] = { title, nil, H[1], H[2], H[3], header = true }
+				elseif lastGroup then
+					lines[#lines + 1] = { " ", nil, 1, 1, 1, gap = true }
+				end
+			end
 			lastGroup = g
 			for _, l in ipairs(rendered) do lines[#lines + 1] = l end
 		end
@@ -402,6 +436,7 @@ function Tip:Metrics(tooltip)
 		holder:Hide()
 		measureFS = holder:CreateFontString(nil, "ARTWORK")
 	end
+	Tip.widthFont = nil   -- the measuring font changes here: Measurer sets its own again
 	if not pcall(measureFS.SetFont, measureFS, font, size, flags or "") then return nil end
 	local function width(s) measureFS:SetText(s); return plain(measureFS:GetStringWidth()) or 0 end
 	local digit = width("0000000000") / 10
@@ -411,24 +446,86 @@ function Tip:Metrics(tooltip)
 	return m
 end
 
+-- A function that gives a text's width in pixels in the tooltip's line font, or nil when the font can't be read.
+-- Widths are remembered per font and text, so hovering the same item again measures nothing.
+Tip.widths, Tip.widthCount = {}, 0
+function Tip:Measurer(tooltip)
+	local name = tooltip and tooltip.GetName and tooltip:GetName()
+	local fs = name and _G[name .. "TextLeft2"]
+	local font, size, flags
+	if fs and fs.GetFont then font, size, flags = fs:GetFont() end
+	if not font and GameTooltipText and GameTooltipText.GetFont then font, size, flags = GameTooltipText:GetFont() end
+	size = plain(size)
+	if not font or type(size) ~= "number" or size <= 0 then return nil end
+	local key = tostring(font) .. ":" .. size .. ":" .. tostring(flags)
+	if not measureFS then
+		if not (CreateFrame and UIParent) then return nil end
+		local okF, holder = pcall(CreateFrame, "Frame", nil, UIParent)
+		if not okF or type(holder) ~= "table" or not holder.CreateFontString then return nil end
+		holder:Hide()
+		measureFS = holder:CreateFontString(nil, "ARTWORK")
+	end
+	if self.widthFont ~= key then
+		if not pcall(measureFS.SetFont, measureFS, font, size, flags or "") then return nil end
+		self.widthFont = key
+	end
+	local cache = self.widths[key]
+	if not cache then cache = {}; self.widths[key] = cache end
+	return function(text)
+		local w = cache[text]
+		if w then return w end
+		if self.widthFont ~= key then
+			pcall(measureFS.SetFont, measureFS, font, size, flags or "")
+			self.widthFont = key
+		end
+		measureFS:SetText(text)
+		w = plain(measureFS:GetStringWidth()) or 0
+		-- a bounded memory: prices change, so old texts are dropped now and then
+		self.widthCount = self.widthCount + 1
+		if self.widthCount > 4000 then self.widths, self.widthCount = { [key] = {} }, 0; cache = self.widths[key] end
+		cache[text] = w
+		return w
+	end
+end
+
 function Tip:Draw(tooltip, lines)
 	if #lines == 0 then return end
 	local okM, m = pcall(self.Metrics, self, tooltip)
-	if okM and m then pcall(self.AlignMoney, self, lines, m) end
-	local indent = #self.INDENT
+	if okM and m then pcall(self.AlignMoney, self, lines, m) else m = nil end
+	local okW, width = pcall(self.Measurer, self, tooltip)
+	if not okW then width = nil end
+	local indent, maxW, gap = #self.INDENT, self.MAXW, self.GAP
+	local C = self.COLOR
+	-- a wrapped line keeps its indent as a gap of the same width (spaces at the start of a wrapped line can go)
+	local function wrapped(text, r, g, b)
+		if m and m.space and text:sub(1, indent) == self.INDENT then
+			text = Tip.Spacer(indent * m.space) .. text:sub(indent + 1)
+		end
+		tooltip:AddLine(text, r, g, b, true)
+	end
 	if self.settings.spacer then tooltip:AddLine(" ") end
 	for _, l in ipairs(lines) do
 		if l[2] then
-			tooltip:AddDoubleLine(l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8])
+			local left, note = l[1], nil
+			if width then
+				-- too wide: the note goes on its own wrapped line under it; still too wide: the label too, on the line above
+				local scale = l.scale or (l.big and 1.2) or 1
+				local rw = width(l[2])
+				local function over(text) return (width(text) + gap + rw) * scale > maxW end
+				if over(left) and l.base then left, note = l.base, l.note end
+				if over(left) then
+					wrapped(left, l[3], l[4], l[5])
+					left = " "
+				end
+			end
+			tooltip:AddDoubleLine(left, l[2], l[3], l[4], l[5], l[6], l[7], l[8])
 			if l.big then pcall(self.Enlarge, self, tooltip) end
 			if l.scale then pcall(self.Enlarge, self, tooltip, l.scale) end
+			if note then wrapped(self.INDENT .. note, C.detail[1], C.detail[2], C.detail[3]) end
+		elseif l[9] then
+			wrapped(l[1], l[3], l[4], l[5])
 		else
-			local text = l[1]
-			-- a wrapped detail keeps its indent as a gap of the same width (spaces at the start of a wrapped line can go)
-			if l[9] and okM and m and m.space and text:sub(1, indent) == self.INDENT then
-				text = Tip.Spacer(indent * m.space) .. text:sub(indent + 1)
-			end
-			tooltip:AddLine(text, l[3], l[4], l[5], l[9] and true or false)
+			tooltip:AddLine(l[1], l[3], l[4], l[5], false)
 		end
 	end
 end
