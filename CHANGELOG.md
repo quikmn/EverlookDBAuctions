@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## v0.59.3 (2027-01-01)
+
+- Guns and crossbows are in slot "ranged", like bows, and no longer in slot "wand". `slot is wand` finds only wands and `slot is ranged` finds bows, guns and crossbows, the same as on everlookdb.com. The game files all three under one slot; the search now tells them apart by weapon type.
+
 ## v0.59.2 (2027-01-01)
 
 - Hovering something you can craft shows what it is made from. Under Crafting, a "Made from" list gives each reagent with its icon, how many, its name in its quality colour and what that many cost, for example "4 × Silk Cloth  1s 92c each  7s 68c". Reagents a vendor sells are marked "vendor" and use the vendor's price when it is cheaper. The most expensive reagents come first; after six the rest are one line, "+2 more", with what they cost. A recipe that makes several lists the reagents for one craft and gives every other figure per item.
