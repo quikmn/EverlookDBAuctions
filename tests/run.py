@@ -11326,8 +11326,11 @@ def buy_list():
     fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
     check(calls("Start") and calls("Start")[0][2] == 2589 and calls("Start")[0][3] == 25, "the price of 25 is asked for")
     check(len(calls("Confirm")) == 0, "nothing bought without the Buy click")
-    check("20 at 10c each" in f.body.text and "5 at 12c each" in f.body.text and "Total 260c" in f.body.text,
-          f"how many from which price: {f.body.text!r}")
+    def grid():
+        rs = f.grid.rows
+        return [(rs[i].l.text, rs[i].v.text) for i in range(1, len(rs) + 1) if rs[i].l.shown is not False]
+    check(("20 at, each", "10c") in grid() and ("5 at, each", "12c") in grid() and ("Total for 25", "260c") in grid()
+          and ("Average each", "10c") in grid(), f"how many from which price, one amount per row: {grid()}")
     check(f.go.text == "Getting the price...", f.go.text)
     fire("COMMODITY_PRICE_UPDATED", 10, 260)
     check(f.go.text == "Buy for 260c", f"the exact price on the button: {f.go.text}")
@@ -11402,8 +11405,9 @@ def buy_list():
 
     # the end: what was bought, skipped and spent
     check(f.head.text == "Done" and f.go.text == "Close", f"done: {f.head.text}")
-    check("Bought 2 items for 560c." in f.body.text, f"summary: {f.body.text!r}")
-    check("1 Old Sword (of 2)" in f.body.text and "Skipped: Wool Cloth" in f.body.text, f"summary lines: {f.body.text!r}")
+    check(("Bought 2 items", "560c") in grid(), f"summary: {grid()}")
+    check(any(l.strip() == "1 Old Sword (of 2)" for l, _ in grid()) and "Skipped: Wool Cloth" in f.body.text,
+          f"summary lines: {grid()} {f.body.text!r}")
     check(ns.listBuying is None, "background searches may run again")
     click(f.go)
     check(not f.shown, "Close shuts the panel")
@@ -13912,13 +13916,19 @@ def list_origin():
     G.COMMS = tbl(lua.table(unitPrice=20, quantity=50, numOwnerItems=0))
     W.begin(cl)
     fw = W.frame
-    check("Bought so far: 0c of the plan's 200c" in (fw.planBox.text or ""), f"the plan box: {fw.planBox.text}")
+    def grid():
+        rs = fw.grid.rows
+        return [(rs[i].l.text, rs[i].v.text) for i in range(1, len(rs) + 1) if rs[i].l.shown is not False]
+    check(("Bought so far", "0c") in grid() and ("Plan total", "200c") in grid()
+          and ("Left, prices now", "press Check prices") in grid(), f"the plan's rows: {grid()}")
     fw.go.scripts.OnClick(fw.go)
     G.AHQ.browse(lua.eval("{ ok = true, full = true, entries = { { itemKey = { itemID = 2589 } } } }"))
     G.AHQ["items"](G.AHQ.key, True, True)
     W.events.COMMODITY_PRICE_UPDATED(20, 400)
     check(fw.go.text == "Buy for 400c, 100% over plan" and fw.go.edbWarn is True, f"orange, with how far: {fw.go.text} {fw.go.edbWarn}")
-    check("Planned: 10c each, now 100% more" in (fw.body.text or ""), f"the plan in the body: {fw.body.text}")
+    check(("Planned each", "10c") in grid() and ("Total for 20", "400c") in grid(), f"the item's rows: {grid()}")
+    check("100% over the plan's price" in (fw.body.text or ""), f"the verdict line: {fw.body.text}")
+    check(("Bought so far", "0c") in grid(), f"the plan's rows under the item's: {grid()}")
     W.stop(); W.stop()
 
     # --- the purchase card and the list-done card

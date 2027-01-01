@@ -267,6 +267,88 @@ function W.planLines(p)
   return lines
 end
 
+-- The box's figures as rows, label left and amount right, one amount per row (0.60.1: amounts in sentences wrapped
+-- in the middle and their coins came loose). A row is { label, value, tone } (tone "good", "warn", "bad" or nil);
+-- { gap = true } is a small space.
+--   Each                       1g 7s 17c       (several prices: "8 at, each" per price, then "Average each")
+--   Total for 12               12g 86s
+--   Planned each               1g 5s
+--   vs usual (1g 2s each)      5% over
+function W.planRows(p, planEach, usual)
+  local rows = {}
+  local groups = {}
+  for _, t in ipairs(p.take) do
+    local g = groups[#groups]
+    if g and g.unit == t.unit then g.n = g.n + t.n else groups[#groups + 1] = { unit = t.unit, n = t.n } end
+  end
+  if #groups == 1 then
+    rows[#rows + 1] = { "Each", money(groups[1].unit) }
+  else
+    for i = 1, math.min(4, #groups) do rows[#rows + 1] = { ("%s at, each"):format(num(groups[i].n)), money(groups[i].unit) } end
+    if #groups > 4 then rows[#rows + 1] = { ("and %d more prices"):format(#groups - 4), "" } end
+  end
+  if p.got > 1 then rows[#rows + 1] = { ("Total for %s"):format(num(p.got)), money(p.cost) } end
+  if #groups > 1 and p.avg then rows[#rows + 1] = { "Average each", money(p.avg) } end
+  if planEach then rows[#rows + 1] = { "Planned each", money(planEach) } end
+  if usual and usual > 0 and p.avg then
+    local pct = math.floor((p.avg / usual - 1) * 100 + 0.5)
+    local v, tone = "about the same", nil
+    if pct >= 5 then v, tone = ("%d%% over"):format(pct), p.avg > usual * PRICEY and "bad" or "warn"
+    elseif pct <= -5 then v, tone = ("%d%% under"):format(-pct), "good" end
+    rows[#rows + 1] = { ("vs usual (%s each)"):format(money(usual)), v, tone }
+  end
+  return rows
+end
+
+-- The one verdict line under a plan: against the plan's price when the list has one, else the usual price.
+-- Returns the text and its tone, or nil.
+function W.planVerdict(avg, planEach, usual)
+  if not avg then return nil end
+  if planEach and planEach > 0 then
+    local pct = math.floor((avg / planEach - 1) * 100 + 0.5)
+    if pct >= 1 then return ("%d%% over the plan's price"):format(pct), pct >= 30 and "warn" or nil end
+    if pct <= -1 then return ("%d%% under the plan's price"):format(-pct), "good" end
+    return "At the plan's price", "good"
+  end
+  local vs = W.vsUsualShort(avg, usual)
+  if not vs then return nil end
+  local tone = avg > usual * PRICEY and "bad" or (avg < usual * 0.95 and "good") or nil
+  return (vs:gsub("^%l", string.upper)), tone
+end
+
+-- A list with a plan: what was spent against it and what is left, as rows.
+--   Bought so far              2g 24s 25c
+--   Plan total                 8g 93s 66c
+--   Left, plan prices          ~6g 93s 66c
+--   Left, prices at 05:12      ~7g 10s        ("Left, prices now  press Check prices" before a check)
+function W.progressRows(l, idOf, haveOf)
+  if not (l and type(l.plan) == "table" and l.plan.total) then return nil end
+  local p = W.progress(l, idOf, haveOf)
+  local rows = { { "Bought so far", money(p.spent) }, { "Plan total", money(p.plan) },
+    { "Left, plan prices", "~" .. money(p.leftPlan) } }
+  if p.leftNow then
+    local d = date or (os and os.date)
+    local at = l.check.at and d and (d("%Y%m%d", l.check.at) == d("%Y%m%d") and d("%H:%M", l.check.at)
+      or ns.listOrigin and ns.listOrigin.when(l.check.at)) or "?"
+    rows[#rows + 1] = { ("Left, prices at %s"):format(at), "~" .. money(p.leftNow) }
+  else
+    rows[#rows + 1] = { "Left, prices now", "press Check prices", "dim" }
+  end
+  return rows
+end
+
+-- What was bought, as rows: the total, then each item with what it cost.
+function W.summaryRows(t)
+  local rows, spent, n = {}, 0, 0
+  for _, b in ipairs(t.bought) do spent, n = spent + b.cost, n + 1 end
+  rows[#rows + 1] = { ("Bought %d item%s"):format(n, n == 1 and "" or "s"), money(spent) }
+  for _, b in ipairs(t.bought) do
+    local short = b.want and b.n < b.want and (" (of %s)"):format(num(b.want)) or ""
+    rows[#rows + 1] = { ("  %s %s%s"):format(num(b.n), plain(b.name), short), money(b.cost), "dim" }
+  end
+  return rows, spent
+end
+
 -- Warnings for a plan: fewer than wanted (and why), far above the usual price.
 function W.warnings(p, want, usual, max)
   local out = {}
@@ -1227,7 +1309,7 @@ if ns.ahq and ns.ahq.onChange then ns.ahq.onChange(function() if run then render
 local function makeFrame()
   if W.frame then return W.frame end
   local f = UI.own(CreateFrame("Frame", "EverlookAuctionsBuyList", UIParent))
-  f:SetSize(300, 400)
+  f:SetSize(W.WIDTH, W.HEIGHT)
   f:SetFrameStrata("DIALOG")   -- above the auction house
   f:SetToplevel(true)
   f:SetClampedToScreen(true)
@@ -1290,8 +1372,15 @@ local function makeFrame()
   f.sub:SetPoint("TOPLEFT", f.head, "BOTTOMLEFT", 0, -4)
   f.sub:SetPoint("RIGHT", f, "RIGHT", -12, 0)
 
+  -- the figures: rows with the label left and the amount right, never wrapped (W.setRows)
+  f.grid = CreateFrame("Frame", nil, f)
+  f.grid:SetPoint("TOPLEFT", 12, -96)
+  f.grid:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  f.grid:SetHeight(1)
+  f.grid.rows = {}
+  -- under them: the verdict and sentences, then warnings
   f.body = UI.text(f, "body")
-  f.body:SetPoint("TOPLEFT", 12, -96)
+  f.body:SetPoint("TOPLEFT", f.grid, "BOTTOMLEFT", 0, -6)
   f.body:SetPoint("RIGHT", f, "RIGHT", -12, 0)
   f.body:SetWordWrap(true)
   f.body:SetJustifyV("TOP")
@@ -1300,13 +1389,6 @@ local function makeFrame()
   f.warn:SetPoint("RIGHT", f, "RIGHT", -12, 0)
   f.warn:SetWordWrap(true)
   f.warn:SetTextColor(unpack(T.bad))
-
-  -- a list with a plan (EverlookDB Crafting's): what was spent against it and what is left
-  f.planBox = UI.text(f, "dim")
-  f.planBox:SetPoint("BOTTOMLEFT", 12, 110)
-  f.planBox:SetPoint("RIGHT", f, "RIGHT", -12, 0)
-  f.planBox:SetJustifyV("BOTTOM")
-  f.planBox:SetWordWrap(true)
 
   f.maxLabel = UI.label(f, "MAX EACH")
   f.maxLabel:SetPoint("BOTTOMLEFT", 12, 82)
@@ -1414,6 +1496,46 @@ function W.toast(c)
   return f
 end
 
+W.WIDTH, W.HEIGHT = 340, 400
+W.ROW_H, W.GAP_H = 16, 8
+local TONES = { good = "good", warn = "warn", bad = "bad", dim = "dim" }
+
+-- Fills the grid with rows ({ label, value, tone } or { gap = true }); returns its height.
+function W.setRows(grid, rows)
+  local y = 0
+  local used = 0
+  for _, row in ipairs(rows) do
+    if row.gap then
+      y = y + W.GAP_H
+    else
+      used = used + 1
+      local r = grid.rows[used]
+      if not r then
+        r = {}
+        r.v = UI.text(grid, "body")
+        r.v:SetJustifyH("RIGHT")
+        r.l = UI.text(grid, "body")
+        r.l:SetJustifyH("LEFT")
+        r.l:SetPoint("RIGHT", r.v, "LEFT", -8, 0)
+        grid.rows[used] = r
+      end
+      r.v:ClearAllPoints()
+      r.v:SetPoint("TOPRIGHT", grid, "TOPRIGHT", 0, -y)
+      r.l:SetPoint("TOPLEFT", grid, "TOPLEFT", 0, -y)
+      r.l:SetText(row[1] or "")
+      r.v:SetText(row[2] or "")
+      local tone = TONES[row[3] or ""]
+      r.l:SetTextColor(unpack(row[3] == "dim" and T.dim or T.text))
+      r.v:SetTextColor(unpack(tone and T[tone] or T.text))
+      r.l:Show(); r.v:Show()
+      y = y + W.ROW_H
+    end
+  end
+  for i = used + 1, #grid.rows do grid.rows[i].l:Hide(); grid.rows[i].v:Hide() end
+  grid:SetHeight(math.max(1, y))
+  return y
+end
+
 function render()
   local f = W.frame
   local r = run
@@ -1427,6 +1549,12 @@ function render()
   f.stopBtn:SetShown(r.step ~= "done")
   local go, skip = f.go, f.skip
   local body, warn, sub = {}, {}, ""
+  local rows = {}
+  local function toned(text, tone)
+    local c = tone and T[tone]
+    if not c then return text end
+    return ("|cff%02x%02x%02x%s|r"):format(c[1] * 255, c[2] * 255, c[3] * 255, text)
+  end
   local showMax = false
   local over   -- how far over the plan the price about to be paid is, in percent (the button turns orange)
   go:SetEnabled(true)
@@ -1434,10 +1562,14 @@ function render()
 
   if r.step == "done" or not c then
     f.icon:EdbSet(nil)
-    local lines = W.summaryLines(r.tally)
     f.head:SetText(r.stopped and "Stopped" or "Done")
     sub = (#r.tally.bought > 0) and "Everything bought is in your mailbox." or ""
-    for _, l in ipairs(lines) do body[#body + 1] = l end   -- names already made safe; money keeps its coin icons
+    for _, row in ipairs((W.summaryRows(r.tally))) do rows[#rows + 1] = row end   -- names already made safe
+    local t = r.tally
+    local function names(list) local o = {} for k, v in ipairs(list) do o[k] = plain(v) end return table.concat(o, ", ") end
+    if #t.skipped > 0 then body[#body + 1] = "Skipped: " .. names(t.skipped) end
+    if #t.none > 0 then body[#body + 1] = "None to buy: " .. names(t.none) end
+    if #t.enough > 0 then body[#body + 1] = "Had enough: " .. names(t.enough) end
     go:SetText("Close")
     skip:SetShown(false)
   else
@@ -1461,30 +1593,31 @@ function render()
         r.estimate = r.estimate or W.estimate(r.list, ns.listImport and ns.listImport.idOf)
         local est = r.estimate
         if est.priced > 1 then
-          body[#body + 1] = ("The whole list: about %s at usual prices%s."):format(money(est.total),
-            #est.unpriced > 0 and (" (%d without a price yet)"):format(#est.unpriced) or "")
+          rows[#rows + 1] = { "Whole list, usual prices", "~" .. money(est.total) }
+          if #est.unpriced > 0 then body[#body + 1] = ("%d without a price yet, not in the whole list's figure."):format(#est.unpriced) end
         end
       end
       local usual = c.usual or W.usual(e.id)
       c.usual = usual
       if usual and usual > 0 then
-        body[#body + 1] = ("This one: about %s (%s each, usually)."):format(money(math.floor(usual * left + 0.5)), money(usual))
+        rows[#rows + 1] = { "Usual each", money(usual) }
+        rows[#rows + 1] = { ("This one, %s at usual"):format(num(left)), "~" .. money(math.floor(usual * left + 0.5)) }
       else
         body[#body + 1] = "No usual price for this one yet: the auctions will tell."
       end
       if c.maxText and c.max == 0 then
         body[#body + 1] = ("Paying at most %s each: not known for this item yet, so nothing is bought."):format(c.maxText)
       elseif c.maxText then
-        body[#body + 1] = ("Paying at most %s each (%s)."):format(money(c.max), c.maxText)
+        rows[#rows + 1] = { ("Max each (%s)"):format(c.maxText), money(c.max) }
       elseif c.max then
-        body[#body + 1] = ("Paying at most %s each."):format(money(c.max))
+        rows[#rows + 1] = { "Max each", money(c.max) }
       end
     elseif r.step == "search" then
       body[#body + 1] = "Looking at the auctions..."
       go:SetText("Looking...")
       go:SetEnabled(false)
     elseif r.step == "buying" then
-      for _, l in ipairs(W.planLines(c.plan)) do body[#body + 1] = l end
+      for _, row in ipairs(W.planRows(c.plan)) do rows[#rows + 1] = row end
       go:SetText("Buying...")
       go:SetEnabled(false)
       skip:SetShown(false)
@@ -1498,16 +1631,11 @@ function render()
         go:SetText("Next item")
         skip:SetShown(false)
       elseif p then
-        for _, l in ipairs(W.planLines(p)) do body[#body + 1] = l end
-        -- how that compares with the usual price (the warning below says it when it's far above)
+        -- each, total, planned, vs usual; then one verdict line (the warning below says it when far above usual)
         local planEach = W.planEach(r.list, e.q)
-        if planEach then
-          local pct = p.avg and math.floor((p.avg / planEach - 1) * 100 + 0.5)
-          body[#body + 1] = ("Planned: %s each%s"):format(money(planEach),
-            pct and (pct >= 1 and (", now %d%% more"):format(pct) or pct <= -1 and (", now %d%% less"):format(-pct) or ", now the same") or "")
-        end
-        local vs = W.vsUsual(p.avg, c.usual)
-        if vs and not (c.usual and p.avg > c.usual * PRICEY) then body[#body + 1] = vs end
+        for _, row in ipairs(W.planRows(p, planEach, c.usual)) do rows[#rows + 1] = row end
+        local v, tone = W.planVerdict(p.avg, planEach, c.usual)
+        if v and not (not planEach and c.usual and p.avg > c.usual * PRICEY) then body[#body + 1] = toned(v, tone) end
         for _, w in ipairs(c.warn or {}) do warn[#warn + 1] = w end
         if c.commodity then
           if c.quote then
@@ -1539,11 +1667,20 @@ function render()
     end
   end
   go:EdbWarn(over ~= nil)
-  local pl = W.progressLines(r.list, ns.listImport and ns.listImport.idOf)
-  f.planBox:SetText(pl and table.concat(pl, "\n") or "")
+  -- a list with a plan (EverlookDB Crafting's): what was spent against it and what is left, under the item's rows
+  local pl = W.progressRows(r.list, ns.listImport and ns.listImport.idOf)
+  if pl then
+    if #rows > 0 then rows[#rows + 1] = { gap = true } end
+    for _, row in ipairs(pl) do rows[#rows + 1] = row end
+  end
+  local gridH = W.setRows(f.grid, rows)
   f.sub:SetText(sub)
   f.body:SetText(table.concat(body, "\n"))
   f.warn:SetText(table.concat(warn, "\n"))
+  -- the box grows to fit: rows, the verdict and warnings above the max field, status and buttons (120 px)
+  local bodyH = (#body > 0 and (f.body:GetStringHeight() or 0) + 6 or 6)
+  local warnH = (#warn > 0 and (f.warn:GetStringHeight() or 0) + 6 or 0)
+  f:SetHeight(math.max(W.HEIGHT, math.ceil(96 + gridH + bodyH + warnH + 124)))
   f.maxLabel:SetShown(showMax)
   f.max:SetShown(showMax)
   if showMax and not f.max:HasFocus() then

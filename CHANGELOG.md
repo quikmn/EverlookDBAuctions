@@ -1,5 +1,12 @@
 # EverlookDB Auctions
 
+## v0.60.1 (2027-01-01)
+
+- Buy this list shows its figures as rows, with the label on the left and the amount on the right. Each amount sits on one line with its coins, so it never wraps and no coin comes loose from its number. The box is wider (340 px) and grows to fit its rows.
+- For the item being bought: "Each" (or "8 at, each" for each price), "Total for 12", "Average each", "Planned each" and "vs usual (1g 4s each)", for example "5% over". Then one verdict line: "6% over the plan's price", "At the plan's price" or, without a plan, "About the usual price".
+- For a list with a plan, right under those rows: "Bought so far", "Plan total", "Left, plan prices" and "Left, prices at 12:07", or "press Check prices" before a check. The empty gap between the item and the plan is gone.
+- Before a search: "Whole list, usual prices", "Usual each", "This one, 12 at usual" and "Max each", each as a row. When done: "Bought 2 items" with the total, then each item with what it cost.
+
 ## v0.60.0 (2027-01-01)
 
 - Item tooltips are short by default. Each topic gets one line with its verdict and the numbers behind it, and there are no section headers. Black Mageweave Leggings went from 38 added lines to 9:
