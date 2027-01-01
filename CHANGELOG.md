@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## v0.58.3 (2027-01-01)
+
+- At the auction house the window moves again by dragging its empty space on every page, such as Shopping lists and Crafting profit, not only by its top bar. The whole auction house comes along, as with the top bar. The top bar also moves it when another addon has put its own drag on the auction house.
+
 ## v0.58.2 (2027-01-01)
 
 - Shift-click on an item in EverlookDB Crafting's guide searches it at the auction house when it is open: the Buy page comes up with the name in its search box. For addon authors: EverlookDBAuctionsAPI version 8 adds `search(text, exact)`.

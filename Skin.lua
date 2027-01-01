@@ -110,16 +110,17 @@ end
 -- addon's or EverlookUI's): a view inside Blizzard's auction house never moves it.
 function UI.dragsWindow(f)
   if not (f and f.RegisterForDrag) then return f end
+  -- the outermost window of ours around it. Inside the auction house that is the main window (its parent is
+  -- Blizzard's AuctionHouseFrame, not ours), whose drag moves the whole auction house.
   local function top(self)
-    local w = self
+    local w, found = self, nil
     for _ = 1, 30 do
       local p = w:GetParent()
       if not p or p == UIParent then break end
       w = p
+      if own[w] or rawget(w, "eluiTheme") or rawget(w, "app") then found = w end
     end
-    if w == self then return nil end
-    if not (own[w] or rawget(w, "eluiTheme") or rawget(w, "app")) then return nil end
-    return w
+    return found
   end
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self)

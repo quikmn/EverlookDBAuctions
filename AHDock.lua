@@ -452,8 +452,10 @@ function D.dock(page)
     -- the window's empty space, and its top bar (EverlookUI's bar drags the outermost window: the auction house)
     f:SetScript("OnDragStart", D.startMove)
     f:SetScript("OnDragStop", D.stopMove)
-    if ah.GetScript and not ah:GetScript("OnDragStart") then
-      saved.ahDrag = true
+    -- the title bar drags the outermost window (the auction house) through its drag scripts: ours while docked,
+    -- even when another addon set its own there (put back when the window leaves)
+    if ah.GetScript and ah.SetScript then
+      saved.ahDrag = { start = ah:GetScript("OnDragStart"), stop = ah:GetScript("OnDragStop") }
       ah:SetScript("OnDragStart", D.startMove)
       ah:SetScript("OnDragStop", D.stopMove)
     end
@@ -526,9 +528,9 @@ function D.release(why)
   pcall(giveRoomBack)
   if ns.ahWidth and ns.ahWidth.apply then pcall(ns.ahWidth.apply) end
   local ah = ahFrame()
-  if s.ahDrag and ah then
-    ah:SetScript("OnDragStart", nil)
-    ah:SetScript("OnDragStop", nil)
+  if type(s.ahDrag) == "table" and ah then
+    ah:SetScript("OnDragStart", s.ahDrag.start)
+    ah:SetScript("OnDragStop", s.ahDrag.stop)
   end
   if f then
     pcall(function()
