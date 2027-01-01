@@ -3257,6 +3257,7 @@ def shared_tooltip():
     """)
     for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookTooltip.lua"):
         run(source_of(lib), lib)
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')  # these checks read the detailed tooltip
     ns = lua.table()
     run(source_of("EverlookDBAuctions.lua"), "EverlookDBAuctions.lua", "EverlookDBAuctions", ns)
     ns.deMaterials = lua.eval("function(id) if id == 2589 then return { { 10940, 100, 1, 1, 1, 12345, 12345 } }, 12345, 600, 'estimate' end end")
@@ -3304,6 +3305,38 @@ def shared_tooltip():
             "Disenchant value  each = 1g 23s",
             "    Odds estimated, prices 10 min old"]
     check(got == want, f"lines and order: {got}")
+    # the short tooltip (the default; details with Shift): no headers, one line per topic, the hint last
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(true, 0)')
+    def short():
+        ls = show(2589)
+        return [ls[i] for i in range(1, len(ls) + 1)]
+    got = short()
+    want = [" ",
+            "Sell to vendor  each = 13c",                  # not in your bags: the plain vendor price, no verdict
+            "AH price  each, 3,365 listed, 76 min old = 95c",
+            "Disenchant  each, more than selling = ~1g 23s",
+            "Shift: details"]
+    check(got == want, f"short tooltip, not yours: {got}")
+    lua.execute("C_Item.GetItemCount = function(id) return id == 2589 and 20 or 0 end")
+    got = short()
+    check(got[0:2] == [" ", "Sell on AH  each, after 5% cut = 90c"] and "Vendor pays = 13c" not in " ".join(got),
+          f"short tooltip, in your bags: the verdict without the vendor line under it: {got}")
+    # an enchanter sees the disenchant line also when selling pays more; others only when disenchanting pays more
+    keepDE = ns.deMaterials
+    ns.deMaterials = lua.eval("function(id) if id == 2589 then return { { 10940, 100, 1, 1, 1, 50, 50 } }, 50, 600, 'estimate' end end")
+    check(not any("Disenchant" in l for l in short()), f"not an enchanter, selling pays more: no disenchant line: {short()}")
+    keepCan = ns.canDisenchant
+    ns.canDisenchant = lua.eval("function() return true end")
+    check("Disenchant  each, selling pays more = ~50c" in short(), f"an enchanter: the line with the reason: {short()}")
+    ns.deMaterials = keepDE
+    ns.canDisenchant = keepCan
+    lua.execute("C_Item.GetItemCount = nil")
+    # Shift shows the detailed tooltip again, the same as before
+    lua.execute("SHIFT = true")
+    got = short()
+    check(got[0:2] == [" ", "Prices"] and "Shift: details" not in got, f"Shift: the full sections: {got}")
+    lua.execute("SHIFT = false")
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')
     # "Most profit" in the winner's colour all along the line (label and value), and 7% bigger
     raw = lua.eval("""function(id)
       local fs = {}
@@ -3526,6 +3559,7 @@ def crafting_tooltip():
     """)
     for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookTooltip.lua"):
         run(source_of(lib), lib)
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')  # these checks read the detailed tooltip
     ns = lua.table()
     run(source_of("EverlookDBAuctions.lua"), "EverlookDBAuctions.lua", "EverlookDBAuctions", ns)
     run(source_of("CraftTip.lua"), "CraftTip.lua", "EverlookDBAuctions", ns)
@@ -3576,6 +3610,24 @@ def crafting_tooltip():
     check(not any("can make this =" in x and "Guild" not in x for x in got) and sum("Guild can make this" in x for x in got) == 1,
           f"Crafting's who lines left out, nothing twice: {got}")
     check(not any("Materials cost" in x for x in got), "no Materials cost line any more")
+
+    # the short tooltip: make it and the verdict (buy ready-made is the AH line above), who only when making saves
+    # and you can't, crafting earns only when it earns; EverlookDB Crafting's older lines with a value stay
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(true, 0)')
+    got = lines(4305)
+    want = [" ",
+            "AH price  each, 10 listed, 10 min old = 8s 58c",
+            "Make it  each = 7s 68c",
+            "Making saves  each = 90c",
+            "Your alt can make it = Isa",
+            "Crafting earns  each = +47c",
+            "Used in = 26 of your recipes",
+            "Shift: details"]
+    check(got == want, f"short, Bolt of Silk Cloth: {got}")
+    got = lines(9002)
+    check("Make it  each = 1s 92c" in got and "Making saves  each = 3s 8c" in got
+          and not any("can make" in x for x in got), f"short, you know it: no who line: {got}")
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')
 
     # eight reagents: most expensive first, six shown, then "+2 more" with what they cost; the vendor thread marked
     got = lines(9000)
@@ -3666,6 +3718,7 @@ def shared_prices():
         lua.execute(extra)
         for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookTooltip.lua"):
             run(source_of(lib), lib)
+        lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')  # these checks read the detailed tooltip
         ns = lua.table()
         for name in ("EverlookDBAuctions.lua", "SharedPrices.lua", "API.lua"):
             run(source_of(name), name, "EverlookDBAuctions", ns)
@@ -3975,6 +4028,7 @@ def reload_nudge():
         lua.execute(extra)
         for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookTooltip.lua"):
             run(source_of(lib), lib)
+        lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')  # these checks read the detailed tooltip
         ns = lua.table()
         for name in ("EverlookDBAuctions.lua", "SharedPrices.lua", "FeedNudge.lua"):
             run(source_of(name), name, "EverlookDBAuctions", ns)
@@ -5938,6 +5992,7 @@ def disenchanting():
     run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
     for lib in ("Libs/LibStub/LibStub.lua", "Libs/EverlookUI/EverlookTooltip.lua"):
         run(source_of(lib), lib)
+    lua.execute('LibStub("EverlookTooltip-1"):SetCompact(false, 0)')  # these checks read the detailed tooltip
     ns = lua.table()
     G = lua.globals()
     for name in ("EverlookDBAuctions.lua", "Disenchant.lua", "DisenchantOdds.lua"):
@@ -7764,6 +7819,19 @@ def upgrades():
         run(source_of(name), name, "EverlookDBAuctions", ns)
     G = lua.globals()
     U, X, O = ns.up, ns.upExtras, ns.upOptions
+    # the short tooltip's one upgrade line: best specs first, two at most, what it replaces; nothing when no upgrade
+    b = X.briefLine(lua.eval("""{
+      { left = "Upgrade for Affliction", good = true, rank = 22, spec = "Affliction", pct = "+19%", vs = "Thistlefur Pants of Stamina" },
+      { left = "Upgrade for Demonology", good = true, rank = 23, spec = "Demonology", pct = "+20%", vs = "Thistlefur Pants of Stamina" },
+      { left = "Destruction", right = "Not an upgrade", rank = 1 } }"""))
+    check(b.left == "Upgrade" and b.right == "Demonology +20%, Affliction +19%" and b.note == "over Thistlefur Pants of Stamina",
+          f"short upgrade line: {b.left} | {b.right} | {b.note}")
+    b = X.briefLine(lua.eval("""{
+      { good = true, rank = 5, spec = "A", pct = "+5%", needs = 40, better = true }, { good = true, rank = 4, spec = "B" },
+      { good = true, rank = 3, spec = "C" } }"""))
+    check(b.right == "A +5%, B +1" and b.note == "a better one is in your bags, needs level 40" and b.better,
+          f"three specs and a better one in the bags: {b.right} | {b.note}")
+    check(X.briefLine(lua.eval('{ { left = "Affliction", right = "Not an upgrade", rank = 1 } }')) is None, "no upgrade: no line")
     gear = lua.eval("""function(id, loc, cls, sub, stats, name, quality, req, sell)
       MOCK_GEAR[id] = { loc, cls, sub, stats, name or ("Item " .. id), quality, req, sell }
     end""")

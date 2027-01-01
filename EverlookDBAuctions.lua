@@ -2005,8 +2005,9 @@ local function tipMultiplier(id, tooltip)
   return IsShiftKeyDown() and tipOn("stack") and stackSize(id) or 1
 end
 
--- The auction house lines and their 30-day low and market value, for the tooltip's item id.
-local function auctionLines(t, id, tooltip)
+-- The auction house lines and their 30-day low and market value, for the tooltip's item id. brief (the short
+-- tooltip, EverlookTooltip 7): one line, your side's house (else the neutral one), with how many and how old beside it.
+local function auctionLines(t, id, tooltip, brief)
   if not db then return end
   local stack = tipMultiplier(id, tooltip)
   local function each(p) return stack > 1 and (p * stack) or p end
@@ -2034,6 +2035,12 @@ local function auctionLines(t, id, tooltip)
       local row = vkey and (ns.scanRowFor(vkey, side) or false) or nil
       local left, about, price, fresh, word = ns.auctionLine(label, "", it, row, d and ns.pricesAt(side),
         time(), GetServerTime and GetServerTime() or time())
+      if left and brief then
+        t:Line(left, price and Tip.Money(each(price)) or word,
+          { note = price and comma(unit, about) or about, stale = not fresh })
+        t:More()
+        return
+      end
       if left then
         t:Line(left, price and Tip.Money(each(price)) or word, { note = price and unit or nil, stale = not fresh })
         if about and about ~= "" then t:Detail(about, nil, { always = true }) end
@@ -2061,7 +2068,7 @@ local function auctionLines(t, id, tooltip)
         end
       end
     end
-    if d and tipOn("history") then
+    if d and tipOn("history") and not brief then
       local list = {}
       for _, p in pairs(d) do list[#list + 1] = p end
       table.sort(list)
@@ -2082,6 +2089,7 @@ local function auctionLines(t, id, tooltip)
     end
   end
   -- what you paid each the last time you bought it at an auction house (the AH log), and how long ago
+  if brief then return end
   if tipOn("bought") then
     local e = ns.lastBought(id)
     if e then t:Detail("You last paid", Tip.Money(each(e.unit)), { note = comma(unit, ageText(e.t) .. " ago") }) end
@@ -2133,11 +2141,13 @@ end
 --       Odds from players' disenchants, prices 10 min old
 -- each material's worth (chance x average count x its price) right, nothing when it has no price; the value green when
 -- it pays more than selling the item would, red when less. Without them, the value and the sentence only.
-local function disenchantLine(t, id)
+-- brief (the short tooltip): the value line alone, and only for an enchanter who can disenchant it or when it pays
+-- more than selling; its note says which way it goes.
+local function disenchantLine(t, id, tt, brief)
   if not db or not tipOn("disenchant") or not ns.deMaterials then return end
   local mats, value, oldest, source = ns.deMaterials(id)
   if not mats then
-    if source == "unmeasured" then t:Line("Disenchant value", "not measured yet", { stale = true }) end
+    if source == "unmeasured" and not brief then t:Line("Disenchant value", "not measured yet", { stale = true }) end
     return
   end
   -- where the chances are from, and how old the oldest material price is, so an old estimate doesn't pass for today's
@@ -2146,6 +2156,15 @@ local function disenchantLine(t, id)
   local tone
   local best = value and not stale and ns.bestSale(id)
   if best then tone = value > best and "good" or value < best and "bad" or nil end
+  if brief then
+    t:More()
+    if not value then return end
+    local more = best and value > best
+    if not more and not ns.canDisenchant(id) then return end
+    local note = best and (value > best and "each, more than selling" or value < best and "each, selling pays more") or "each"
+    t:Line("Disenchant", Tip.Money(value, { approx = true }), { note = note, stale = stale, tone = tone })
+    return
+  end
   t:Line("Disenchant value", value and Tip.Money(value) or "some unpriced", { note = value and "each" or nil, stale = stale or not value, tone = tone })
   if ns.deLog and ns.deLog.showMaterials and ns.deLog.showMaterials() then
     for _, m in ipairs(mats) do
@@ -2169,12 +2188,12 @@ end
 
 -- The Crafting section (CraftTip.lua): what the item is made from with each reagent's price, buy ready-made or make
 -- it and which saves, who of you can make it, and what crafting it to sell earns.
-local function craftLine(t, id)
+local function craftLine(t, id, brief)
   if not db or not tipOn("craft") then
     if ns.craftTip then ns.craftTip.whoFor = nil end
     return
   end
-  if ns.craftTip then ns.craftTip.lines(t, id) end
+  if ns.craftTip then ns.craftTip.lines(t, id, brief) end
 end
 
 -- Whether the game already put its own "Sell Price" on this tooltip (it does in bags, not on quest rewards, loot or links)
@@ -2197,7 +2216,17 @@ local function gameShowsSellPrice(tt)
   return false
 end
 
-local function vendorLine(t, id, tt)
+-- Whether the item on this tooltip is yours to sell: it sits in a bag or bank slot, or you carry one.
+function ns.tipOwned(id, tt)
+  local owner = tt and tt.GetOwner and select(2, pcall(tt.GetOwner, tt))
+  if type(owner) == "table" and owner.GetBagID then return true end
+  local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+  local okC, n = pcall(count or error, id)
+  n = okC and ok(n) or nil
+  return type(n) == "number" and n > 0
+end
+
+local function vendorLine(t, id, tt, brief)
   if tipDebug and tt then
     tipDebug = nil
     local info = { pcall(C_Item.GetItemInfo, id) }
@@ -2210,7 +2239,7 @@ local function vendorLine(t, id, tt)
   if not db or not tipOn("vendor") then return end
   -- 0.46.1: one Sell line and one Buy line (the owner: "buy from ah, sell to ah, most profit ah but also vendor ... a
   -- mess"). The Sell line is the verdict's (verdictLine) when it has one; this is only the plain vendor price without it.
-  if ns.tipVerdict and ns.tipVerdict(id, tt) then return end
+  if ns.tipVerdict and ns.tipVerdict(id, tt) and not (brief and not ns.tipOwned(id, tt)) then return end
   local stack = tipMultiplier(id, tt)
   local info = { pcall(C_Item.GetItemInfo, id) }
   local sell = ok(info[1] and info[12])
@@ -2221,8 +2250,13 @@ end
 
 -- Buy: the cheapest place, the other one as a note. Only for an item a vendor sells (ns.VENDORBUY, from EverlookDB), at
 -- your price there (VendorPrice.lua: reputation and other discounts). A vendor item dearer on the AH says by how much.
-local function buyLine(t, id, tt)
+local function buyLine(t, id, tt, brief)
   if not db or not tipOn("vendor") then return end
+  if brief then
+    -- the line alone; the other place's price and the reason behind Shift
+    local sink = t
+    t = setmetatable({ Detail = function() sink:More() end }, { __index = sink })
+  end
   local stack = tipMultiplier(id, tt)
   local buy = ns.VENDORBUY and ns.VENDORBUY[id]
   -- what you pay there: your reputation and other discounts (VendorPrice.lua), else the list price
@@ -2249,12 +2283,37 @@ end
 
 -- "Item level  22" in green, on weapons and armor only: the tooltip's own version (a scaled or upgraded item has its
 -- own level in its link), else the item's base level. First of the gear group, above "Upgrade for ...".
+-- Addons that put the item level on the tooltip themselves: ours is then left out, so it never shows twice.
+ns.ILVL_ADDONS = { "TacoTip", "SimpleItemLevel", "iLvLr", "ItemLevelTooltip" }
+local ilvlAddon
+local function otherShowsItemLevel(tt)
+  if ilvlAddon == nil and IsLoggedIn and IsLoggedIn() then
+    ilvlAddon = false
+    local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    for _, name in ipairs(ns.ILVL_ADDONS) do
+      local okL, on = pcall(loaded or error, name)
+      if okL and ok(on) then ilvlAddon = true; break end
+    end
+  end
+  if ilvlAddon then return true end
+  -- the game's own line (or an addon's that drew before us)
+  local name = tt and tt.GetName and tt:GetName()
+  if not name then return false end
+  for i = 2, math.min(12, tt.NumLines and tt:NumLines() or 0) do
+    local fs = _G[name .. "TextLeft" .. i]
+    local text = fs and fs.GetText and ok(fs:GetText())
+    if type(text) == "string" and text:lower():find("^item level") then return true end
+  end
+  return false
+end
+
 local function ilvlLine(t, id, tt)
   if not db or not tipOn("ilvl") then return end
   local okI, _, _, _, base, _, _, _, _, _, _, _, classID = pcall(C_Item.GetItemInfo, id)
   if not okI then return end
   classID = ok(classID)
   if classID ~= 2 and classID ~= 4 then return end
+  if otherShowsItemLevel(tt) then return end
   local level = ok(base)
   if tt and tt.GetItem and C_Item.GetDetailedItemLevelInfo then
     local okL, _, link = pcall(tt.GetItem, tt)
@@ -2344,21 +2403,25 @@ function ns.sellChoice(id, bound, canDE)
   return which, diff, stale, cut
 end
 
+-- Whether your Enchanting skill is high enough to disenchant the item.
+function ns.canDisenchant(id)
+  local skill = ns.flips and ns.flips.enchantingSkill and ns.flips.enchantingSkill()
+  if not skill then return false end
+  local okI, _, _, _, ilvl = pcall(C_Item.GetItemInfo, id)
+  ilvl = okI and ok(ilvl) or nil
+  return type(ilvl) == "number" and ns.flips.skillFor and skill >= ns.flips.skillFor(ilvl) or false
+end
+
 -- The verdict for this tooltip (nil when there is none to show): which, diff, stale, cut
 function ns.tipVerdict(id, tt)
   if not db or not tipOn("verdict") then return nil end
-  local canDE = false
-  local skill = ns.flips and ns.flips.enchantingSkill and ns.flips.enchantingSkill()
-  if skill then
-    local okI, _, _, _, ilvl = pcall(C_Item.GetItemInfo, id)
-    ilvl = okI and ok(ilvl) or nil
-    canDE = type(ilvl) == "number" and ns.flips.skillFor and skill >= ns.flips.skillFor(ilvl) or false
-  end
-  return ns.sellChoice(id, tipBound(id, tt), canDE)
+  return ns.sellChoice(id, tipBound(id, tt), ns.canDisenchant(id))
 end
 
-local function verdictLine(t, id, tt)
+-- brief (the short tooltip): only for an item that is yours to sell, the reason on the line, nothing under it.
+local function verdictLine(t, id, tt, brief)
   if not db or not tipOn("verdict") then return end
+  if brief and not ns.tipOwned(id, tt) then return end
   local which, diff, stale, cut = ns.tipVerdict(id, tt)
   if not which then return end
   local stack = tipMultiplier(id, tt)
@@ -2379,11 +2442,15 @@ local function verdictLine(t, id, tt)
     -- (or per stack with Shift/Ctrl), so the note says which
     opt.note = comma(unit, "after " .. (cut or 5) .. "% cut")
     t:Line("Sell on AH", Tip.Money((sell + diff) * stack), opt)
-    if sell > 0 then t:Detail("Vendor pays", Tip.Money(sell * stack), { always = true, note = stack > 1 and unit or nil }) end
+    if sell > 0 and brief then t:More()
+    elseif sell > 0 then t:Detail("Vendor pays", Tip.Money(sell * stack), { always = true, note = stack > 1 and unit or nil }) end
   else
-    opt.note = unit
+    local why = diff <= 0 and not tipBound(id, tt)
+    -- the short tooltip says why on the line: the vendor pays more, or the AH no more (and the vendor pays now)
+    local because = brief and (why and "same as AH, no wait" or diff > 0 and "AH pays less") or nil
+    opt.note = comma(unit, because)
     t:Line("Sell to vendor", Tip.Money(sell * stack), opt)
-    if diff <= 0 and not tipBound(id, tt) then t:Detail("The AH pays too little more after its cut", nil, { always = true }) end
+    if why and not brief then t:Detail("The AH pays too little more after its cut", nil, { always = true }) end
   end
 end
 
@@ -2403,20 +2470,22 @@ local function hookTooltips()
   if not Tip then return end
   ns.tipDetail()
   if Tip.LoadSolid then Tip:LoadSolid(db and db.tip) end
-  Tip:Register({ id = "EverlookDBAuctions.auction", kind = "item", order = Tip.ORDER.auction,
-    add = function(t, ctx) if ctx.id then auctionLines(t, ctx.id, ctx.tooltip) end end })
-  Tip:Register({ id = "EverlookDBAuctions.disenchant", kind = "item", order = Tip.ORDER.disenchant,
-    add = function(t, ctx) if ctx.id then disenchantLine(t, ctx.id) end end })
+  if Tip.LoadCompact then Tip:LoadCompact(db and db.tip) end
+  -- brief = true: each writes its own short version (ctx.brief, EverlookTooltip 7); the item level is detail only
+  Tip:Register({ id = "EverlookDBAuctions.auction", kind = "item", order = Tip.ORDER.auction, brief = true,
+    add = function(t, ctx) if ctx.id then auctionLines(t, ctx.id, ctx.tooltip, ctx.brief) end end })
+  Tip:Register({ id = "EverlookDBAuctions.disenchant", kind = "item", order = Tip.ORDER.disenchant, brief = true,
+    add = function(t, ctx) if ctx.id then disenchantLine(t, ctx.id, ctx.tooltip, ctx.brief) end end })
   Tip:Register({ id = "EverlookDBAuctions.craft", kind = "item", order = Tip.ORDER.craftCost or (Tip.ORDER.disenchant + 2),
-    add = function(t, ctx) if ctx.id then craftLine(t, ctx.id) end end })
-  Tip:Register({ id = "EverlookDBAuctions.vendor", kind = "item", order = 0, -- the plain vendor price, when there is no Sell verdict
-    add = function(t, ctx) if ctx.id then vendorLine(t, ctx.id, ctx.tooltip) end end })
-  Tip:Register({ id = "EverlookDBAuctions.ilvl", kind = "item", order = Tip.ORDER.gear or 50, -- first of the gear group
+    brief = true, add = function(t, ctx) if ctx.id then craftLine(t, ctx.id, ctx.brief) end end })
+  Tip:Register({ id = "EverlookDBAuctions.vendor", kind = "item", order = 0, brief = true, -- the plain vendor price, when there is no Sell verdict
+    add = function(t, ctx) if ctx.id then vendorLine(t, ctx.id, ctx.tooltip, ctx.brief) end end })
+  Tip:Register({ id = "EverlookDBAuctions.ilvl", kind = "item", order = Tip.ORDER.gear or 50, brief = false, -- first of the gear group
     add = function(t, ctx) if ctx.id then ilvlLine(t, ctx.id, ctx.tooltip) end end })
-  Tip:Register({ id = "EverlookDBAuctions.verdict", kind = "item", order = 1, -- first: the Sell line tops our block
-    add = function(t, ctx) if ctx.id then verdictLine(t, ctx.id, ctx.tooltip) end end })
-  Tip:Register({ id = "EverlookDBAuctions.buy", kind = "item", order = 2, -- then the Buy line
-    add = function(t, ctx) if ctx.id then buyLine(t, ctx.id, ctx.tooltip) end end })
+  Tip:Register({ id = "EverlookDBAuctions.verdict", kind = "item", order = 1, brief = true, -- first: the Sell line tops our block
+    add = function(t, ctx) if ctx.id then verdictLine(t, ctx.id, ctx.tooltip, ctx.brief) end end })
+  Tip:Register({ id = "EverlookDBAuctions.buy", kind = "item", order = 2, brief = true, -- then the Buy line
+    add = function(t, ctx) if ctx.id then buyLine(t, ctx.id, ctx.tooltip, ctx.brief) end end })
 end
 ns.tooltipLines = { auction = auctionLines, disenchant = disenchantLine, vendor = vendorLine, craft = craftLine, ilvl = ilvlLine }
 

@@ -132,7 +132,7 @@ end
 
 local Tip = LibStub and LibStub("EverlookTooltip-1", true)
 if Tip then
-  Tip:Register({ id = "EverlookDBAuctions.market", kind = "item", order = (Tip.ORDER.history or 20) + 1,
+  Tip:Register({ id = "EverlookDBAuctions.market", kind = "item", order = (Tip.ORDER.history or 20) + 1, brief = false,
     add = function(t, ctx) if ctx.id then M.tooltip(t, ctx.id) end end })
 end
 if ns.tooltipLines then ns.tooltipLines.market = M.tooltip end

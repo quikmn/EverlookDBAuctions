@@ -21,6 +21,12 @@
 -- its profession windows (Purchases.lua, db.crafts). Who can make it: EverlookDB Crafting's record of your characters
 -- (api.characters and api.recipesOf, v6) and guild sharing (api.guildKnows, v2); Crafting's own "You can make this",
 -- "Your alt(s) can make this" and "Guild can make this" lines are then left out, so nothing shows twice.
+-- The short tooltip (EverlookTooltip 7, without Shift) keeps the decision only:
+--   Make it  each                                     7s 78c
+--   Making saves  each                                   80c
+--   Your alt can make it                                 Isa   (only when making saves and you can't)
+--   Crafting earns  each                                +37c   (only when it earns)
+-- the ready-made price is the AH price line above it.
 -- Performance: the lines are built once per item and kept until a price, the house, your recipes or the minute change;
 -- a hover replays the kept lines. The recipe index is built once, a few seconds after login.
 local _, ns = ...
@@ -274,6 +280,9 @@ function CT.build(id)
   local buy, buyAt, buyVendor = CT.priceOf(id)
   local buyOld = buyAt ~= nil and buyAt > 0 and time() - buyAt >= STALE
   if buyAt and buyAt > 0 and (not oldest or buyAt < oldest) then oldest = buyAt end
+  -- the short tooltip's rows (CT.lines with brief)
+  local brief = {}
+  local function short(row) brief[#brief + 1] = row end
   if buy then
     add("Line", "Buy ready-made", Tip.Money(buy), { note = buyVendor and "each, vendor" or "each", stale = buyOld })
   end
@@ -282,6 +291,7 @@ function CT.build(id)
   else
     add("Line", "Make it", missing .. (missing == 1 and " reagent" or " reagents") .. " unpriced", { stale = true })
   end
+  short(rows[#rows])
 
   -- who can make it (EverlookDB Crafting)
   local whoShown = false
@@ -323,21 +333,34 @@ function CT.build(id)
   end
 
   -- the verdict right under the two options
+  local makingSaves = false
   if buy and make then
     local diff = buy - make
     local stale = buyOld or matsOld
     if diff > 0 then
+      makingSaves = true
       -- cheaper to make, but none of you can make it: the reason on the same line
       add("Line", "Making saves", Tip.Money(diff), { note = canMake == false and "each, once learned" or "each",
         tone = not stale and canMake ~= false and "good" or nil, stale = stale })
     elseif diff < 0 then
       add("Line", "Buying saves", Tip.Money(-diff), { note = "each", tone = not stale and "good" or nil, stale = stale })
     else
-      add("Line", "Same cost either way", nil, {})
+      add("Line", "Same cost either way", "", {})
     end
+    short(rows[#rows])
   end
 
   for _, row in ipairs(whoRows) do rows[#rows + 1] = row end
+  -- who can make it, in the short tooltip only when making saves and you can't: the first of your alts or the guild
+  if makingSaves then
+    local meKnows = false
+    for _, row in ipairs(whoRows) do if row[2] == "You" and row[3] == "learned" then meKnows = true end end
+    if not meKnows then
+      for _, row in ipairs(whoRows) do
+        if row[2] ~= "You" then short(row); break end
+      end
+    end
+  end
 
   -- selling what you make: the lowest auction after the cut, minus making it
   if make and ns.craftProfit then
@@ -348,12 +371,13 @@ function CT.build(id)
       add("Line", "Sells on AH for", Tip.Money(profit + make), { note = "each, after " .. cut .. "% cut", stale = pold })
       add("Line", profit >= 0 and "Crafting earns" or "Crafting loses", Tip.Money(profit, { sign = true }),
         { note = "each", stale = pold, tone = profit > 0 and "good" or profit < 0 and "bad" or nil })
+      if profit > 0 then short(rows[#rows]) end
     end
   end
   if oldest and time() - oldest >= STALE then
     add("Detail", "Prices " .. (ns.oldText and ns.oldText(oldest) or "old"), nil, { always = true })
   end
-  return rows, whoShown, keep
+  return rows, whoShown, keep, brief
 end
 
 -- The rows kept per item until a price, the house, your recipes or the minute change.
@@ -367,20 +391,26 @@ CT.cache = cache
 
 CT.whoFor = nil   -- the item whose who-can-make lines this addon drew on the tooltip being built
 
--- The section's lines for one tooltip (called by EverlookDBAuctions.lua's craft contribution).
-function CT.lines(t, id)
+-- The section's lines for one tooltip (called by EverlookDBAuctions.lua's craft contribution); brief: the short
+-- tooltip's.
+function CT.lines(t, id, brief)
   CT.whoFor = nil
   if not (Tip and id) then return end
   CT.wrapCrafting()
   local s = stamp()
   local c = cache[id]
   if not c or c.stamp ~= s then
-    local rows, whoShown, keep = CT.build(id)
-    c = { stamp = s, rows = rows, who = whoShown }
+    local rows, whoShown, keep, short = CT.build(id)
+    c = { stamp = s, rows = rows, who = whoShown, brief = short }
     if keep ~= false then cache[id] = c else cache[id] = nil end
   end
   if not c.rows then return end
   if c.who then CT.whoFor = id end
+  if brief then
+    for _, row in ipairs(c.brief or {}) do t[row[1]](t, row[2], row[3], row[4]) end
+    if t.More then t:More() end
+    return
+  end
   for _, row in ipairs(c.rows) do t[row[1]](t, row[2], row[3], row[4]) end
 end
 

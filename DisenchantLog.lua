@@ -489,7 +489,8 @@ local function addObserved(t, ctx)
 end
 
 if Tip then
-  Tip:Register({ id = "EverlookDBAuctions.disenchantOwn", kind = "item", order = Tip.ORDER.disenchantOwn, add = addObserved })
+  Tip:Register({ id = "EverlookDBAuctions.disenchantOwn", kind = "item", order = Tip.ORDER.disenchantOwn, brief = false,
+    add = addObserved })
 end
 
 ---------------------------------------------------------------------------------------------------------------------

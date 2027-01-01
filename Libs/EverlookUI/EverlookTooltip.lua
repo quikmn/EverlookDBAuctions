@@ -34,7 +34,16 @@
 --
 -- Solid background (Tip:SetSolid, on by default): an opaque layer under the game's own tooltip background, so
 -- nothing shows through. Left alone when a tooltip or UI skin addon (TipTac, ElvUI, ...) is loaded.
-local MAJOR, MINOR = "EverlookTooltip-1", 6
+--
+-- Short item tooltips (EverlookTooltip 7, Tip:SetCompact, on by default): without Shift each contribution shows only
+-- its verdict and the numbers behind it, with no section headers, and a muted "Shift: details" last. Holding Shift
+-- (or the setting "Detailed tooltips always") shows the full sections. A contribution says how it takes part:
+--   spec.brief = true   its add reads ctx.brief and writes the short version itself (t:More() when it left things out);
+--   spec.brief = false  nothing in the short tooltip;
+--   spec.brief = nil    (older addons) its lines with a value only: no details, lists or sub-headers.
+-- The lines are kept per tooltip and item for Tip.CACHE_SECS, so the game's 5-per-second refresh of a hovered bag
+-- slot costs nothing; pressing or letting go of Shift redraws the tooltip.
+local MAJOR, MINOR = "EverlookTooltip-1", 7
 local Tip = LibStub:NewLibrary(MAJOR, MINOR)
 if not Tip then return end
 Tip.version = MINOR
@@ -114,8 +123,42 @@ Tip.settings = Tip.settings or { detail = "always", spacer = true }
 if Tip.settings.solid == nil then Tip.settings.solid = true end
 Tip.settings.solidAt = Tip.settings.solidAt or 0
 -- "always" (default) or "shift": whether detail lines need Shift held.
-function Tip:SetDetail(mode) self.settings.detail = (mode == "shift") and "shift" or "always" end
+function Tip:SetDetail(mode) self.settings.detail = (mode == "shift") and "shift" or "always"; self.cache = nil end
 function Tip:GetDetail() return self.settings.detail end
+
+-- Short item tooltips (EverlookTooltip 7): on by default. at works like SetSolid's: the newest choice made in any of
+-- our addons wins, whatever order they load in.
+if Tip.settings.compact == nil then Tip.settings.compact = true end
+Tip.settings.compactAt = Tip.settings.compactAt or 0
+function Tip:SetCompact(on, at)
+	at = tonumber(at) or 0
+	if at < (self.settings.compactAt or 0) then return end
+	self.settings.compact = on ~= false
+	self.settings.compactAt = at
+	self.cache = nil
+end
+function Tip:GetCompact() return self.settings.compact ~= false end
+-- Saved as tipFull (the setting "Detailed tooltips always") and tipFullAt in an addon's table.
+function Tip:LoadCompact(saved)
+	if type(saved) == "table" and saved.tipFull ~= nil then self:SetCompact(not saved.tipFull, saved.tipFullAt or 0) end
+end
+-- For an addon's settings window (EverlookUI app): the "Detailed tooltips always" switch, key "tipfull".
+function Tip:CompactSetting(app, store)
+	if not (app and app.Setting) then return end
+	app:Setting({
+		key = "tipfull", type = "bool", label = "Detailed tooltips always", default = false,
+		desc = "Off: item tooltips show one short line per topic (price, make or buy, disenchant, upgrade) and the "
+			.. "details while you hold Shift. On: every detail all the time. Shared by every EverlookDB addon.",
+		keywords = { "tooltip", "short", "compact", "long", "detail", "details", "shift", "full", "verbose" },
+		get = function() return not Tip:GetCompact() end,
+		set = function(v)
+			local at = math.max(time and time() or 0, Tip.settings.compactAt or 0)
+			local s = store and store()
+			if type(s) == "table" then s.tipFull = v and true or false; s.tipFullAt = at end
+			Tip:SetCompact(not v, at)
+		end,
+	})
+end
 
 ------------------------------------------------------------------------
 -- Formatting
@@ -240,6 +283,8 @@ end
 function Sink:Text(label, text, opt)
 	self.rows[#self.rows + 1] = { "text", label, text, opt or {} }
 end
+-- The short tooltip left something out that Shift shows (EverlookTooltip 7).
+function Sink:More() self.more = true end
 -- Indented rows, at most opt.max (default 4), then "and N more" (opt.more = "more recipes" words it; never "and 1
 -- more": that row is shown instead). Items are strings or { text, right, color = { r, g, b }, rightColor }. Finer
 -- print, so behind Shift when details are, unless opt.always.
@@ -312,9 +357,28 @@ end
 -- Render). Item tooltips get a header over each section, unit tooltips a blank line between two. Pure: no tooltip
 -- is touched, so it can be tested and reused.
 local function rankOf(order) local g = Tip.GROUPS[Tip.GroupOf(order)]; return g and g[1] or 99 end
+
+-- The short tooltip's rows of a contribution that doesn't write one itself: its lines with a value, and text. Also
+-- whether anything was left out.
+function Tip.BriefRows(rows)
+	local out, dropped = {}, false
+	for _, row in ipairs(rows) do
+		local kind, value = row[1], row[3]
+		if kind == "text" or (kind == "line" and value ~= nil and value ~= "") then
+			out[#out + 1] = row
+		else
+			dropped = true
+		end
+	end
+	return out, dropped
+end
+Tip.MORE = "Shift: details"
+
 function Tip:Collect(kind, ctx, shift)
 	local list = self.contrib[kind]
 	if not list or #list == 0 then return {} end
+	local brief = kind == "item" and self:GetCompact() and not shift
+	ctx.brief = brief
 	local sorted = {}
 	for i, c in ipairs(list) do sorted[i] = c end
 	-- stable: equal orders keep their registration order
@@ -328,16 +392,26 @@ function Tip:Collect(kind, ctx, shift)
 		return pos[a] < pos[b]
 	end)
 	local H = self.COLOR.header
-	local lines, lastGroup = {}, nil
+	local lines, lastGroup, more = {}, nil, false
 	for _, c in ipairs(sorted) do
 		local sink = setmetatable({ rows = {} }, Sink)
-		local okAdd, err = pcall(c.add, sink, ctx)
+		local okAdd, err = true, nil
+		if not (brief and c.brief == false) then okAdd, err = pcall(c.add, sink, ctx) end
 		if not okAdd then
 			local handler = geterrorhandler and geterrorhandler()
 			if handler then handler(err) end
 		end
-		local rendered = self:Render(sink.rows, shift)
-		if #rendered > 0 then
+		local rows = sink.rows
+		if brief and c.brief ~= true then
+			local dropped
+			rows, dropped = Tip.BriefRows(rows)
+			if dropped then more = true end
+		end
+		if sink.more then more = true end
+		local rendered = self:Render(rows, shift)
+		if #rendered > 0 and brief then
+			for _, l in ipairs(rendered) do lines[#lines + 1] = l end
+		elseif #rendered > 0 then
 			local g = Tip.GroupOf(c.order)
 			if g ~= lastGroup then
 				local title = kind == "item" and Tip.GROUPS[g] and Tip.GROUPS[g][2]
@@ -350,6 +424,10 @@ function Tip:Collect(kind, ctx, shift)
 			lastGroup = g
 			for _, l in ipairs(rendered) do lines[#lines + 1] = l end
 		end
+	end
+	if brief and more and #lines > 0 then
+		local S = self.COLOR.stale
+		lines[#lines + 1] = { self.MORE, nil, S[1], S[2], S[3], more = true }
 	end
 	return lines
 end
@@ -603,12 +681,73 @@ local function unitContext(tooltip, data)
 	return ctx
 end
 
+-- Item lines kept per tooltip for CACHE_SECS (EverlookTooltip 7): the game rebuilds a hovered bag slot's tooltip 5
+-- times a second. The key holds everything the lines depend on that can change while hovering: the item, Shift,
+-- Ctrl (the hovered stack's price), the owner and the settings.
+Tip.CACHE_SECS = 2
+local function clock() return (GetTime and GetTime()) or (time and time()) or 0 end
+local function ctrlDown() return IsControlKeyDown and IsControlKeyDown() and true or false end
+local function copyLines(lines)
+	local out = {}
+	for i, l in ipairs(lines) do
+		local c = {}
+		for k, v in pairs(l) do c[k] = v end
+		out[i] = c
+	end
+	return out
+end
+function Tip:ItemLines(tooltip, data, shift)
+	local ctx = itemContext(tooltip, data)
+	local item = ctx.link or ctx.id
+	if not item then return self:Collect("item", ctx, shift) end
+	local owner
+	if tooltip.GetOwner then
+		local okO, o = pcall(tooltip.GetOwner, tooltip)
+		owner = okO and o or nil
+	end
+	local key = table.concat({ tostring(item), tostring(shift), tostring(ctrlDown()), tostring(owner),
+		tostring(self:GetCompact()), tostring(self.settings.detail), tostring(#self.contrib.item) }, "\31")
+	self.cache = self.cache or setmetatable({}, { __mode = "k" })
+	local c = self.cache[tooltip]
+	local now = clock()
+	if c and c.key == key and now - c.at < self.CACHE_SECS then return copyLines(c.lines) end
+	local lines = self:Collect("item", ctx, shift)
+	self.cache[tooltip] = { key = key, at = now, lines = copyLines(lines) }
+	return lines
+end
+-- Drop the kept lines (an addon's data or settings changed and the tooltip should show it at once).
+function Tip:Forget() self.cache = nil end
+
 function Tip:Run(kind, tooltip, data)
 	if not tooltip or (tooltip.IsForbidden and tooltip:IsForbidden()) then return end
 	local list = self.contrib[kind]
 	if not list or #list == 0 then return end
-	local ctx = kind == "item" and itemContext(tooltip, data) or unitContext(tooltip, data)
-	self:Draw(tooltip, self:Collect(kind, ctx, shiftDown()))
+	local shift = shiftDown()
+	if kind == "item" then
+		tooltip.eluiShift = shift
+		self:Draw(tooltip, self:ItemLines(tooltip, data, shift))
+		return
+	end
+	self:Draw(tooltip, self:Collect(kind, unitContext(tooltip, data), shift))
+end
+
+-- Shift pressed or let go over an item tooltip we drew with the other state: redraw it (short <-> details). Bag slots
+-- redraw by themselves within 0.2 s; links, loot and other addons' rows need this.
+Tip.REDRAW = { "GameTooltip", "ItemRefTooltip" }
+function Tip:OnModifier(key)
+	if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
+	local shift = shiftDown()
+	for _, name in ipairs(self.REDRAW) do
+		local t = _G[name]
+		if type(t) == "table" and t.eluiShift ~= nil and t.eluiShift ~= shift and t.IsShown and t:IsShown()
+			and t.RefreshData and not (t.IsForbidden and t:IsForbidden()) then
+			local okI, _, link = pcall(t.GetItem, t)
+			if okI and link then
+				t.eluiShift = shift
+				pcall(t.RefreshData, t)
+			end
+		end
+	end
 end
 
 ------------------------------------------------------------------------
@@ -716,6 +855,14 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 			Tip.hooked[kind] = true
 			TooltipDataProcessor.AddTooltipPostCall(typ, function(tooltip, data) Tip:Run(kind, tooltip, data) end)
 		end
+	end
+end
+if not Tip.hooked.modifier and CreateFrame then
+	local okF, f = pcall(CreateFrame, "Frame")
+	if okF and type(f) == "table" and f.RegisterEvent then
+		Tip.hooked.modifier = true
+		pcall(f.RegisterEvent, f, "MODIFIER_STATE_CHANGED")
+		f:SetScript("OnEvent", function(_, _, key) pcall(Tip.OnModifier, Tip, key) end)
 	end
 end
 -- The solid background, each time one of the game's tooltips shows.

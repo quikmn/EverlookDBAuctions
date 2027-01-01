@@ -116,8 +116,11 @@ local function build()
     get = function() return ns.tipDetail() end,
     set = function(v) ns.tipDetail(v) end,
   })
-  -- the shared EverlookTooltip switch: an opaque tooltip background (kept in db.tip)
+  -- the shared EverlookTooltip switches: short tooltips (details with Shift) and an opaque background (kept in db.tip)
   local Tip = LibStub and LibStub("EverlookTooltip-1", true)
+  if Tip and Tip.CompactSetting then
+    Tip:CompactSetting(app, function() local d = db(); d.tip = d.tip or {}; return d.tip end)
+  end
   if Tip and Tip.SolidSetting then
     Tip:SolidSetting(app, function() local d = db(); d.tip = d.tip or {}; return d.tip end)
   end

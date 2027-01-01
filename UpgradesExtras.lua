@@ -99,7 +99,7 @@ end
 -- While the game hasn't loaded the item: one "reading the item..." line, and X.waiting = its ID (the tooltip is read
 -- again when GET_ITEM_INFO_RECEIVED brings it). With every spec counted (none picked): the best two and "+N more".
 X.waiting = nil
-function X.tipLines(link, id)
+function X.tipLines(link, id, raw)
   local okI, _, _, _, equipLoc, _, classID, subID = pcall(C_Item.GetItemInfoInstant, id)
   if not okI or not U.GROUP_OF[equipLoc or ""] then return nil end
   local key = ns.variantOf and ns.variantOf(id, link) or (id .. ":0")
@@ -126,7 +126,8 @@ function X.tipLines(link, id)
       out[#out + 1] = { left = spec.name, right = "Not an upgrade", note = "you wear a two-handed weapon", rank = 1 }
     elseif r and U.isUpgrade(r, 0) then
       local line = { left = "Upgrade for " .. spec.name, right = r.pct and (U.pctText(r) .. " of your gear") or U.pctText(r),
-        good = true, rank = 3 + (r.pct or 1000) }
+        good = true, rank = 3 + (r.pct or 1000), spec = spec.name, pct = r.pct and U.pctText(r) or nil,
+        vs = r.vs and r.note ~= "empty" and nameOf(r.vs.link) or nil, empty = r.note == "empty", needs = r.needs }
       local notes = {}
       if r.note == "empty" and r.pct then notes[#notes + 1] = "fills an empty slot" end
       if r.vs and r.note ~= "empty" then notes[#notes + 1] = "vs " .. nameOf(r.vs.link) end
@@ -138,7 +139,7 @@ function X.tipLines(link, id)
       line.why = U.whyText(r)                                      -- always: why it's better
       line.detail = U.worthText(r)
       local better = X.betterInBags(key, r.group, r.score, spec)
-      if better then line.bags = "You have a better one in your bags: " .. nameOf(better.link) end
+      if better then line.bags = "You have a better one in your bags: " .. nameOf(better.link); line.better = true end
       out[#out + 1] = line
     elseif r and r.same then
       out[#out + 1] = { left = spec.name, right = "About the same", note = "within the weights' margin", why = U.whyText(r), rank = 2 }
@@ -148,8 +149,31 @@ function X.tipLines(link, id)
     -- a tank: the verdict is survival; threat is said beside it
     if r and #out > before and spec.role == "tank" then out[#out].threat = U.threatText(r) end
   end
-  if all and #out > 1 then out = X.trimAll(out) end
+  if all and #out > 1 and not raw then out = X.trimAll(out) end
   return out
+end
+
+-- The short tooltip's one line (EverlookTooltip 7): the specs it is an upgrade for, best first, two at most, and what
+-- it replaces; nil when it is an upgrade for none of them.
+--   Upgrade  over Thistlefur Pants of Stamina        Demonology +20%, Affliction +19%
+function X.briefLine(lines)
+  local ups = {}
+  for _, l in ipairs(lines or {}) do if l.good then ups[#ups + 1] = l end end
+  if #ups == 0 then return nil end
+  table.sort(ups, function(a, b) return (a.rank or 0) > (b.rank or 0) end)
+  local parts = {}
+  for i = 1, math.min(2, #ups) do
+    parts[i] = ups[i].pct and (ups[i].spec .. " " .. ups[i].pct) or ups[i].spec
+  end
+  local right = table.concat(parts, ", ")
+  if #ups > 2 then right = right .. " +" .. (#ups - 2) end
+  local top = ups[1]
+  local notes = {}
+  if top.better then notes[#notes + 1] = "a better one is in your bags"
+  elseif top.empty then notes[#notes + 1] = "fills an empty slot"
+  elseif top.vs then notes[#notes + 1] = "over " .. top.vs end
+  if top.needs then notes[#notes + 1] = "needs level " .. top.needs end
+  return { left = "Upgrade", right = right, note = table.concat(notes, ", "), better = top.better }
 end
 
 -- Every spec counted: the same verdict for all of them is one line; else the best two and "+N more specs".
@@ -182,6 +206,14 @@ local function tooltipLines(t, ctx)
     link = okItem and ns.ok and ns.ok(l) or nil
   end
   link = link or ("item:" .. ctx.id)
+  if ctx.brief then
+    local okB, lines = pcall(X.tipLines, link, ctx.id, true)
+    if not okB or not lines then return end
+    t:More()
+    local b = X.briefLine(lines)
+    if b then t:Line(b.left, b.right, { note = b.note, tone = not b.better and "good" or nil, stale = b.better }) end
+    return
+  end
   local okL, lines = pcall(X.tipLines, link, ctx.id)
   if not okL or not lines then return end
   -- the verdict right (green for an upgrade); why it's better and its threat indented under it, always; the stat
@@ -640,7 +672,8 @@ if CreateFrame then
   ev:SetScript("OnEvent", function(_, e, arg)
     if e == "ADDON_LOADED" then
       if arg == ADDON and Tip then
-        Tip:Register({ id = "EverlookDBAuctions.upgrade", kind = "item", order = (Tip.ORDER.gear or 50) + 1, add = tooltipLines }) -- after "Item level"
+        Tip:Register({ id = "EverlookDBAuctions.upgrade", kind = "item", order = (Tip.ORDER.gear or 50) + 1, brief = true,
+          add = tooltipLines }) -- after "Item level"
       end
       if arg == ADDON or arg == "Bagnon" then if arg ~= ADDON then X.bagsHooked = nil end; pcall(hookBagAddons) end
     elseif e == "PLAYER_ENTERING_WORLD" then

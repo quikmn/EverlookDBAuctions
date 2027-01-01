@@ -1,5 +1,19 @@
 # EverlookDB Auctions
 
+## v0.60.0 (2027-01-01)
+
+- Item tooltips are short by default. Each topic gets one line with its verdict and the numbers behind it, and there are no section headers. Black Mageweave Leggings went from 38 added lines to 9:
+  - Sell: "Sell to vendor  each, AH pays less  48s 32c", only for an item in your bags. The reason is on the line.
+  - AH price: "AH price  each, 14 listed, 2 h old  48s 33c". It shows your side's house, or the neutral one when yours has no price.
+  - Crafting, for items with a recipe: "Make it" and "Buying saves" or "Making saves". Who can make it shows only when making saves and you can't. "Crafting earns" shows only when crafting earns.
+  - Disenchant: one line, "Disenchant  each, more than selling  ~70s 8c". It shows only when disenchanting pays more than selling, or when your Enchanting skill is high enough. An enchanter also sees "selling pays more".
+  - Gear: "Upgrade  Demonology +20%, Affliction +19%" with "over Thistlefur Pants of Stamina" under it. It shows the two best specs, then "+1". Nothing shows when the item is not an upgrade for any of your specs.
+  - The last line, in grey, says "Shift: details".
+- Hold Shift for every detail, the same as before: reagents with prices, 30-day low and market value, the neutral house, who can make it, disenchant materials and odds, and each spec's upgrade. Pressing or releasing Shift switches between the two.
+- New setting "Detailed tooltips always" (off) under Tooltips. It is shared with the other EverlookDB addons. The settings for each tooltip line stay as they were.
+- "Item level" is left out when the game or an item level addon (TacoTip and similar) already shows it. In the short tooltip it is never shown.
+- The tooltip lines are kept for 2 seconds per item, so the game's refresh of a hovered bag slot (5 times a second) builds nothing new. In UISandbox the short tooltip takes about a sixth of the time of the full one.
+
 ## v0.59.5 (2027-01-01)
 
 - Buy this list opens as a box of its own in the middle of the screen, above the auction house. Drag its title bar to move it; it opens where you left it next time. Everything in it works as before.
