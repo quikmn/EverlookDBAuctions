@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.59.0 (2027-01-01)
 
 - Every shopping list shows where it came from. Under its name: who made it, when, and which addon and page made it (for example "Made by Why · 01 Jan 04:58 · EverlookDB Crafting · Merchant's Favor"), with the reason on its own line. Hovering a list on the left shows the same lines. Lists you make with New say "by hand", imported lists say "imported", and lists saved before this version say "Made before this was recorded". Adding searches later records who changed the list and when, and each search's tooltip says who added it.
 - A list made from a plan, such as EverlookDB Crafting's skill-up planner, shows that plan: "Plan: 75g 01s for 8 materials, priced 01 Jan 04:58", with Open plan to go back to it.
