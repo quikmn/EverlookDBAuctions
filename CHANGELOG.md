@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.58.2 (2027-01-01)
 
 - Shift-click on an item in EverlookDB Crafting's guide searches it at the auction house when it is open: the Buy page comes up with the name in its search box. For addon authors: EverlookDBAuctionsAPI version 8 adds `search(text, exact)`.
 
