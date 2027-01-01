@@ -1,5 +1,14 @@
 # EverlookDB Auctions
 
+## v0.59.4 (2027-01-01)
+
+- Shopping lists shows the newest list first: the left column is sorted by when each list was last made or changed. Lists from before that was recorded come last, in their old order.
+- Every list in the left column has a second line with who changed it, when and from where, for example "Brannoc · today 08:08 · Crafting" or "Brannoc · 5 min ago · by hand". Lists made or changed in the last 30 minutes, or since you logged in, have a gold "new" tag.
+- Skill-up lists from EverlookDB Crafting are named after the plan and the character: "Tailoring 150–230 · Brannoc" instead of "Tailoring skill-up". Sending the same plan again updates that list. Another character or another range gets its own list.
+- The header of a list says who made it, when and from which addon and page: "Made by Brannoc · 01 Jan 08:06 · EverlookDB Crafting (Skill-up planner)". "Changed 08:08" follows only when the list was changed later. A list from before this was recorded says "Made: not recorded (older list)".
+- When another addon adds or updates a list while Shopping lists is open, that list is picked and its row flashes once.
+- For addon authors: `addShoppingList` returns the name the list was saved under as a third value.
+
 ## v0.59.3 (2027-01-01)
 
 - Guns and crossbows are in slot "ranged", like bows, and no longer in slot "wand". `slot is wand` finds only wands and `slot is ranged` finds bows, guns and crossbows, the same as on everlookdb.com. The game files all three under one slot; the search now tells them apart by weapon type.

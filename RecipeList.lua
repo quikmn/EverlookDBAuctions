@@ -23,7 +23,7 @@ ns.recipeList = R
 --   l.plan               that plan in total: { total (copper), n (materials), at, source, openCmd ("/ecraft guide":
 --                        the slash command that opens the plan again) }
 --   l.check              the last Check prices: { at, how = "live" or "scan", dataAt, now = { [query] = copper each } }
--- Lists saved before this have none of it: they say "Made before this was recorded".
+-- Lists saved before this have none of it: they say "Made: not recorded (older list)".
 local O = {}
 ns.listOrigin = O
 O.ADDON = "EverlookDB Auctions"
@@ -120,23 +120,71 @@ function O.from(source)
   return source
 end
 
+-- the source in the header: "EverlookDB Crafting (Skill-up planner)" for "EverlookDB Crafting · Skill-up planner"
+function O.fromLong(source)
+  local s = O.from(source)
+  if type(s) ~= "string" then return s end
+  local addon, page = s:match("^(.-) \194\183 (.+)$")
+  return addon and (addon .. " (" .. page .. ")") or s
+end
+
+-- the source in a few letters, for the left list: "Crafting", "by hand", "imported", "Auctions"
+function O.fromShort(source)
+  local s = O.from(source)
+  if type(s) ~= "string" then return nil end
+  s = s:match("^(.-) \194\183 ") or s
+  return (s:gsub("^EverlookDB ", ""))
+end
+
+-- when, near now: "just now", "5 min ago", "today 08:08", "yesterday 21:40", "30 Dec" (with the year when it isn't
+-- this year). now: the time to count from (server time by default).
+function O.ago(at, now)
+  at = tonumber(at)
+  if not at then return nil end
+  now = tonumber(now) or O.now()
+  local d = now - at
+  if d >= 0 and d < 60 then return "just now" end
+  if d >= 0 and d < 3600 then return ("%d min ago"):format(math.floor(d / 60)) end
+  local day = date("%Y%m%d", at)
+  if day == date("%Y%m%d", now) then return "today " .. date("%H:%M", at) end
+  if day == date("%Y%m%d", now - 86400) then return "yesterday " .. date("%H:%M", at) end
+  return date(date("%Y", at) == date("%Y", now) and "%d %b" or "%d %b %Y", at)
+end
+
+-- when the list was last made or changed (unix seconds), or nil for a list from before this was recorded
+function O.touched(l)
+  if type(l) ~= "table" then return nil end
+  return tonumber(l.updatedAt) or tonumber(l.at) or tonumber(l.createdAt)
+end
+
 -- The lines Shopping lists shows for l, in the list view and in the left list's tooltip:
---   made:    "Made by Why · 01 Jan 04:58 · EverlookDB Crafting · Merchant's Favor" (or "Made before this was recorded")
+--   made:    "Made by Why · 01 Jan 04:58 · EverlookDB Crafting (Merchant's Favor)"
+--            (or "Made: not recorded (older list)")
 --   why:     the reason, or nil
---   changed: "Last changed by Why · 01 Jan 05:10 · by hand", or nil
+--   changed: "Changed 05:10" (the same day, by the same character from the same place), "Changed 02 Jan 05:10 by Alt",
+--            or nil when it wasn't changed after it was made. A list made again counts as changed.
 function O.lines(l)
   if type(l) ~= "table" then return nil end
   local dot = " \194\183 "
-  local made
-  if l.at or l.by then
-    made = "Made by " .. O.who(l.by) .. dot .. O.when(l.at) .. (l.source and (dot .. O.from(l.source)) or "")
+  local made, at = nil, tonumber(l.at or l.createdAt)
+  if at or l.by then
+    made = "Made by " .. O.who(l.by) .. dot .. O.when(at) .. (l.source and (dot .. O.fromLong(l.source)) or "")
   else
-    made = "Made before this was recorded"
+    made = "Made: not recorded (older list)"
   end
   local changed
-  if l.updatedAt then
-    changed = "Last changed by " .. O.who(l.updatedBy) .. dot .. O.when(l.updatedAt)
-      .. (l.updatedSource and (dot .. O.from(l.updatedSource)) or "")
+  local up = tonumber(l.updatedAt)
+  if up and (not at or O.when(up) ~= O.when(at)) then
+    if not at and not l.by then
+      -- nothing else to compare with: say it all
+      changed = "Changed by " .. O.who(l.updatedBy) .. dot .. O.when(up)
+        .. (l.updatedSource and (dot .. O.fromLong(l.updatedSource)) or "")
+    else
+      local sameDay = at and date("%Y%m%d", up) == date("%Y%m%d", at)
+      changed = "Changed " .. (sameDay and date("%H:%M", up) or O.when(up))
+      if l.updatedBy and l.updatedBy ~= l.by then changed = changed .. " by " .. O.who(l.updatedBy) end
+      if l.updatedSource and l.updatedSource ~= l.source then changed = changed .. dot .. O.fromLong(l.updatedSource) end
+    end
   end
   return made, l.why, changed
 end

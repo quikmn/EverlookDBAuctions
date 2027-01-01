@@ -6807,11 +6807,11 @@ def profit_api():
             failures.append("profit api: " + what)
 
     check(api.version == 9, "version 9")
-    ok_add, new = api.addShoppingList("Linen Bags", lua.eval("{ { 2589, 24 }, { 2320, 12 } }"))
+    ok_add, new, _ = api.addShoppingList("Linen Bags", lua.eval("{ { 2589, 24 }, { 2320, 12 } }"))
     check(ok_add is True and new is True and len(DB.lists) == 1 and DB.lists[1].want['name is "Linen Cloth"'] == 24,
           "addShoppingList saves a list")
     check(refreshed, "the Shopping tab is told")
-    ok2, new2 = api.addShoppingList("Linen Bags", lua.eval("{ { 2589, 2 } }"))
+    ok2, new2, _ = api.addShoppingList("Linen Bags", lua.eval("{ { 2589, 2 } }"))
     check(ok2 is True and new2 is False and len(DB.lists) == 1, "again with the same name: replaced")
     bad, why = api.addShoppingList("Mystery", lua.eval("{ { 31337, 1 } }"))
     check(bad is False and why == "loading", f"unknown item name: false, loading ({why})")
@@ -13674,7 +13674,7 @@ def list_origin():
     db = ns.db()
     db.lists = lua.table()
     # --- the API: source from the calling addon, the reason, who and when
-    ok, new = api.addShoppingList("Favor: Expert Fabrics", lua.eval("{ { 2589, 20 } }"),
+    ok, new, _ = api.addShoppingList("Favor: Expert Fabrics", lua.eval("{ { 2589, 20 } }"),
                                   "Merchant's Favor: Expert Fabrics crate for Why, 01 Jan")
     l = db.lists[1]
     check(ok is True and new is True, "saved")
@@ -13697,14 +13697,18 @@ def list_origin():
     check(l.updatedBy == "Alt-Forever" and l.updatedAt == 1798765680, f"changed by and when: {l.updatedBy} {l.updatedAt}")
     check(l.why == "Merchant's Favor: Expert Fabrics crate for Why, 01 Jan", "no new reason: the old one stays")
     _, _, changed = O.lines(l)
-    check(changed is not None and changed.startswith("Last changed by Alt \u00b7 "), f"the change line: {changed}")
+    check(changed is not None and changed.startswith("Changed ") and changed.endswith(" by Alt"), f"the change line: {changed}")
     # a character on another realm is named with its realm
     check(O.who("Why-Forever") == "Why" and O.who("Bob-Other") == "Bob-Other", "own realm: just the name")
 
     # --- lists from before 0.59
     old = lua.eval('{ name = "Herbs", queries = { "x" } }')
     made, why, changed = O.lines(old)
-    check(made == "Made before this was recorded" and why is None and changed is None, f"an old list: {made}")
+    check(made == "Made: not recorded (older list)" and why is None and changed is None, f"an old list: {made}")
+    old.updatedAt, old.updatedBy, old.updatedSource = 1798765080, "Alt-Forever", "EverlookDB Crafting \u00b7 Skill-up planner"
+    _, _, changed = O.lines(old)
+    check(changed.startswith("Changed by Alt \u00b7 ") and changed.endswith(" \u00b7 EverlookDB Crafting (Skill-up planner)"),
+          f"an old list changed since: all of it said ({changed})")
 
     # --- New, a search added by hand, Import
     lua.execute('function UnitFullName() return "Why", "Forever" end')
@@ -13801,6 +13805,29 @@ def list_origin():
     check(cs.plan.total == 100 and cs.plan.openCmd == "/ecraft plan" and cs.planned['name is "Linen Cloth"'].each == 25
           and cs.planned['name is "Linen Cloth"'].at == 1798760000, "Crafting's shape: plan and planned kept")
     check(cs.source == "EverlookDB Crafting \u00b7 Skill-up guide", f"the plan's source is the list's: {cs.source}")
+
+    # --- "<Profession> skill-up" with a range: one list per character and range, the same plan sent again updates it
+    plan = '{ total = 100, at = 1798760000, source = "EverlookDB Crafting \\194\\183 Skill-up planner", openCmd = "/ecraft plan", reason = "Tailoring 150 to 230" }'
+    n0 = len(db.lists)
+    ok, new, saved = api.addShoppingList("Tailoring skill-up", lua.eval("{ { 2589, 4 } }"), lua.eval(plan))
+    check(ok is True and new is True and saved == "Tailoring 150\u2013230 \u00b7 Why", f"the name it was saved under: {saved}")
+    ok, new, saved = api.addShoppingList("Tailoring skill-up", lua.eval("{ { 2589, 6 } }"), lua.eval(plan))
+    check(new is False and len(db.lists) == n0 + 1, "the same plan again: that list updated")
+    ok, new, saved = api.addShoppingList("Tailoring skill-up", lua.eval("{ { 2589, 6 } }"), lua.eval(plan.replace("150 to 230", "230 to 300")))
+    check(new is True and saved == "Tailoring 230\u2013300 \u00b7 Why", f"another range: another list ({saved})")
+    ok, new, saved = api.addShoppingList("Enchanting skill-up", lua.eval("{ { 2589, 1 } }"),
+                                         "Enchanting skill-up 1 to 150 on Why: materials to buy")
+    check(saved == "Enchanting 1\u2013150 \u00b7 Why", f"the range from the reason (the guide): {saved}")
+    check(api._listName("Favor: Expert Ingots", lua.eval('{ why = "1 to 2" }')) == "Favor: Expert Ingots", "other names kept")
+
+    # --- when, near now
+    now = 1798765080
+    check(O.ago(now - 20, now) == "just now" and O.ago(now - 300, now) == "5 min ago", "minutes ago")
+    tday = O.ago(now - 7200, now)
+    check(tday.startswith("today ") or tday.startswith("yesterday "), f"hours ago: {tday}")
+    check(O.ago(now - 86400 * 5, now) == "27 Dec 2026", f"days ago: a date, with the year when it isn't this year ({O.ago(now - 86400 * 5, now)})")
+    check(O.fromShort("EverlookDB Crafting \u00b7 Skill-up planner") == "Crafting" and O.fromShort("You") == "by hand",
+          "the source in a few letters")
 
     # --- Buy this list: the Buy button over the plan turns orange and says how far
     lua.execute("function AuctionHouseFrame:IsShown() return true end")

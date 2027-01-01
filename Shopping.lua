@@ -22,6 +22,11 @@ local C_GOOD, C_MUTE = UI.hex(T.good), UI.hex(T.mute)
 
 local SH = {}
 local ROW = 24
+local LIST_ROW = 36        -- a list in the left column: its name, and who made or changed it when, from where
+local NEW_FOR = 30 * 60    -- a list made or changed this long ago (or since login) is marked new
+local FLASH_FOR = 0.9      -- seconds a row flashes when another addon adds or updates its list
+-- when this session started (server time): lists made or changed since then are new
+local SESSION = (GetServerTime and GetServerTime()) or (time and time()) or 0
 
 -- Text with any | doubled, so a list name or search shows as typed (a lone | starts a WoW escape code).
 local function plain(text) return (tostring(text or ""):gsub("|", "||")) end
@@ -89,17 +94,67 @@ local function runOne(q)
   if ns.query then ns.query(q) end
 end
 
+-- The left column shows the lists newest first: by when they were last made or changed; lists from before that was
+-- recorded at the bottom, in their saved order. SH.at[l] is each list's place in db.lists (db.listSel counts there).
+local function sorted(all)
+  local O = ns.listOrigin
+  local out, at, when = {}, {}, {}
+  for i, l in ipairs(all) do
+    out[i], at[l] = l, i
+    when[l] = O and O.touched(l) or nil
+  end
+  table.sort(out, function(a, b)
+    local ta, tb = when[a], when[b]
+    if ta and tb and ta ~= tb then return ta > tb end
+    if (ta ~= nil) ~= (tb ~= nil) then return ta ~= nil end
+    return at[a] < at[b]
+  end)
+  SH.at = at
+  return out
+end
+
+-- made or changed in the last 30 minutes, or since login
+local function isNew(l)
+  local O = ns.listOrigin
+  local t = O and O.touched(l)
+  return t ~= nil and (t >= SESSION or O.now() - t < NEW_FOR)
+end
+SH.isNew = isNew   -- for the tests
+
+-- the second line of a list's row: "Why · today 08:08 · Crafting" (the last change, else when it was made)
+function SH.subLine(l)
+  local O = ns.listOrigin
+  if not O then return "" end
+  local up = tonumber(l.updatedAt)
+  local at = up or tonumber(l.at or l.createdAt)
+  if not at then return "older list, not dated" end
+  local by = up and l.updatedBy or l.by
+  local src = O.fromShort(up and l.updatedSource or l.source)
+  local dot = " \194\183 "
+  return (by and (O.who(by) .. dot) or "") .. O.ago(at) .. (src and (dot .. src) or "")
+end
+
 local function buildListRow(L)
-  local b = UI.row(L, ROW)
-  b.name = UI.text(b, "body")
-  b.name:SetPoint("LEFT", 10, 0)
-  b.name:SetPoint("RIGHT", -40, 0)
+  local b = UI.row(L, LIST_ROW)
   b.count = UI.text(b, "mute")
   b.count:SetPoint("RIGHT", -8, 0)
   b.count:SetJustifyH("RIGHT")
+  b.new = UI.badge(b, 30, 14)
+  b.new:SetPoint("TOPRIGHT", -34, -4)
+  b.name = UI.text(b, "body")
+  b.name:SetPoint("TOPLEFT", 10, -5)
+  b.name:SetPoint("RIGHT", -40, 0)
+  b.sub = UI.text(b, "mute")
+  b.sub:SetPoint("TOPLEFT", 10, -20)
+  b.sub:SetPoint("RIGHT", -40, 0)
+  -- the flash when another addon adds or updates this list (SH.flash)
+  b.flash = b:CreateTexture(nil, "ARTWORK", nil, 1)
+  b.flash:SetAllPoints()
+  b.flash:SetColorTexture(T.accent[1], T.accent[2], T.accent[3], 1)
+  b.flash:SetAlpha(0)
   b:SetScript("OnClick", function(self)
-    if not self.index then return end
-    ns.db().listSel = self.index
+    if not self.real then return end
+    ns.db().listSel = self.real
     SH.deleteArmed = nil
     SH.fresh = nil   -- picking a list keeps the one just made
     if ns.consumables then ns.consumables.close() end
@@ -124,11 +179,35 @@ local function buildListRow(L)
   return b
 end
 
-local function fillListRow(b, l, i)
+local function fillListRow(b, l)
   local _, sel = picked()
+  b.real = SH.at and SH.at[l]
+  local new = isNew(l)
+  b.new:SetShown(new)
+  if new then b.new:EdbSet("new", T.accent) end
+  b.name:SetPoint("RIGHT", new and b.new or b, new and "LEFT" or "RIGHT", new and -4 or -40, 0)
   b.name:SetText(plain(l.name))
+  b.sub:SetText(plain(SH.subLine(l)))
   b.count:SetText(num(#l.queries))
-  b:EdbSelect(i == sel)
+  b.flash:SetAlpha(0)
+  b:EdbSelect(b.real ~= nil and b.real == sel)
+end
+
+-- One flash over the row of list l, fading out (the only per-frame work, and only for FLASH_FOR seconds).
+function SH.flash(l)
+  local f = SH.frame
+  if not (f and f:IsShown()) then return end
+  SH.flashing, SH.flashT = l, 0
+  local drv = SH.flasher or CreateFrame("Frame", nil, f)
+  SH.flasher = drv
+  drv:SetScript("OnUpdate", function(self, dt)
+    SH.flashT = SH.flashT + (dt or 0)
+    local a = SH.flashT >= FLASH_FOR and 0 or 0.28 * (1 - SH.flashT / FLASH_FOR)
+    for _, row in ipairs(f.lists.rows or {}) do
+      row.flash:SetAlpha(row:IsShown() and row.item == SH.flashing and a or 0)
+    end
+    if a == 0 then self:SetScript("OnUpdate", nil); SH.flashing = nil end
+  end)
 end
 
 local function buildQueryRow(L)
@@ -339,7 +418,7 @@ function render()
   if not f or not f:IsShown() then return end
   local all = lists()
   f.lists.empty:SetText("No lists yet. Press New list on the right.")
-  f.lists:SetItems(all)
+  f.lists:SetItems(sorted(all))
   local l = picked()
   for _, w in ipairs(f.needList) do w:SetShown(l ~= nil) end
   f.none:SetShown(l == nil)
@@ -564,7 +643,7 @@ local function makeFrame()
   local left = UI.panel(CreateFrame("Frame", nil, f), UI.tint(T.surface, PLACE, UI.WASH_INNER), UI.tint(T.edge, PLACE, UI.WASH_EDGE))
   left:SetPoint("TOPLEFT", 8, -8)
   left:SetPoint("BOTTOMLEFT", 8, 30)
-  left:SetWidth(256)
+  left:SetWidth(272)
   local title = UI.text(left, "title")
   title:SetPoint("TOPLEFT", 10, -10)
   title:SetText("Shopping lists")
@@ -593,7 +672,7 @@ local function makeFrame()
   local sep = UI.line(left, true)
   sep:SetPoint("TOPLEFT", 1, -64)
   sep:SetPoint("TOPRIGHT", -1, -64)
-  f.lists = UI.list(left, ROW, buildListRow, fillListRow)
+  f.lists = UI.list(left, LIST_ROW, buildListRow, fillListRow)
   f.lists:SetPoint("TOPLEFT", 1, -65)
   f.lists:SetPoint("BOTTOMRIGHT", -3, 4)
 
@@ -646,7 +725,7 @@ local function makeFrame()
   local nl = needs(UI.label(R, "LIST NAME"))
   nl:SetPoint("TOPLEFT", 12, -10)
   f.nameLabel = nl
-  f.name = needs(UI.input(R, 170, 24, { max = 60 }))
+  f.name = needs(UI.input(R, 210, 24, { max = 60 }))
   f.name:SetPoint("TOPLEFT", 12, -24)
   -- the name is kept when you press Enter or click elsewhere (New list puts you straight in here, and the next
   -- thing you do is type a search below); Escape puts the old name back
@@ -1039,6 +1118,33 @@ ns.shopping = SH
 
 -- A list made elsewhere (the profession window's Shopping list) shows at once if the tab is open.
 function ns.shoppingRefresh() render() end
+
+-- Another addon added or updated list l (index: its place in db.lists; API.lua): with the window open it is picked,
+-- scrolled into view and its row flashes once, so it's clear which list that was. A list being named (New) stays.
+function ns.shoppingAdded(l, index)
+  local f = SH.frame
+  if not (f and f:IsShown()) or SH.fresh then render(); return end
+  local all = lists()
+  if not (index and all[index] == l) then
+    index = nil
+    for i, x in ipairs(all) do if x == l then index = i end end
+  end
+  if not index then render(); return end
+  ns.db().listSel = index
+  SH.deleteArmed = nil
+  if ns.consumables then ns.consumables.close() end
+  render()
+  -- its row in view (newest first, so normally the top)
+  local L = f.lists
+  for pos, x in ipairs(L.items or {}) do
+    if x == l then
+      local n = L.count or 0
+      if pos <= L.offset or pos > L.offset + n then L.offset = math.max(0, pos - 1); L:Refresh() end
+      break
+    end
+  end
+  SH.flash(l)
+end
 
 local prevSlash, prevHelp = ns.slash, ns.help
 function ns.slash(msg)

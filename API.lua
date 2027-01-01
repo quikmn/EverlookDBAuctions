@@ -42,6 +42,11 @@
 --                                         for 8 materials, priced 01 Jan 04:58" with an Open plan button that runs
 --                                         openCmd, Check prices compares the plan with the auction house now, and
 --                                         Buy this list keeps count of what was spent against the plan.
+--                                         A third value comes back: the name the list was saved under.
+--                                         "<Profession> skill-up" with a range in info.plan.reason or info.why
+--                                         ("Tailoring 150 to 230") is saved as "Tailoring 150–230 · <character>":
+--                                         every character and range gets its own list, the same one sent again
+--                                         updates it.
 --                                         The third argument may also be the plan itself: { total, at, source,
 --                                         openCmd } (then its source is the list's source).
 --   api.search(text[, exact])             (version 8) searches text at the open auction house: the window goes to its
@@ -144,6 +149,22 @@ local function callerTitle()
 end
 api._callerTitle = callerTitle   -- for the tests
 
+-- The name a list from another addon is saved under. "<Profession> skill-up" (EverlookDB Crafting's guide and planner)
+-- with a range in its plan or reason becomes "Tailoring 150–230 · Why": each character and range its own list, and the
+-- same plan sent again updates that list. Other names are kept as sent.
+local function listName(name, info)
+  if type(name) ~= "string" then return name end
+  local prof = name:match("^%s*(.-) [Ss]kill%-up%s*$")
+  if not prof or prof == "" then return name end
+  local p = type(info.plan) == "table" and info.plan or {}
+  local a, b = tostring(p.reason or ""):match("(%d+) to (%d+)")
+  if not a then a, b = tostring(info.why or ""):match("(%d+) to (%d+)") end
+  local O = ns.listOrigin
+  if not a or not O then return name end
+  return ("%s %d\226\128\147%d \194\183 %s"):format(prof, tonumber(a), tonumber(b), O.who(O.me()))
+end
+api._listName = listName   -- for the tests
+
 function api.addShoppingList(name, items, info)
   local d = ns.db and ns.db()
   if type(d) ~= "table" or not ns.recipeList then return false, "not ready" end
@@ -154,14 +175,17 @@ function api.addShoppingList(name, items, info)
     info = { why = info.why or info.reason, source = info.source, plan = info }
   end
   info = { why = info.why, source = info.source or callerTitle() or "Another addon", plan = info.plan }
-  local l, why = ns.recipeList.saveCounts(d.lists, name, items, function(id)
+  name = listName(name, info)
+  local l, why, index = ns.recipeList.saveCounts(d.lists, name, items, function(id)
     local okName, n = pcall(C_Item.GetItemNameByID, id)
     if not (okName and n) and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
     return okName and n or nil
   end, info)
   if not l then return false, why end
-  if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
-  return true, why and true or false
+  -- Shopping lists picks it and flashes its row when the window is open, else just refreshes
+  if ns.shoppingAdded then pcall(ns.shoppingAdded, l, index)
+  elseif ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
+  return true, why and true or false, l.name
 end
 
 -- version 8: a search at the open auction house, as the player would type it (AHQuery.lua's showInBlizzard runs it)
