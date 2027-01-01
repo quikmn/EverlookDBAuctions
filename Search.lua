@@ -62,6 +62,16 @@ local EQUIP = {
   INVTYPE_WEAPONOFFHAND = "offhand", INVTYPE_HOLDABLE = "holdable", INVTYPE_AMMO = "ammo", INVTYPE_THROWN = "thrown",
   INVTYPE_RANGEDRIGHT = "wand", INVTYPE_QUIVER = "quiver", INVTYPE_RELIC = "relic",
 }
+-- The slot column's value, as on the site: the game files guns, crossbows and wands under one slot (ranged right); only
+-- a wand (weapon subclass 19) is a wand, guns and crossbows are ranged weapons like bows.
+local function slotOf(id, equip)
+  local s = EQUIP[equip or ""] or "none"
+  if s == "wand" then
+    local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(id)
+    if classID == 2 and subclassID and subclassID ~= 19 then return "ranged" end
+  end
+  return s
+end
 local function index(list)
   local t = {}
   for i, v in ipairs(list) do t[v] = i end
@@ -1477,7 +1487,7 @@ local function datasetRow(scanned, key, line)
     key = key, id = id, suffix = suffix, icon = c[8],
     name = (suffix ~= 0 and f13 and f13 ~= "") and f13 or c[1],
     quality = QUALITY[(c[2] or 1) + 1], ilvl = c[3], reqlevel = c[4], category = c[5], type = c[6],
-    slot = EQUIP[c[7] or ""] or "none", stack = c[10], sell = c[9],
+    slot = slotOf(id, c[7]), stack = c[10], sell = c[9],
     price = tonumber(f1), p10 = tonumber(f2), median = tonumber(f3), qty = tonumber(f4), auctions = tonumber(f5),
     quest = V.isQuest(id, c[5]),
     source = sourceText(d[1]), profession = ns.PROFESSIONS and ns.PROFESSIONS[d[2] or 0] or "",
@@ -1752,7 +1762,7 @@ function ns.queryItemRow(id)
   local d = ns.ITEMDATA and ns.ITEMDATA[id] or EMPTY_DATA
   local it = ns.itemFor and ns.itemFor(id)
   return { key = id .. ":0", id = id, suffix = 0, icon = c[8], name = c[1], quality = QUALITY[(c[2] or 1) + 1],
-    ilvl = c[3], reqlevel = c[4], category = c[5], type = c[6], slot = EQUIP[c[7] or ""] or "none", stack = c[10],
+    ilvl = c[3], reqlevel = c[4], category = c[5], type = c[6], slot = slotOf(id, c[7]), stack = c[10],
     sell = c[9], price = it and it[1] or nil, qty = it and it[2] or nil, auctions = it and it[3] or nil,
     quest = V.isQuest(id, c[5]), source = sourceText(d[1]), profession = ns.PROFESSIONS and ns.PROFESSIONS[d[2] or 0] or "",
     skill = d[3] or 0, slots = d[4] or 0, droprate = d[5] or 0, enchant = "" }

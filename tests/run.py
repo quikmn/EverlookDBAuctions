@@ -391,8 +391,9 @@ function strsplit(sep, s)
   end
   return unpack(out)
 end
-MOCK_CLASS = { [5000] = 12, [2589] = 7, [2592] = 7, [1000] = 15, [3000] = 2, [4000] = 7 }
-C_Item.GetItemInfoInstant = function(id) return id, "", "", "", 1, MOCK_CLASS[id] end
+MOCK_CLASS = { [5000] = 12, [2589] = 7, [2592] = 7, [1000] = 15, [3000] = 2, [4000] = 7, [7001] = 2, [7002] = 2, [7003] = 2, [7004] = 2 }
+MOCK_SUB = { [3000] = 7, [7001] = 19, [7002] = 19, [7003] = 19, [7004] = 3 }
+C_Item.GetItemInfoInstant = function(id) return id, "", "", "", 1, MOCK_CLASS[id], MOCK_SUB[id] end
 C_Item.GetItemInfo = function(id) return nil end   -- nothing else is loaded
 MOCK_LOADS = 0
 C_Item.RequestLoadItemDataByID = function() MOCK_LOADS = MOCK_LOADS + 1 end
@@ -551,6 +552,19 @@ def below_vendor():
     check(got == ["Lesser Magic Wand", "Old Sword"], f"has enchant: {got}")
     got, _, _ = names('not has enchant and slot is wand | sort by name')
     check(got == ["Greater Magic Wand", "Sort Wand"], f"not has enchant: {got}")
+    lua.eval("""function(ns)
+      local db, copy = ns.db(), {}
+      db.itemInfo[7004] = { "Old Gun", 2, 30, 25, "Weapon", "Guns", "INVTYPE_RANGEDRIGHT", 1, 300, 1 }
+      for k, v in pairs(db.scans[1]) do copy[k] = v end
+      copy.rows = {}
+      for k, v in pairs(db.scans[1].rows) do copy.rows[k] = v end
+      copy.rows["7004:0"] = "5000,5000,5000,1,1"
+      db.scans[1] = copy
+    end""")(ns)
+    got, _, _ = names('slot is wand | sort by name')
+    check(got == ["Greater Magic Wand", "Lesser Magic Wand", "Sort Wand"], f"slot is wand: wands, not the gun: {got}")
+    got, _, _ = names('slot is ranged')
+    check(got == ["Old Gun"], f"slot is ranged: guns and crossbows, as on the site: {got}")
     got, _, _ = names('enchant is fire')
     check(got == [], f"is compares whole names: {got}")
     rows, *_ = ns.queryRun('enchant is crusader and slot is onehand')
