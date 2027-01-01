@@ -166,7 +166,8 @@ function Q.toList(lists, rows, nameOf)
   end
   if #items == 0 then return nil, "nothing" end
   if not ns.recipeList then return nil, "nothing" end
-  local l, why, i = ns.recipeList.saveCounts(lists, LIST_NAME, items, nameOf)
+  local l, why, i = ns.recipeList.saveCounts(lists, LIST_NAME, items, nameOf,
+    { source = "EverlookDB Auctions \194\183 Quest items", why = "Items your quests still need" })
   if not l then return nil, why end
   return l, i
 end

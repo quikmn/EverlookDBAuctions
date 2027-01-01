@@ -254,14 +254,17 @@ function F.queryOf(f) return ('name is "%s"'):format((tostring(f.name or ""):gsu
 
 -- Saves list l among the shopping lists in place of the one with its name. What the old one bought stays when both
 -- are from the same scan (so Buy all doesn't buy the same auction twice). Returns l and its index.
-function F.save(lists, l)
+function F.save(lists, l, info)
+  local O = ns.listOrigin
   for i, x in ipairs(lists) do
     if x.name == l.name then
       if x.scanAt ~= nil and x.scanAt == l.scanAt and type(x.got) == "table" then l.got = x.got end
+      if O then O.replaced(x, l, info) end
       lists[i] = l
       return l, i
     end
   end
+  if O then O.made(l, info) end
   lists[#lists + 1] = l
   return l, #lists
 end
@@ -606,7 +609,8 @@ local function saveList(list)
   l.scanAt = F.scanAt
   if #l.queries == 0 then return nil end
   d.lists = d.lists or {}
-  local _, i = F.save(d.lists, l)
+  local _, i = F.save(d.lists, l, { source = "EverlookDB Auctions \194\183 Deals",
+    why = "Gear to disenchant: its shards sell for more than it costs" })
   d.listSel = i
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
   return l

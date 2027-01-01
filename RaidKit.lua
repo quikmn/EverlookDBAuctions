@@ -1362,7 +1362,8 @@ function RK.buy()
   local plan, i = RK.current()
   local raid = RK.raid(i.raid)
   d.lists = d.lists or {}
-  local l, why, idx = ns.recipeList.saveCounts(d.lists, "Raid kit: " .. (raid and raid.name or "raid"), RK.buyItems(plan, RK.ticked()), nameOf)
+  local l, why, idx = ns.recipeList.saveCounts(d.lists, "Raid kit: " .. (raid and raid.name or "raid"), RK.buyItems(plan, RK.ticked()), nameOf,
+    { source = "EverlookDB Auctions \194\183 Raid kit", why = "Consumables for a raid night in " .. (raid and raid.name or "a raid") .. ", the ones not ticked as had" })
   if not l then
     if V.note then V.note:SetText(why == "loading" and "Item names are still loading. Try again in a moment." or "Nothing to buy: everything is ticked.") end
     return false

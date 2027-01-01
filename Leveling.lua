@@ -587,7 +587,8 @@ function LV.buy()
   local i = LV.inputs()
   d.lists = d.lists or {}
   local name = ("Cheap consumables: %s %d"):format(plainClass(i.class), i.level)
-  local l, why, idx = ns.recipeList.saveCounts(d.lists, name, LV.buyItems(V.lines), nameOf)
+  local l, why, idx = ns.recipeList.saveCounts(d.lists, name, LV.buyItems(V.lines), nameOf, { source = "EverlookDB Auctions \194\183 Cheap consumables",
+    why = ("Cheap consumables for a level %d %s"):format(i.level or 0, plainClass(i.class)) })
   if not l then
     if V.note then V.note:SetText(why == "loading" and "Item names are still loading. Try again in a moment." or "Nothing to buy.") end
     return false

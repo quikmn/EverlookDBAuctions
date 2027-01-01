@@ -10,6 +10,9 @@
 --   couldn't use. Buy this list walks through a list's items one at a time (BuyList.lua).
 -- db.lists = { { name = "...", queries = { "...", ... }, want = { [query] = how many to buy } }, ... },
 -- db.listSel = index of the picked list. want is there for lists made from a recipe (Crafting.lua, RecipeList.lua).
+-- Every list says who made it, when, from where and why (by, at, source, why: RecipeList.lua's ns.listOrigin), under
+-- its name and in the left list's tooltip. A list made with a plan (another addon's estimate) shows the plan, and
+-- Check prices compares it with the auction house now (BuyList.lua's W.checkPrices and W.compare).
 -- Searching never buys anything: buy from the results as usual.
 
 local _, ns = ...
@@ -47,9 +50,10 @@ local function uniqueName(name)
   return name .. " (" .. n .. ")"
 end
 
-local function newList(name, queries)
+local function newList(name, queries, info)
   local all = lists()
   local l = { name = uniqueName(name or "Shopping list"), queries = queries or {} }
+  if ns.listOrigin then ns.listOrigin.made(l, info or { source = "You", why = "Made with New in Shopping lists" }) end
   all[#all + 1] = l
   ns.db().listSel = #all
   return l
@@ -65,7 +69,7 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- The tab
 
-local render
+local render, renderCheck
 
 local function setStatus(text, color)
   if not SH.frame then return end
@@ -102,7 +106,21 @@ local function buildListRow(L)
     render()
   end)
   b:SetScript("OnDoubleClick", function(self) runList(self.item) end)
-  UI.tip(b, function() return b.item and plain(b.item.name) end, "Click to open. Double-click to run it.")
+  UI.tip(b, function() return b.item and plain(b.item.name) end, function()
+    local lines = {}
+    local O, l = ns.listOrigin, b.item
+    if O and l then
+      local made, why, changed = O.lines(l)
+      lines[#lines + 1] = plain(made)
+      if why then lines[#lines + 1] = plain(why) end
+      local pl = O.planLine(l, money)
+      if pl then lines[#lines + 1] = pl end
+      if changed then lines[#lines + 1] = plain(changed) end
+      lines[#lines + 1] = ""
+    end
+    lines[#lines + 1] = "Click to open. Double-click to run it."
+    return table.concat(lines, "\n")
+  end)
   return b
 end
 
@@ -138,12 +156,16 @@ local function buildQueryRow(L)
       local q = table.remove(l.queries, at)
       local want = l.want and q and l.want[q]
       if l.want and q then l.want[q] = nil end
+      local added = l.added and q and l.added[q]
+      if added then l.added[q] = nil end
+      if ns.listOrigin then ns.listOrigin.changed(l, { source = "You" }) end
       if SH.editing and SH.editing.query == q then SH.editing = nil end
       -- Undo (the button at the bottom right) puts it back where it was, with its amount
       if q then
         SH.undo = { list = l, fn = function()
           table.insert(l.queries, math.min(at, #l.queries + 1), q)
           if want then l.want = l.want or {}; l.want[q] = want end
+          if added then l.added = l.added or {}; l.added[q] = added end
           return "Put back " .. plain(q) .. "."
         end }
         setStatus("Removed " .. plain(q) .. ". Undo puts it back.", T.dim)
@@ -206,9 +228,110 @@ local function fillQueryRow(b, q)
       GameTooltip:SetText("Run this search")
       GameTooltip:AddLine("Its results show in Advanced search.", 1, 1, 1, true)
     end
+    local added = ns.listOrigin and ns.listOrigin.searchLine(l, q)
+    if added then GameTooltip:AddLine(plain(added), T.dim[1], T.dim[2], T.dim[3], true) end
     GameTooltip:Show()
   end)
   b.run:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+
+-- The Check prices table for the picked list: live progress while it runs, else the last check's result.
+function renderCheck(l)
+  local f = SH.frame
+  local c = f and f.cmp
+  if not c then return end
+  local B = ns.buyList
+  local running = B and B.checking(l)
+  local st = SH.checkStep
+  for _, row in ipairs(c.rows) do for _, t in ipairs(row) do t:SetText("") end end
+  c.total:SetText("")
+  c.notes:SetText("")
+  c.recalc:Hide()
+  local showBar = running and st ~= nil
+  c.barBg:SetShown(showBar)
+  c.bar:SetShown(showBar)
+  c.step:SetShown(showBar)
+  for _, t in ipairs(c.head) do t:SetShown(not running) end
+  if running then
+    c.when:SetText("checking the auction house now...")
+    if st then
+      local w = c.barBg:GetWidth() or 0
+      c.bar:SetWidth(math.max(1, w * (st.i - 1) / math.max(1, st.n)))
+      c.step:SetText(("%d of %d: %s"):format(st.i, st.n, plain(st.name)))
+    end
+    return
+  end
+  local k = l and l.check
+  if type(k) ~= "table" then c.when:SetText(""); return end
+  local O = ns.listOrigin
+  if k.how == "live" then
+    c.when:SetText(("checked %s at the auction house (live auctions)"):format(O and O.when(k.at) or ""))
+  else
+    local age = k.dataAt and ns.ago and ns.ago(k.dataAt) or nil
+    c.when:SetText(k.dataAt and ("the newest scan's lowest prices, from %s (%s)"):format(O and O.when(k.dataAt) or "?", age or "")
+      or "no scan has these items: open the auction house and press Check prices")
+  end
+  local cmp = B.compare(l, ns.listImport and ns.listImport.idOf, B.checkedNow(l))
+  local dash = C_MUTE .. "-|r"
+  for i, r in ipairs(cmp.rows) do
+    local row = c.rows[i]
+    if not row then break end
+    local hot = r.over and UI.hex(T.warn) or ""
+    row[1]:SetText(hot .. plain(r.name) .. (hot ~= "" and "|r" or ""))
+    row[2]:SetText(num(r.need))
+    row[3]:SetText(r.planEach and money(r.planEach) or dash)
+    row[4]:SetText(r.nowEach and money(r.nowEach) or (C_MUTE .. "none up|r"))
+    row[5]:SetText(r.nowCost and money(r.nowCost) or dash)
+    row[6]:SetText(r.pct and (hot .. (r.pct > 0 and "+" or "") .. r.pct .. "%" .. (hot ~= "" and "|r" or "")) or dash)
+  end
+  c.total:ClearAllPoints()
+  c.total:SetPoint("TOPLEFT", 12, -34 - (math.min(#cmp.rows, #c.rows) + 1) * 17 - 8)
+  c.total:SetPoint("RIGHT", c, "RIGHT", -12, 0)
+  local notes = {}
+  if #cmp.rows > #c.rows then notes[#notes + 1] = ("and %d more items (in the totals)"):format(#cmp.rows - #c.rows) end
+  local line = B.totalsLine(cmp)
+  if line then
+    c.total:SetText(line .. (cmp.both < #cmp.rows and ("   " .. C_MUTE .. "(%d of %d items: those with both prices)|r"):format(cmp.both, #cmp.rows) or ""))
+  elseif #cmp.rows == 0 then
+    c.total:SetText("Nothing left to buy on this list.")
+  else
+    local sum = 0
+    for _, r in ipairs(cmp.rows) do sum = sum + (r.nowCost or 0) end
+    c.total:SetText(("Now %s for what is left%s"):format(money(sum), #cmp.noNow > 0 and (" (%d without a price now)"):format(#cmp.noNow) or ""))
+  end
+  for _, o in ipairs(B.overLines(cmp)) do notes[#notes + 1] = UI.hex(T.warn) .. o .. "|r" end
+  for _, r in ipairs(cmp.rows) do
+    if r.listed and r.listed < r.need then
+      notes[#notes + 1] = ("%s: only %s up, %s needed: the rest will cost more or come later"):format(plain(r.name), num(r.listed), num(r.need))
+    end
+  end
+  if #cmp.noPlan > 0 and l.plan then notes[#notes + 1] = ("Not in the plan: %s"):format(plain(table.concat(cmp.noPlan, ", "))) end
+  local anyOver = #B.overLines(cmp) > 0
+  if l.plan and l.plan.openCmd then
+    c.recalc:Show()
+    if anyOver then notes[#notes + 1] = "Prices went up: recalculate the route with these prices in EverlookDB Crafting." end
+  end
+  c.notes:SetText(table.concat(notes, "\n"))
+end
+SH.renderCheck = renderCheck
+
+-- Check prices: the plan against now for the picked list (live at the open auction house, else the newest scan).
+function SH.checkPrices()
+  local l = picked()
+  local B = ns.buyList
+  if not (l and B and B.checkPrices) then return end
+  SH.checkStep = nil
+  SH.frame.cmp:Show()
+  local how, why = B.checkPrices(l, function(i, n, name)
+    SH.checkStep = { i = i, n = n, name = name }
+    render()
+  end, function()
+    SH.checkStep = nil
+    render()
+  end)
+  if not how and why == "busy" then setStatus("Buying or checking is under way: wait for it to finish.", T.dim) end
+  render()
 end
 
 function render()
@@ -220,9 +343,20 @@ function render()
   local l = picked()
   for _, w in ipairs(f.needList) do w:SetShown(l ~= nil) end
   f.none:SetShown(l == nil)
-  if not l then f.undoBtn:Hide(); return end
+  if not l then f.undoBtn:Hide(); f.cmp:Hide(); f.checkBtn:Hide(); return end
   if f.name:HasFocus() and f.name.edbList ~= l then f.name:ClearFocus() end   -- saves the name for its own list
   if not f.name:HasFocus() then f.name:SetText(plain(l.name)) end
+  -- where the list is from, under its name: who made it, when, from where; the reason; the plan; the last change
+  local O = ns.listOrigin
+  if O then
+    local made, why, changed = O.lines(l)
+    f.made:SetText(plain(made))
+    f.changed:SetText(changed and plain(changed) or "")
+    f.why:SetText(why and plain(why) or "")
+    local pl = O.planLine(l, money)
+    f.planLine:SetText(pl or "")
+    f.openPlan:SetShown(pl ~= nil and type(l.plan) == "table" and l.plan.openCmd ~= nil)
+  end
   f.queries.empty:SetText("No searches yet. Type one above and press Add.")
   f.queries:SetItems(l.queries)
   f.del:SetText(SH.deleteArmed and "Sure?" or "Delete")
@@ -231,6 +365,11 @@ function render()
   -- Buy this list is the gold button for a list with amounts to buy; Run list is then a plain one
   local items = ns.buyList and #ns.buyList.entries(l, ns.listImport.idOf) or 0
   f.buyBtn:SetShown(items > 0)
+  f.checkBtn:SetShown(items > 0)
+  f.checkBtn:SetEnabled(not (ns.buyList and ns.buyList.checking()))
+  if f.cmp:IsShown() and (items == 0 or f.cmp.list ~= l) then f.cmp:Hide() end
+  f.cmp.list = l
+  if f.cmp:IsShown() then renderCheck(l) end
   f.runPrimary:SetShown(items == 0)
   f.runBtn:SetShown(items > 0)
   f.reset:SetShown(l.got ~= nil and next(l.got) ~= nil)
@@ -299,6 +438,8 @@ function SH.store(l, q, editing)
           for _, other in ipairs(l.queries) do if other == q then return "same" end end
           l.queries[i] = q
           if l.want and l.want[have] then l.want[q], l.want[have] = l.want[have], nil end
+          if l.added then l.added[have] = nil end
+          if ns.listOrigin then ns.listOrigin.changed(l, { source = "You" }, { q }) end
         end
         return "saved"
       end
@@ -306,6 +447,7 @@ function SH.store(l, q, editing)
   end
   for _, have in ipairs(l.queries) do if have == q then return "same" end end
   l.queries[#l.queries + 1] = q
+  if ns.listOrigin then ns.listOrigin.changed(l, { source = "You" }, { q }) end
   return "added"
 end
 
@@ -532,6 +674,30 @@ local function makeFrame()
     render()
   end)
 
+  -- where the list is from (ns.listOrigin): "Made by Why · 01 Jan 04:58 · EverlookDB Crafting · Merchant's Favor",
+  -- the reason on its own line, then the plan it was made from with Open plan
+  f.made = needs(UI.text(R, "dim"))
+  f.made:SetPoint("TOPLEFT", 12, -54)
+  f.made:SetWordWrap(false)
+  f.changed = needs(UI.text(R, "mute"))
+  f.changed:SetPoint("TOPRIGHT", -12, -54)
+  f.changed:SetJustifyH("RIGHT")
+  f.changed:SetWordWrap(false)
+  f.made:SetPoint("RIGHT", f.changed, "LEFT", -12, 0)
+  f.why = needs(UI.text(R, "body"))
+  f.why:SetPoint("TOPLEFT", 12, -68)
+  f.why:SetPoint("RIGHT", R, "RIGHT", -12, 0)
+  f.why:SetWordWrap(false)
+  f.planLine = needs(UI.text(R, "body"))
+  f.planLine:SetPoint("TOPLEFT", 12, -84)
+  f.openPlan = needs(UI.button(R, "Open plan", 80, 18, "small"))
+  f.openPlan:SetPoint("LEFT", f.planLine, "RIGHT", 106, 0)
+  f.openPlan:SetScript("OnClick", function()
+    if not (ns.listOrigin and ns.listOrigin.openPlan(picked())) then setStatus("The addon that made this plan didn't open it.", T.bad) end
+  end)
+  UI.tip(f.openPlan, "Open the plan", "Opens the plan this list came from, in the addon that made it.")
+  f.openPlan:Hide()
+
   f.del = needs(UI.button(R, "Delete", 64, 24, "small danger"))
   f.del:SetPoint("TOPRIGHT", -12, -24)
   f.del:SetScript("OnClick", function()
@@ -579,23 +745,30 @@ local function makeFrame()
   UI.tip(buy, "Buy this list, item by item", "Asks about each item in turn, shows the cheapest way to get it, and buys it when you press Buy.")
   buy:Hide()
   f.buyBtn = buy
+  -- beside the plan it checks (or alone on that line for a list without a plan)
+  local check = UI.button(R, "Check prices", 90, 18, "small")
+  check:SetPoint("LEFT", f.planLine, "RIGHT", 10, 0)
+  check:SetScript("OnClick", function() SH.checkPrices() end)
+  UI.tip(check, "Check prices", "Prices every item still to buy now and sets it against the plan: at the open auction house from its live auctions, else from the newest scan. Buys nothing.")
+  check:Hide()
+  f.checkBtn = check
 
   local div = needs(UI.line(R, true))
-  div:SetPoint("TOPLEFT", 1, -60)
-  div:SetPoint("TOPRIGHT", -1, -60)
+  div:SetPoint("TOPLEFT", 1, -100)
+  div:SetPoint("TOPRIGHT", -1, -100)
 
   local al = needs(UI.label(R, "ADD A SEARCH"))
   al:SetTextColor(unpack(PLACE))
-  al:SetPoint("TOPLEFT", 12, -70)
+  al:SetPoint("TOPLEFT", 12, -110)
   f.addLabel = al
   f.count = needs(UI.text(R, "mute"))
-  f.count:SetPoint("TOPRIGHT", -12, -70)
+  f.count:SetPoint("TOPRIGHT", -12, -110)
   f.count:SetJustifyH("RIGHT")
   local addBtn = needs(UI.button(R, "Add", 56, 24))
-  addBtn:SetPoint("TOPRIGHT", -12, -84)
+  addBtn:SetPoint("TOPRIGHT", -12, -124)
   f.addBtn = addBtn
   f.add = needs(UI.input(R, 100, 24, { hint = "slot is trinket and price lt 5g sort by price", max = 400 }))
-  f.add:SetPoint("TOPLEFT", 12, -84)
+  f.add:SetPoint("TOPLEFT", 12, -124)
   f.add:SetPoint("RIGHT", addBtn, "LEFT", -6, 0)
   local function add()
     local l = picked()
@@ -624,8 +797,8 @@ local function makeFrame()
   addBtn:SetScript("OnClick", add)
 
   local bd = needs(UI.headerBand(R, 20))
-  bd:SetPoint("TOPLEFT", 1, -118)
-  bd:SetPoint("TOPRIGHT", -1, -118)
+  bd:SetPoint("TOPLEFT", 1, -158)
+  bd:SetPoint("TOPRIGHT", -1, -158)
   local ql = UI.label(bd, UI.hex(PLACE) .. "SEARCHES|r   click one to edit it in the box above")
   ql:SetPoint("LEFT", 12, 0)
   f.reset = UI.button(bd, "Reset bought", 90, 16, "small quiet")
@@ -645,8 +818,79 @@ local function makeFrame()
   f.estimate = UI.text(bd, "dim")
   f.estimate:SetJustifyH("RIGHT")
   f.queries = needs(UI.list(R, ROW, buildQueryRow, fillQueryRow))
-  f.queries:SetPoint("TOPLEFT", 1, -138)
+  f.queries:SetPoint("TOPLEFT", 1, -178)
   f.queries:SetPoint("BOTTOMRIGHT", -3, 4)
+
+
+  -- Check prices: the plan against the auction house now, over the searches (BuyList.lua's W.compare)
+  local cmp = UI.panel(CreateFrame("Frame", nil, R), T.raised, T.edgeHi)
+  cmp:SetPoint("TOPLEFT", 8, -104)
+  cmp:SetPoint("BOTTOMRIGHT", -8, 8)
+  cmp:SetFrameLevel(R:GetFrameLevel() + 15)
+  cmp:EnableMouse(true)
+  cmp:Hide()
+  f.cmp = cmp
+  cmp.title = UI.label(cmp, UI.hex(PLACE) .. "PRICES NOW|r")
+  cmp.title:SetPoint("TOPLEFT", 12, -10)
+  cmp.when = UI.text(cmp, "dim")
+  cmp.when:SetPoint("LEFT", cmp.title, "RIGHT", 10, 0)
+  cmp.back = UI.button(cmp, "Back to the searches", 140, 20, "small")
+  cmp.back:SetPoint("TOPRIGHT", -8, -6)
+  cmp.back:SetScript("OnClick", function() cmp:Hide(); if ns.buyList then ns.buyList.stopCheck() end; render() end)
+  -- the progress of a live check: a bar and "3 of 8: Bolt of Runecloth"
+  cmp.barBg = cmp:CreateTexture(nil, "ARTWORK")
+  cmp.barBg:SetColorTexture(unpack(T.input))
+  cmp.barBg:SetPoint("TOPLEFT", 12, -34)
+  cmp.barBg:SetPoint("TOPRIGHT", -12, -34)
+  cmp.barBg:SetHeight(6)
+  cmp.bar = cmp:CreateTexture(nil, "OVERLAY")
+  cmp.bar:SetColorTexture(PLACE[1], PLACE[2], PLACE[3], 1)
+  cmp.bar:SetPoint("TOPLEFT", cmp.barBg, "TOPLEFT")
+  cmp.bar:SetHeight(6)
+  cmp.step = UI.text(cmp, "dim")
+  cmp.step:SetPoint("TOPLEFT", 12, -46)
+  -- the table: Item | Need | Plan each | Now each | Now for the need | Change (numbers right-aligned)
+  cmp.COLS = { { "Item", 0, "LEFT" }, { "Need", 40, "RIGHT" }, { "Plan each", 76, "RIGHT" }, { "Now each", 76, "RIGHT" },
+    { "Now for the need", 100, "RIGHT" }, { "Change", 52, "RIGHT" } }
+  local function cells(y, font)
+    local row, right = {}, -12
+    for k = #cmp.COLS, 2, -1 do
+      local c = cmp.COLS[k]
+      local t = UI.text(cmp, font)
+      t:SetJustifyH("RIGHT")
+      t:SetPoint("TOPRIGHT", right, y)
+      t:SetWidth(c[2])
+      t:SetWordWrap(false)
+      right = right - c[2] - 6
+      row[k] = t
+    end
+    local t = UI.text(cmp, font)
+    t:SetPoint("TOPLEFT", 12, y)
+    t:SetPoint("RIGHT", row[2], "LEFT", -8, 0)
+    t:SetJustifyH("LEFT")
+    t:SetWordWrap(false)
+    row[1] = t
+    return row
+  end
+  cmp.head = cells(-34, "mute")
+  for k, c in ipairs(cmp.COLS) do cmp.head[k]:SetText(c[1]) end
+  cmp.rows = {}
+  for i = 1, 10 do cmp.rows[i] = cells(-34 - i * 17, "body") end
+  cmp.total = UI.text(cmp, "body")
+  cmp.total:SetPoint("TOPLEFT", 12, -34 - 11 * 17 - 4)   -- moved up under the last row in renderCheck
+  cmp.total:SetPoint("RIGHT", cmp, "RIGHT", -12, 0)
+  cmp.notes = UI.text(cmp, "dim")
+  cmp.notes:SetPoint("TOPLEFT", cmp.total, "BOTTOMLEFT", 0, -6)
+  cmp.notes:SetPoint("RIGHT", cmp, "RIGHT", -12, 0)
+  cmp.notes:SetWordWrap(true)
+  cmp.notes:SetJustifyV("TOP")
+  cmp.recalc = UI.button(cmp, "Recalculate in EverlookDB Crafting", 230, 22)
+  cmp.recalc:SetPoint("BOTTOMLEFT", 10, 10)
+  cmp.recalc:SetScript("OnClick", function()
+    local l = picked()
+    if not (ns.listOrigin and ns.listOrigin.openPlan(l)) then setStatus("The addon that made this plan didn't open it.", T.bad) end
+  end)
+  UI.tip(cmp.recalc, "Open the plan again", "Opens the plan this list came from, to work it out again with today's prices.")
 
   -- import / export text
   local io = UI.panel(CreateFrame("Frame", nil, R), T.raised, T.edgeHi)
@@ -779,11 +1023,12 @@ function ns.closeOthers() end
 -- Save in Advanced search: add a search to the picked list (a new list when there is none).
 function ns.saveToList(q)
   if not ns.db() then return end
-  local l = picked() or newList("Shopping list")
+  local l = picked() or newList("Shopping list", nil, { source = "You", why = "Saved from Advanced search" })
   for _, have in ipairs(l.queries) do
     if have == q then ns.say(("already in %s."):format(plain(l.name))); return end
   end
   l.queries[#l.queries + 1] = q
+  if ns.listOrigin then ns.listOrigin.changed(l, { source = "You" }, { q }) end
   ns.say(("saved to %s (%d searches). Shopping lists has your lists."):format(plain(l.name), #l.queries))
   render()
 end

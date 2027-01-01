@@ -291,7 +291,7 @@ local function after(secs, fn)
 end
 
 -- Notes a purchase in the list (bought so far, and what you had when buying started).
-local function noteBought(l, q, n, have)
+local function noteBought(l, q, n, have, cost)
   l.got = l.got or {}
   local g = l.got[q]
   if not g then
@@ -299,6 +299,7 @@ local function noteBought(l, q, n, have)
     l.got[q] = g
   end
   g.n = g.n + n
+  if cost then g.cost = (g.cost or 0) + cost end   -- what it cost (0.59): Buy this list's "Bought so far"
 end
 
 function ask(i)
@@ -354,6 +355,249 @@ local function itemRows(key)
     end
   end
   return rows
+end
+
+W.commodityRows, W.itemRows = commodityRows, itemRows
+
+---------------------------------------------------------------------------------------------------------------------
+-- The plan against now (a list made with a plan: list.planned, list.plan; RecipeList.lua's ns.listOrigin)
+
+W.OVER_PLAN = 0.30   -- 30% or more over the planned price of one: the row is marked, the Buy button turns orange
+
+-- The planned price of one for a search, or nil.
+function W.planEach(l, q)
+  local p = l and type(l.planned) == "table" and l.planned[q]
+  return type(p) == "table" and tonumber(p.each) or nil
+end
+
+-- How far each is over the plan, in whole percent, when it is W.OVER_PLAN or more; else nil.
+function W.overPlan(l, q, each)
+  local plan = W.planEach(l, q)
+  if not (plan and plan > 0 and each) then return nil end
+  if each < plan * (1 + W.OVER_PLAN) then return nil end
+  return math.floor((each / plan - 1) * 100 + 0.5)
+end
+
+-- "+7g 39s (+10%)" or "-1g 02s (-3%)": the difference between two totals, with its sign.
+-- whole percent, rounded half away from zero (-4.5 is -5, 4.5 is 5)
+local function pctOf(x) return x >= 0 and math.floor(x + 0.5) or -math.floor(-x + 0.5) end
+
+function W.diffText(now, plan)
+  if not (now and plan) then return nil end
+  local d = now - plan
+  local pct = plan > 0 and pctOf(d / plan * 100) or 0
+  if d == 0 then return "the same (0%)" end
+  return ("%s%s (%s%d%%)"):format(d > 0 and "+" or "-", money(math.abs(d)), d > 0 and "+" or "-", math.abs(pct))
+end
+
+-- Every item of the list still to buy, the plan against now. nowOf(e, need) gives { each, cost, listed } (cost: for
+-- the whole need, listed: how many are up) or nil when there is no price now. Returns
+-- { rows = { { q, id, name, need, planEach, planCost, nowEach, nowCost, listed, pct, over } }, plan, now (the totals
+-- over the rows that have both prices), both (how many rows have both), noPlan, noNow (names) }.
+function W.compare(l, idOf, nowOf, haveOf)
+  local out = { rows = {}, plan = 0, now = 0, both = 0, noPlan = {}, noNow = {} }
+  if not l then return out end
+  haveOf = haveOf or W.haveOf
+  for _, e in ipairs(W.entries(l, idOf)) do
+    local need = W.need(l, e.q, haveOf(e.id))
+    if need > 0 then
+      local r = { q = e.q, id = e.id, name = e.name, need = need, planEach = W.planEach(l, e.q) }
+      r.planCost = r.planEach and math.floor(r.planEach * need + 0.5) or nil
+      local now = nowOf and nowOf(e, need)
+      if type(now) == "table" and tonumber(now.each) then
+        r.nowEach = math.floor(now.each + 0.5)
+        r.nowCost = math.floor((tonumber(now.cost) or r.nowEach * need) + 0.5)
+        r.listed = tonumber(now.listed)
+      end
+      if r.planEach and r.nowEach and r.planEach > 0 then
+        r.pct = pctOf((r.nowEach / r.planEach - 1) * 100)
+        r.over = r.nowEach >= r.planEach * (1 + W.OVER_PLAN)
+        out.plan, out.now, out.both = out.plan + r.planCost, out.now + r.nowCost, out.both + 1
+      end
+      if not r.planEach then out.noPlan[#out.noPlan + 1] = e.name end
+      if not r.nowEach then out.noNow[#out.noNow + 1] = e.name end
+      out.rows[#out.rows + 1] = r
+    end
+  end
+  return out
+end
+
+-- The line under the table: "Plan 75g 01s · Now 82g 40s · +7g 39s (+10%)" over the items with both prices.
+function W.totalsLine(cmp)
+  if not cmp or cmp.both == 0 then return nil end
+  return ("Plan %s  \194\183  Now %s  \194\183  %s"):format(money(cmp.plan), money(cmp.now), W.diffText(cmp.now, cmp.plan))
+end
+
+-- One line per item up 30% or more: "Bolt of Runecloth: +200%, 29s 99c each now vs 9s 90c planned".
+function W.overLines(cmp)
+  local out = {}
+  for _, r in ipairs(cmp and cmp.rows or {}) do
+    if r.over then
+      out[#out + 1] = ("%s: +%d%%, %s each now vs %s planned"):format(plain(r.name), r.pct, money(r.nowEach), money(r.planEach))
+    end
+  end
+  return out
+end
+
+-- What was spent on the list so far (list.got[q].cost, from 0.59) and what is left at the plan and at the last check:
+-- { spent, plan (the plan's total), leftPlan, leftNow, unplanned (items still to buy without a plan) }.
+function W.progress(l, idOf, haveOf)
+  local out = { spent = 0, leftPlan = 0, leftNow = nil, unplanned = 0 }
+  if not l then return out end
+  haveOf = haveOf or W.haveOf
+  for _, g in pairs(l.got or {}) do out.spent = out.spent + (tonumber(g.cost) or 0) end
+  out.plan = type(l.plan) == "table" and l.plan.total or nil
+  local now = type(l.check) == "table" and type(l.check.now) == "table" and l.check.now or nil
+  if now then out.leftNow = 0 end
+  for _, e in ipairs(W.entries(l, idOf)) do
+    local need = W.need(l, e.q, haveOf(e.id))
+    if need > 0 then
+      local each = W.planEach(l, e.q)
+      if each then out.leftPlan = out.leftPlan + each * need else out.unplanned = out.unplanned + 1 end
+      local n = now and now[e.q]
+      local nowEach = type(n) == "table" and tonumber(n.each) or tonumber(n)
+      if out.leftNow and nowEach then out.leftNow = out.leftNow + nowEach * need
+      elseif out.leftNow and each then out.leftNow = out.leftNow + each * need end
+    end
+  end
+  out.leftPlan = math.floor(out.leftPlan + 0.5)
+  if out.leftNow then out.leftNow = math.floor(out.leftNow + 0.5) end
+  return out
+end
+
+-- The lines Buy this list shows for a list with a plan, one figure each:
+--   "Bought so far   14g 69s of the plan's 75g 01s"
+--   "Left at plan    about 60g 32s"
+--   "Left at now     about 67g 10s (checked 05:12)"
+function W.progressLines(l, idOf, haveOf)
+  if not (l and type(l.plan) == "table" and l.plan.total) then return nil end
+  local p = W.progress(l, idOf, haveOf)
+  local lines = { ("Bought so far: %s of the plan's %s"):format(money(p.spent), money(p.plan)),
+    ("Left, at the plan's prices: about %s"):format(money(p.leftPlan)) }
+  if p.leftNow then
+    local d = date or (os and os.date)
+    local at = l.check.at and d and (d("%Y%m%d", l.check.at) == d("%Y%m%d") and d("%H:%M", l.check.at)
+      or ns.listOrigin and ns.listOrigin.when(l.check.at)) or "?"
+    lines[#lines + 1] = ("Left, at prices checked %s: about %s"):format(at, money(p.leftNow))
+  else
+    lines[#lines + 1] = "Left, at prices now: press Check prices on the list"
+  end
+  return lines
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Check prices: every item of a list priced now. At the open auction house: its live auctions, item by item
+-- through the addon's search queue (AHQuery.lua: paced, never more than the server allows, nothing bought); away
+-- from it: the lowest price of the newest scan, with the scan's age. Saved as list.check.
+
+-- The newest scan's price for one: { each = lowest, cost = each * need, listed, at } or nil.
+function W.scanNow(e, need)
+  local it = ns.itemFor and ns.itemFor(e.id)
+  if not (it and it[1]) then return nil end
+  return { each = it[1], cost = it[1] * need, listed = it[2], at = it[4] }
+end
+
+local checking   -- { list, entries, i, now = {}, onStep, onDone }
+
+function W.checking(l) return checking ~= nil and (l == nil or checking.list == l) end
+
+local function checkFinish(how, dataAt)
+  local c = checking
+  checking = nil
+  if not c then return end
+  c.list.check = { at = (GetServerTime and GetServerTime()) or time(), how = how, dataAt = dataAt, now = c.now }
+  if ns.ahq then ns.ahq.cancel("listcheck") end
+  if c.onDone then pcall(c.onDone, c.list.check) end
+end
+
+-- The live auctions of one entry, cheapest way to get `need`: cb({ each, cost, listed }) or cb(nil).
+local function liveOne(e, need, done)
+  local Q = ns.ahq
+  local said = false
+  local function cb(x) if not said then said = true; done(x) end end
+  Q.browse(e.name, e.id, { owner = "listcheck", confirmEmpty = true }, function(answer)
+    if not (answer and answer.ok) then cb(nil); return end
+    if #answer.entries == 0 then cb({ none = true }); return end
+    local keys = Q.pickKeys(answer.entries, e.name, Q.nameOf)
+    if not keys or #keys == 0 then cb(nil); return end
+    local info = try(AH().GetItemKeyInfo, keys[1])
+    local stack = ns.itemInfo and ns.itemInfo(e.id)
+    local commodity = (stack and (stack[10] or 1) or 1) > 1
+    if info and okv(info.isCommodity) ~= nil then commodity = okv(info.isCommodity) and true or false end
+    local got, left = {}, #keys
+    for _, key in ipairs(keys) do
+      Q.items(key, { owner = "listcheck", commodity = commodity, onFail = function() left = -1; cb(nil) end },
+        function(k, _, final)
+          if not final or left < 0 then return end
+          got[#got + 1] = commodity and W.commodityRows(e.id) or W.itemRows(k)
+          left = left - 1
+          if left > 0 then return end
+          local rows = {}
+          for _, list in ipairs(got) do for _, x in ipairs(list) do rows[#rows + 1] = x end end
+          local p = W.plan(rows, need, commodity, nil)
+          if p.got == 0 then cb({ none = true }); return end
+          -- fewer listed than needed: the rest at the dearest price taken, so the figure is never too low
+          local cost = p.cost
+          if p.got < need then cost = cost + (need - p.got) * p.take[#p.take].unit end
+          cb({ each = math.floor(cost / need + 0.5), cost = cost, listed = p.avail })
+        end)
+    end
+  end)
+end
+
+local function checkStep()
+  local c = checking
+  if not c then return end
+  c.i = c.i + 1
+  local e = c.entries[c.i]
+  if not e then checkFinish("live"); return end
+  if c.onStep then pcall(c.onStep, c.i, #c.entries, e.name) end
+  liveOne(e, e.need, function(now)
+    if checking ~= c then return end
+    if now and now.each then c.now[e.q] = now
+    elseif now and now.none then c.now[e.q] = { none = true } end
+    checkStep()
+  end)
+end
+
+-- Prices every item of l still to buy. onStep(i, n, name) as each item is asked for (live only), onDone(check).
+-- Returns "live" (under way) or "scan" (done at once), or nil and why ("busy": buying or checking already).
+function W.checkPrices(l, onStep, onDone)
+  if not l then return nil, "no list" end
+  if checking or (run and run.list == l and run.step ~= "done") then return nil, "busy" end
+  local idOf = ns.listImport and ns.listImport.idOf
+  local entries = {}
+  for _, e in ipairs(W.entries(l, idOf)) do
+    local need = W.need(l, e.q, W.haveOf(e.id))
+    if need > 0 then e.need = need; entries[#entries + 1] = e end
+  end
+  checking = { list = l, entries = entries, i = 0, now = {}, onStep = onStep, onDone = onDone }
+  local open = _G.AuctionHouseFrame and AuctionHouseFrame:IsShown() and ns.ahq and ns.ahq.browse
+  if open and #entries > 0 then
+    checkStep()
+    return "live"
+  end
+  local oldest
+  for _, e in ipairs(entries) do
+    local now = W.scanNow(e, e.need)
+    if now then
+      checking.now[e.q] = { each = now.each, cost = now.cost, listed = now.listed }
+      if now.at and (not oldest or now.at < oldest) then oldest = now.at end
+    end
+  end
+  checkFinish("scan", oldest)
+  return "scan"
+end
+
+function W.stopCheck() if checking then checkFinish("live") end end
+
+-- The saved check as nowOf for W.compare.
+function W.checkedNow(l)
+  local now = l and type(l.check) == "table" and l.check.now or {}
+  return function(e)
+    local n = now[e.q]
+    if type(n) == "table" and n.each then return n end
+  end
 end
 
 local function makePlan()
@@ -605,7 +849,7 @@ local function bought(b)
   c.pending, c.buying, c.late, c.lateBuying, c.lateRec = nil, nil, nil, nil, nil
   c.n, c.cost = c.n + b.qty, c.cost + b.cost
   r.tally.spentNow = (r.tally.spentNow or 0) + b.cost
-  noteBought(r.list, c.e.q, b.qty, c.have)
+  noteBought(r.list, c.e.q, b.qty, c.have, b.cost)
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
   if b.row then
     -- one item of an auction: the rest of it is still up
@@ -922,7 +1166,7 @@ local function makeFrame()
   local ah = _G.AuctionHouseFrame
   if W.frame or not ah then return W.frame end
   local f = UI.own(CreateFrame("Frame", "EverlookAuctionsBuyList", ah))
-  f:SetSize(300, 340)
+  f:SetSize(300, 400)
   f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 6, 0)
   f:EnableMouse(true)
   local PLACE = T.places.shopping
@@ -980,6 +1224,13 @@ local function makeFrame()
   f.warn:SetWordWrap(true)
   f.warn:SetTextColor(unpack(T.bad))
 
+  -- a list with a plan (EverlookDB Crafting's): what was spent against it and what is left
+  f.planBox = UI.text(f, "dim")
+  f.planBox:SetPoint("BOTTOMLEFT", 12, 110)
+  f.planBox:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  f.planBox:SetJustifyV("BOTTOM")
+  f.planBox:SetWordWrap(true)
+
   f.maxLabel = UI.label(f, "MAX EACH")
   f.maxLabel:SetPoint("BOTTOMLEFT", 12, 82)
   f.max = UI.input(f, 90, 22, { hint = "any price", max = 60 })
@@ -995,10 +1246,10 @@ local function makeFrame()
   f.status:SetJustifyV("BOTTOM")
   if f.status.SetMaxLines then f.status:SetMaxLines(3) end
 
-  f.go = UI.button(f, "Yes", 176, 28, "primary")
+  f.go = UI.button(f, "Yes", 200, 28, "primary")
   f.go:SetPoint("BOTTOMRIGHT", -10, 10)
   f.go:SetScript("OnClick", function() W.primary() end)
-  f.skip = UI.button(f, "Skip", 90, 28)
+  f.skip = UI.button(f, "Skip", 74, 28)
   f.skip:SetPoint("RIGHT", f.go, "LEFT", -6, 0)
   f.skip:SetScript("OnClick", function() W.skip() end)
   UI.tip(f.skip, "Skip this item", "Go on with the next item of the list.")
@@ -1026,6 +1277,7 @@ function render()
   local go, skip = f.go, f.skip
   local body, warn, sub = {}, {}, ""
   local showMax = false
+  local over   -- how far over the plan the price about to be paid is, in percent (the button turns orange)
   go:SetEnabled(true)
   skip:SetShown(true)
 
@@ -1097,12 +1349,19 @@ function render()
       elseif p then
         for _, l in ipairs(W.planLines(p)) do body[#body + 1] = l end
         -- how that compares with the usual price (the warning below says it when it's far above)
+        local planEach = W.planEach(r.list, e.q)
+        if planEach then
+          local pct = p.avg and math.floor((p.avg / planEach - 1) * 100 + 0.5)
+          body[#body + 1] = ("Planned: %s each%s"):format(money(planEach),
+            pct and (pct >= 1 and (", now %d%% more"):format(pct) or pct <= -1 and (", now %d%% less"):format(-pct) or ", now the same") or "")
+        end
         local vs = W.vsUsual(p.avg, c.usual)
         if vs and not (c.usual and p.avg > c.usual * PRICEY) then body[#body + 1] = vs end
         for _, w in ipairs(c.warn or {}) do warn[#warn + 1] = w end
         if c.commodity then
           if c.quote then
-            go:SetText("Buy for " .. money(c.quote.total))
+            over = W.overPlan(r.list, e.q, c.quote.qty and c.quote.qty > 0 and c.quote.total / c.quote.qty or nil)
+            go:SetText("Buy for " .. money(c.quote.total) .. (over and (", %d%% over plan"):format(over) or ""))
             if GetMoney() < c.quote.total then
               go:SetEnabled(false)
               warn[#warn + 1] = ("Not enough money: you have %s."):format(money(GetMoney()))
@@ -1115,7 +1374,8 @@ function render()
           end
         else
           local t = p.take[1]
-          go:SetText(("Buy 1 for %s"):format(money(t.unit)))
+          over = W.overPlan(r.list, e.q, t.unit)
+          go:SetText(("Buy 1 for %s"):format(money(t.unit)) .. (over and (", %d%% over plan"):format(over) or ""))
           if p.got > 1 then body[#body + 1] = ("One click buys one: %d to go."):format(p.got) end
           if GetMoney() < t.unit then
             go:SetEnabled(false)
@@ -1127,6 +1387,9 @@ function render()
       end
     end
   end
+  go:EdbWarn(over ~= nil)
+  local pl = W.progressLines(r.list, ns.listImport and ns.listImport.idOf)
+  f.planBox:SetText(pl and table.concat(pl, "\n") or "")
   f.sub:SetText(sub)
   f.body:SetText(table.concat(body, "\n"))
   f.warn:SetText(table.concat(warn, "\n"))

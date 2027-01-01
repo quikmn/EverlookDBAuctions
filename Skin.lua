@@ -33,6 +33,9 @@ local T = {
   bad      = { 0.937, 0.365, 0.365, 1 },     -- EverlookUI danger
   badBg    = { 0.212, 0.090, 0.086, 1 },     -- #361716  danger action hovered
   info     = { 0.478, 0.698, 1, 1 },         -- #7ab2ff
+  warn     = { 0.929, 0.490, 0.192, 1 },     -- #ed7d31  a main action that costs more than planned: orange
+  warnUp   = { 1, 0.580, 0.275, 1 },         -- hovered
+  warnHi   = { 0.760, 0.380, 0.130, 1 },     -- pressed
   accentUp = { 0.870, 0.725, 0.040, 1 },     -- main action hovered: a step brighter than accentFill, not glaring
   onAccent = { 0.05, 0.07, 0.1, 1 },         -- text on a gold fill (EverlookUI onAccent)
   sheen    = { 1, 1, 1, 0.05 },              -- the light top edge of raised things
@@ -430,6 +433,7 @@ local function buttonColors(b)
   if not enabled then return b.edbRole == "primary" and T.raised or T.surface, T.edge, T.mute end
   if b.edbRole == "primary" then
     local fill = down and T.accentHi or over and T.accentUp or T.accentFill
+    if b.edbWarn then fill = down and T.warnHi or over and T.warnUp or T.warn end
     return fill, fill, T.onAccent
   elseif b.edbRole == "danger" then
     return down and T.input or (over or on) and T.badBg or T.raised, (over or on) and T.bad or T.edge, T.bad
@@ -499,6 +503,13 @@ function UI.button(parent, label, w, h, kind)
   hooksecurefunc(b, "Disable", now)
   hooksecurefunc(b, "SetEnabled", now)
   b.EdbActive = function(self, on) self.edbOn = on and true or nil; buttonState(self) end
+  -- a primary button in orange: the action costs more than planned (Buy this list's Buy over the plan)
+  b.EdbWarn = function(self, on)
+    on = on and true or nil
+    if self.edbWarn == on then return end
+    self.edbWarn = on
+    buttonState(self, true)
+  end
   b.EdbRefresh = function(self) buttonState(self, true) end
   buttonState(b, true)
   return UI.own(b)

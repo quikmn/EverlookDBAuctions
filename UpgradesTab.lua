@@ -1154,7 +1154,8 @@ function V.makeList()
   d.lists = d.lists or {}
   local ctx = V.ctx()
   local name = "Gear upgrades: " .. (ctx and (tostring(ctx.name) .. ", ") or "") .. (r.spec and r.spec.name or "")
-  local l, isNew = ns.recipeList.save(d.lists, name, rows)
+  local l, isNew = ns.recipeList.save(d.lists, name, rows, { source = "EverlookDB Auctions \194\183 Gear upgrades",
+    why = "The best upgrade per slot in the last scan" .. (ctx and (" for " .. tostring(ctx.name)) or "") })
   ns.fromUpgrades = "list"
   if not l then return end
   for i, x in ipairs(d.lists) do if x == l then d.listSel = i end end

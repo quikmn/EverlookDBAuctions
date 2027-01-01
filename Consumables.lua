@@ -166,10 +166,16 @@ function C.toList(rows, name, nameOf)
 end
 
 -- Puts list l into the saved lists in place of one with the same name (what it bought is forgotten). Returns it.
-function C.save(lists, l)
+function C.save(lists, l, info)
+  local O = ns.listOrigin
   for i, x in ipairs(lists) do
-    if x.name == l.name then lists[i] = l; return l, i end
+    if x.name == l.name then
+      if O then O.replaced(x, l, info) end
+      lists[i] = l
+      return l, i
+    end
   end
+  if O then O.made(l, info) end
   lists[#lists + 1] = l
   return l, #lists
 end
@@ -507,7 +513,8 @@ function C.buyAll()
   C.retried = nil
   if #l.queries == 0 then return end
   d.lists = d.lists or {}
-  local _, i = C.save(d.lists, l)
+  local _, i = C.save(d.lists, l, { source = "EverlookDB Auctions \194\183 Consumables",
+    why = "Flasks, elixirs, food and potions for " .. whoName() })
   d.listSel = i
   if ns.shoppingRefresh then ns.shoppingRefresh() end
   C.close()

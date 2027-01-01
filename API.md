@@ -29,6 +29,14 @@ end
   - (version 5) where the chances are from: `"players"` (players' disenchants, from the Price Feed), `"measured"` (version 6: disenchants counted in vanilla) or `"estimate"`
 
 - `api.addShoppingList(name, items)` (version 2) saves a shopping list in the auction house's Shopping tab: `items = { { itemID, count }, ... }`. A list with the same name is replaced, so pushing it again updates it. Returns `true` and whether the list is new, or `false` and why: `"no name"`, `"no items"`, `"loading"` (the game hasn't loaded every item's name yet: call again in a moment) or `"not ready"` (the addon hasn't loaded its saved data yet). It is the one call that writes, and it only adds or replaces a list.
+- `api.addShoppingList(name, items, info)` (version 9): the list says where it is from and what it was planned to cost.
+  - `info.why`: the reason, in a few words, shown on the list: `"Tailoring skill-up 168 to 225 on Brannoc: materials to buy"`. `info` can also be just that string.
+  - `info.source`: the addon and page, shown on the list: `"EverlookDB Crafting · Skill-up guide"`. Without it, the calling addon's title (from its TOC) is used.
+  - Each item can carry the price the plan used for one, in copper: `{ itemID, count, planned = { count, each, at } }` (also accepted: `{ itemID, count, each }` or `{ itemID = , count = , each = , at = <unix time it was priced> }`). It is saved per search as `planned = { count, each, at }`. The count saved is the list's count for that item.
+  - The third argument can also be the plan itself: `addShoppingList(name, items, { total, at, source, openCmd = "/ecraft plan" })`. It is read as `info = { why = <its reason>, source = <its source>, plan = <it> }`: a `reason` field in it is the list's reason.
+  - `info.plan = { total = <copper>, n = <materials>, at = <unix time>, openCmd = "/ecraft guide" }`: every field is optional. `total` is the sum of `count * each` when it is left out. `openCmd` is a slash command that opens the plan again; the list's Open plan button runs it.
+  - The list also keeps who made it (this character, `"Name-Realm"`) and when (server time). Pushing it again under the same name records who changed it and when, keeps who made it first, and replaces the plan. Without a new plan the old one is dropped, because it priced the old amounts.
+  - With a plan, Shopping lists shows "Plan: 75g 01s for 8 materials, priced 01 Jan 04:58". Check prices compares each item with the auction house now, and Buy this list shows what was spent against the plan. Before buying an item whose price is 30% or more over its planned price, the Buy button turns orange and says how far over it is.
 
 - `api.mail` (version 4): lets a mail addon tell the income ledger what it read and took from the mailbox, so every mail is counted once however it was opened. See the comments at the top of `API.lua`.
 

@@ -1568,7 +1568,8 @@ function W.makeQueueList(q)
     return
   end
   d.lists = d.lists or {}
-  local l, new, i = R.saveCounts(d.lists, "Crafting queue", items, itemName)
+  local l, new, i = R.saveCounts(d.lists, "Crafting queue", items, itemName,
+    { source = "EverlookDB Auctions \194\183 Crafting profit", why = "Materials to buy for your whole crafting queue" })
   if not l then
     W.status = { new == "loading" and "Item names are still loading. Try again in a moment." or "Couldn't make the list.", T.danger }
   else
@@ -1610,7 +1611,8 @@ function W.makeList()
   end
   local name = #W.picks == 1 and (W.picks[1].row.name or "Crafting profit") or "Crafting profit"
   d.lists = d.lists or {}
-  local l, new, i = R.saveCounts(d.lists, name, items, itemName)
+  local l, new, i = R.saveCounts(d.lists, name, items, itemName, { source = "EverlookDB Auctions \194\183 Crafting profit",
+    why = #W.picks == 1 and ("Materials to buy to craft " .. name) or ("Materials to buy for %d picked crafts"):format(#W.picks) })
   if not l then
     W.status = { new == "loading" and "Item names are still loading. Try again in a moment." or "Couldn't make the list.", T.danger }
   else

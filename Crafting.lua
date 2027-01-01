@@ -524,7 +524,9 @@ local function createList()
     end
   end
   db.lists = db.lists or {}
-  local l, new, i = R.save(db.lists, C.work.name, C.rows)
+  local crafts = math.max(1, math.floor(tonumber(L.crafts and L.crafts:GetText()) or 1))
+  local l, new, i = R.save(db.lists, C.work.name, C.rows, { source = "EverlookDB Auctions \194\183 Profession window",
+    why = ("Materials to buy to craft %s %d %s"):format(C.work.name or "?", crafts, crafts == 1 and "time" or "times") })
   if not l then
     L.status:SetText("Tick at least one item with something to buy.")
     L.status:SetTextColor(unpack(BAD))

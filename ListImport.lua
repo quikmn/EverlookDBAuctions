@@ -293,6 +293,7 @@ function I.save(lists, res, countHave)
         new = true
       end
       l.queries = l.queries or {}
+      local before = #l.queries
       local have = {}
       for _, q in ipairs(l.queries) do have[q] = true end
       for _, it in ipairs(src.items) do
@@ -310,6 +311,16 @@ function I.save(lists, res, countHave)
         if not have[q] then l.queries[#l.queries + 1] = q; have[q] = true end
       end
       if #src.items > 0 then l.countHave = countHave and true or nil end
+      -- where it is from: made by Import, or the searches Import added to it
+      local O = ns.listOrigin
+      if O then
+        if new then O.made(l, { source = "Import", why = "Imported from pasted text" })
+        else
+          local added = {}
+          for k = before + 1, #l.queries do added[#added + 1] = l.queries[k] end
+          O.changed(l, { source = "Import" }, added)
+        end
+      end
       done[#done + 1] = { list = l, new = new, items = #src.items, searches = #src.searches, index = nil }
       for i, x in ipairs(lists) do if x == l then done[#done].index = i end end
     end

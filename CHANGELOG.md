@@ -1,5 +1,13 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Every shopping list shows where it came from. Under its name: who made it, when, and which addon and page made it (for example "Made by Why · 01 Jan 04:58 · EverlookDB Crafting · Merchant's Favor"), with the reason on its own line. Hovering a list on the left shows the same lines. Lists you make with New say "by hand", imported lists say "imported", and lists saved before this version say "Made before this was recorded". Adding searches later records who changed the list and when, and each search's tooltip says who added it.
+- A list made from a plan, such as EverlookDB Crafting's skill-up planner, shows that plan: "Plan: 75g 01s for 8 materials, priced 01 Jan 04:58", with Open plan to go back to it.
+- Check prices on a list prices every item still to buy and sets it against the plan in a table: Item, Need, Plan each, Now each, Now for the need, Change. At the open auction house it reads the live auctions item by item, with a progress bar and without freezing the game. Away from it, it uses the newest scan and says how old that scan is. A totals line gives Plan, Now and the difference. Items 30% or more over the plan are marked in orange with a line each, and Recalculate opens the plan again.
+- Buy this list keeps count of what you spent against the plan and what is left, at the plan's prices and at the last check's. When an item costs 30% or more over its planned price, the Buy button turns orange and says how far over it is, for example "Buy for 14g 69s, 52% over plan".
+- For addon authors: EverlookDBAuctionsAPI version 9. `addShoppingList(name, items, info)` takes a reason, a source and a plan (see API.md).
+
 ## v0.58.3 (2027-01-01)
 
 - At the auction house the window moves again by dragging its empty space on every page, such as Shopping lists and Crafting profit, not only by its top bar. The whole auction house comes along, as with the top bar. The top bar also moves it when another addon has put its own drag on the auction house.

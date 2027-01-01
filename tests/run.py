@@ -79,11 +79,11 @@ def main() -> int:
     check(qs == ['name is "Copper Bar"', 'name is "Weak Flux"'], f"ticked items only: {qs}")
     check(l.want['name is "Copper Bar"'] == 3 and l.want['name is "Weak Flux"'] == 1, "how many to buy of each")
     keys = sorted(k for k in l.keys())
-    check(keys == ["items", "name", "queries", "want"], f"saved fields: {keys}")
+    check(keys == ["added", "at", "items", "name", "queries", "source", "want"], f"saved fields: {keys}")
     check(l["items"]['name is "Copper Bar"'] == 2840, "the item ID is kept for Buy this list")
     for k in l.keys():
         v = l[k]
-        check(isinstance(v, str) or lua.eval("type")(v) == "table", f"field {k} is text or a table")
+        check(isinstance(v, (str, int, float)) or lua.eval("type")(v) == "table", f"field {k} is text, a number or a table")
 
     # untick one, edit an amount, save again: the same list is updated, not doubled
     rows[2].buy = 10
@@ -6416,6 +6416,7 @@ def profit():
 
     failures += profit_columns(lua, Pr, ctxOf, seq)
     failures += profit_api()
+    failures += list_origin()
     failures += profit_window()
 
     # Vendor flips: spice 10c at a vendor (no AH price), meat 30c on the AH; the dish sells for 50c on the AH, a vendor
@@ -6641,7 +6642,7 @@ def profit_api():
         if not cond:
             failures.append("profit api: " + what)
 
-    check(api.version == 8, "version 8")
+    check(api.version == 9, "version 9")
     ok_add, new = api.addShoppingList("Linen Bags", lua.eval("{ { 2589, 24 }, { 2320, 12 } }"))
     check(ok_add is True and new is True and len(DB.lists) == 1 and DB.lists[1].want['name is "Linen Cloth"'] == 24,
           "addShoppingList saves a list")
@@ -13468,6 +13469,195 @@ def interest():
     check(I.has(4338) and I.count() == before + 1, "a Shift-click while the page is open adds it")
     check(app.sections.interest is not None, "High interest is a page")
     return failures
+
+def list_origin():
+    """Where a shopping list is from (RecipeList.lua's ns.listOrigin): who made it, when, why and from where, through
+    the API, New, Import and adding a search; lists saved before 0.59; the plan a list was made with (per search and in
+    total), Check prices (the plan against now, totals and percent, items with no plan), Buy this list's spent-so-far
+    against the plan and the orange over-plan Buy button."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(source_of("tests/mock.lua"))
+    ns = lua.table()
+    run = lua.eval("function(src, name, ...) local f = assert(loadstring(src, name)); return f(...) end")
+    run(VENDOR_SETUP, "setup", ns)
+    lua.execute(BUY_SETUP)
+    run(source_of("AHQuery.lua"), "AHQuery.lua", "EverlookDBAuctions", ns)
+    run(AHQ_FAKE, "ahq", ns)
+    run(BUYLIST_SETUP, "buylist", ns)
+    lua.execute("""
+      SERVER_NOW = 1798765080   -- 2027-01-01 04:58 UTC
+      function GetServerTime() return SERVER_NOW end
+      function UnitFullName() return "Why", "Forever" end
+      function GetRealmName() return "Forever" end
+      STACK = 'Interface/AddOns/EverlookDBCrafting/Favor.lua:285: in function <...>'
+      function debugstack() return STACK end
+      C_AddOns = C_AddOns or {}
+      C_AddOns.GetAddOnMetadata = function(a, k) if a == "EverlookDBCrafting" and k == "Title" then return "|cffffd100EverlookDB|r Crafting" end end
+      C_Item = C_Item or {}
+      C_Item.GetItemNameByID = function(id) return MOCK_ITEMS[id] end
+    """)
+    for name in ["RecipeList.lua", "Skin.lua", "ListImport.lua", "BuyList.lua", "API.lua"]:
+        run(source_of(name), name, "EverlookDBAuctions", ns)
+    G = lua.globals()
+    O, W, I = ns.listOrigin, ns.buyList, ns.listImport
+    api = G.EverlookDBAuctionsAPI
+    failures = []
+
+    def check(cond, what):
+        if not cond:
+            failures.append("list origin: " + what)
+
+    db = ns.db()
+    db.lists = lua.table()
+    # --- the API: source from the calling addon, the reason, who and when
+    ok, new = api.addShoppingList("Favor: Expert Fabrics", lua.eval("{ { 2589, 20 } }"),
+                                  "Merchant's Favor: Expert Fabrics crate for Why, 01 Jan")
+    l = db.lists[1]
+    check(ok is True and new is True, "saved")
+    check(l.by == "Why-Forever" and l.at == 1798765080, f"who and when: {l.by} {l.at}")
+    check(l.source == "EverlookDB Crafting", f"source from the calling addon's title, colours taken out: {l.source}")
+    check(l.why == "Merchant's Favor: Expert Fabrics crate for Why, 01 Jan", f"the reason: {l.why}")
+    check(l.added['name is "Linen Cloth"'].by == "Why-Forever", "the search says who added it")
+    made, why, changed = O.lines(l)
+    check(made.startswith("Made by Why \u00b7 ") and made.endswith(" \u00b7 EverlookDB Crafting"), f"the made line: {made}")
+    check(changed is None, "not changed yet")
+    api.addShoppingList("Skill-up", lua.eval("{ { 2592, 5 } }"), lua.eval(
+        '{ why = "Tailoring skill-up 168 to 225 on Why: materials to buy", source = "EverlookDB Crafting \\194\\183 Skill-up guide" }'))
+    check(db.lists[2].source == "EverlookDB Crafting \u00b7 Skill-up guide", f"a source given is kept: {db.lists[2].source}")
+    G.STACK = "Interface/AddOns/EverlookDBAuctions/API.lua:130: in function"
+    check(api._callerTitle() is None, "only our own file in the stack: no caller")
+    # pushed again later by someone else: made-by stays, the change is recorded
+    lua.execute('SERVER_NOW = SERVER_NOW + 600; function UnitFullName() return "Alt", "Forever" end')
+    api.addShoppingList("Favor: Expert Fabrics", lua.eval("{ { 2589, 30 } }"), lua.eval('{ source = "EverlookDB Crafting" }'))
+    check(l.by == "Why-Forever" and l.at == 1798765080, "made by the first character still")
+    check(l.updatedBy == "Alt-Forever" and l.updatedAt == 1798765680, f"changed by and when: {l.updatedBy} {l.updatedAt}")
+    check(l.why == "Merchant's Favor: Expert Fabrics crate for Why, 01 Jan", "no new reason: the old one stays")
+    _, _, changed = O.lines(l)
+    check(changed is not None and changed.startswith("Last changed by Alt \u00b7 "), f"the change line: {changed}")
+    # a character on another realm is named with its realm
+    check(O.who("Why-Forever") == "Why" and O.who("Bob-Other") == "Bob-Other", "own realm: just the name")
+
+    # --- lists from before 0.59
+    old = lua.eval('{ name = "Herbs", queries = { "x" } }')
+    made, why, changed = O.lines(old)
+    check(made == "Made before this was recorded" and why is None and changed is None, f"an old list: {made}")
+
+    # --- New, a search added by hand, Import
+    lua.execute('function UnitFullName() return "Why", "Forever" end')
+    fresh = lua.eval('{ name = "Mine", queries = {} }')
+    O.made(fresh, lua.eval('{ source = "You", why = "Made with New in Shopping lists" }'))
+    check(fresh.source == "You" and fresh.by == "Why-Forever", "New: source You, by this character")
+    check(O.lines(fresh)[0].endswith("\u00b7 by hand"), f"shown as by hand: {O.lines(fresh)[0]}")
+    lua.execute("SERVER_NOW = SERVER_NOW + 60")
+    fresh.queries[1] = "slot is trinket"
+    O.changed(fresh, lua.eval('{ source = "You" }'), lua.eval('{ "slot is trinket" }'))
+    check(fresh.updatedAt == G.SERVER_NOW and fresh.added["slot is trinket"].source == "You", "a search added: stamped")
+    res = I.read("25 Linen Cloth", I.lookup, "Imported mats")
+    done = I.save(db.lists, res, False)
+    li = done[1].list
+    check(li.source == "Import" and li.why == "Imported from pasted text" and li.by == "Why-Forever", f"Import: {li.source}")
+    res2 = I.read("5 Wool Cloth", I.lookup, "Imported mats")
+    I.save(db.lists, res2, False)
+    check(li.updatedSource == "Import" and li.added['name is "Wool Cloth"'] is not None
+          and li.added['name is "Linen Cloth"'].at < li.updatedAt + 1, "Import into a list: the new search stamped")
+
+    # --- the plan: per search and in total
+    items = lua.eval("{ { 2589, 20, 50 }, { itemID = 2592, count = 10, each = 200, at = 1798760000 } }")
+    api.addShoppingList("Tailoring skill-up", items, lua.eval(
+        '{ why = "Tailoring skill-up", source = "EverlookDB Crafting", plan = { at = 1798760000, openCmd = "/ecraft guide" } }'))
+    tl = [db.lists[i] for i in range(1, len(db.lists) + 1) if db.lists[i].name == "Tailoring skill-up"][0]
+    check(tl.planned['name is "Linen Cloth"'].each == 50 and tl.planned['name is "Linen Cloth"'].count == 20, "planned per search")
+    check(tl.plan.total == 20 * 50 + 10 * 200 and tl.plan.n == 2 and tl.plan.openCmd == "/ecraft guide",
+          f"the plan's total is the sum: {tl.plan.total}")
+    pl = O.planLine(tl, lambda c: f"{c}c")
+    check(pl.startswith("Plan: 3000c for 2 materials, priced "), f"the plan line: {pl}")
+    # open the plan: runs its slash command
+    lua.execute('OPENED = nil; SLASH_ECRAFT1 = "/ecraft"; SlashCmdList = SlashCmdList or {}; SlashCmdList.ECRAFT = function(m) OPENED = m end')
+    check(O.openPlan(tl) is True and G.OPENED == "guide", f"Open plan runs /ecraft guide: {G.OPENED}")
+    check(O.plan(lua.eval("{ openCmd = 'ecraft' }"), lua.eval("{ x = { count = 1, each = 5 } }")).openCmd is None,
+          "a command without / isn't kept")
+
+    # --- Check prices: the plan against now
+    have = lambda _id: 0
+    nows = {"Linen Cloth": {"each": 60, "listed": 100}, "Wool Cloth": {"each": 650, "listed": 4}}
+    def now_of(e, need):
+        n = nows.get(e.name)
+        return n and lua.table(each=n["each"], cost=n["each"] * need, listed=n["listed"])
+    cmp = W.compare(tl, None, now_of, have)
+    rows = {cmp.rows[i].name: cmp.rows[i] for i in range(1, len(cmp.rows) + 1)}
+    check(rows["Linen Cloth"].pct == 20 and not rows["Linen Cloth"].over, f"+20%: not marked ({rows['Linen Cloth'].pct})")
+    check(rows["Wool Cloth"].pct == 225 and rows["Wool Cloth"].over, f"+225%: marked ({rows['Wool Cloth'].pct})")
+    check(cmp.plan == 3000 and cmp.now == 20 * 60 + 10 * 650 and cmp.both == 2, f"totals: {cmp.plan} {cmp.now}")
+    ns.money = lambda c: f"{c}c"
+    lua.execute("function GetMoneyString(c) return c .. 'c' end")
+    line = W.totalsLine(cmp)
+    check("Plan" in line and "Now" in line and "+4700c (+157%)" in line, f"the totals line: {line}")
+    over = W.overLines(cmp)
+    check(len(over) == 1 and over[1].startswith("Wool Cloth: +225%,"), f"the over line: {over[1] if len(over) else None}")
+    # an item without a plan, and one without a price now
+    tl.planned['name is "Wool Cloth"'] = None
+    nows.pop("Linen Cloth")
+    cmp2 = W.compare(tl, None, now_of, have)
+    check(cmp2.both == 0 and len(cmp2.noPlan) == 1 and len(cmp2.noNow) == 1 and W.totalsLine(cmp2) is None,
+          "no item with both prices: no totals line")
+    tl.planned['name is "Wool Cloth"'] = lua.table(count=10, each=200)
+    check(W.diffText(95, 100) == "-5c (-5%)" and W.diffText(100, 100) == "the same (0%)", "the difference's sign")
+
+    # --- over plan: the threshold
+    check(W.overPlan(tl, 'name is "Wool Cloth"', 259) is None, "29.5% over: not yet")
+    check(W.overPlan(tl, 'name is "Wool Cloth"', 260) == 30, "30% over: marked")
+    check(W.overPlan(tl, 'name is "Nothing"', 999) is None, "no plan: never marked")
+
+    # --- spent so far against the plan
+    tl.got = lua.eval('{ ["name is \\"Linen Cloth\\""] = { n = 5, cost = 300 } }')
+    p = W.progress(tl, None, have)
+    check(p.spent == 300 and p.plan == 3000 and p.leftPlan == 15 * 50 + 10 * 200 and p.leftNow is None,
+          f"bought so far and left at the plan: {p.spent} {p.leftPlan}")
+    tl.check = lua.eval('{ at = 1798765080, how = "live", now = { ["name is \\"Wool Cloth\\""] = { each = 650 } } }')
+    p = W.progress(tl, None, have)
+    check(p.leftNow == 15 * 50 + 10 * 650, f"left at the last check (the plan where it has no price): {p.leftNow}")
+    lines = W.progressLines(tl, None, have)
+    check(lines[1] == "Bought so far: 300c of the plan's 3000c" and "2750c" in lines[2] and "7250c" in lines[3], f"{list(lines.values())}")
+    # Check prices away from the auction house: the newest scan, with its age
+    G.AuctionHouseFrame.shown = False
+    lua.execute("function AuctionHouseFrame:IsShown() return false end")
+    ns.itemFor = lua.eval("function(id) if id == 2589 then return { 70, 500, 3, 1798700000 } end end")
+    how = W.checkPrices(tl, None, None)
+    check(how == "scan" and tl.check.how == "scan" and tl.check.dataAt == 1798700000
+          and tl.check.now['name is "Linen Cloth"'].each == 70, f"from the scan: {how}")
+    check(not W.checking(), "done at once")
+    # the list made again: the old plan and check are dropped
+    api.addShoppingList("Tailoring skill-up", lua.eval("{ { 2589, 3 } }"), "again")
+    check(tl.plan is None and tl.planned is None and tl.check is None, "made again without a plan: no stale plan")
+
+    # --- the shape EverlookDB Crafting sends: the plan as the third argument, planned = { count, each, at } per item
+    api.addShoppingList("Crafting shape", lua.eval("{ { 2589, 4, planned = { count = 4, each = 25, at = 1798760000 } } }"),
+                        lua.eval('{ total = 100, at = 1798760000, source = "EverlookDB Crafting \\194\\183 Skill-up guide", openCmd = "/ecraft plan" }'))
+    cs = [db.lists[i] for i in range(1, len(db.lists) + 1) if db.lists[i].name == "Crafting shape"][0]
+    check(cs.plan.total == 100 and cs.plan.openCmd == "/ecraft plan" and cs.planned['name is "Linen Cloth"'].each == 25
+          and cs.planned['name is "Linen Cloth"'].at == 1798760000, "Crafting's shape: plan and planned kept")
+    check(cs.source == "EverlookDB Crafting \u00b7 Skill-up guide", f"the plan's source is the list's: {cs.source}")
+
+    # --- Buy this list: the Buy button over the plan turns orange and says how far
+    lua.execute("function AuctionHouseFrame:IsShown() return true end")
+    db.quoteByClick = False
+    api.addShoppingList("Cloth run", lua.eval("{ { 2589, 20, 10 } }"), "test")
+    cl = [db.lists[i] for i in range(1, len(db.lists) + 1) if db.lists[i].name == "Cloth run"][0]
+    G.IS_COMMODITY = True
+    tbl = lua.eval("function(...) return { ... } end")
+    G.COMMS = tbl(lua.table(unitPrice=20, quantity=50, numOwnerItems=0))
+    W.begin(cl)
+    fw = W.frame
+    check("Bought so far: 0c of the plan's 200c" in (fw.planBox.text or ""), f"the plan box: {fw.planBox.text}")
+    fw.go.scripts.OnClick(fw.go)
+    G.AHQ.browse(lua.eval("{ ok = true, full = true, entries = { { itemKey = { itemID = 2589 } } } }"))
+    G.AHQ["items"](G.AHQ.key, True, True)
+    W.events.COMMODITY_PRICE_UPDATED(20, 400)
+    check(fw.go.text == "Buy for 400c, 100% over plan" and fw.go.edbWarn is True, f"orange, with how far: {fw.go.text} {fw.go.edbWarn}")
+    check("Planned: 10c each, now 100% more" in (fw.body.text or ""), f"the plan in the body: {fw.body.text}")
+    W.stop(); W.stop()
+    return failures
+
 
 if __name__ == "__main__":
     sys.exit(main())

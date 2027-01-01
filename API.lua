@@ -27,6 +27,23 @@
 --                                         is new, or false and why: "no name", "no items", "loading" (the game hasn't
 --                                         loaded every item's name yet: call again in a moment) or "not ready" (before
 --                                         the addon has loaded its saved data). Only item names and counts are saved.
+--   api.addShoppingList(name, items, info) (version 9) info says where the list is from, shown on it in Shopping
+--                                         lists: { why = "Tailoring skill-up 168 to 225: materials to buy",
+--                                         source = "EverlookDB Crafting · Skill-up guide" }, or just the reason as
+--                                         a string. Without source, the calling addon's title is used. The list
+--                                         also keeps who made it (this character) and when; pushing it again
+--                                         records the change (who and when) and keeps who made it first.
+--                                         The plan the list comes from (version 9): each item may carry what the
+--                                         plan priced one at: { itemID, count, each } (copper; or the keys itemID,
+--                                         count, each, at; or planned = { count, each, at }), and info.plan =
+--                                         { total = copper, n = materials,
+--                                         at = when it was priced, openCmd = "/ecraft guide" } (all optional; total
+--                                         defaults to the sum of count * each). Shopping lists then shows "Plan: 75g
+--                                         for 8 materials, priced 01 Jan 04:58" with an Open plan button that runs
+--                                         openCmd, Check prices compares the plan with the auction house now, and
+--                                         Buy this list keeps count of what was spent against the plan.
+--                                         The third argument may also be the plan itself: { total, at, source,
+--                                         openCmd } (then its source is the list's source).
 --   api.search(text[, exact])             (version 8) searches text at the open auction house: the window goes to its
 --                                         Buy page, text goes in the search box and the search runs as pressing
 --                                         Search does. True when it searched; false when the auction house is closed
@@ -71,7 +88,7 @@
 -- returned are copies. addShoppingList is the one call that writes: it only adds or replaces a list.
 local _, ns = ...
 
-local api = { version = 8 }
+local api = { version = 9 }
 
 local function idOf(item)
   if type(item) == "number" then return item end
@@ -111,15 +128,37 @@ function api.disenchant(item)
   return value, age, (source == "item" or source == "kind") and "players" or source == "measured" and "measured" or "estimate"
 end
 
-function api.addShoppingList(name, items)
+-- The addon that called: its title from its TOC ("EverlookDB Crafting"), found in the call stack; nil when unknown.
+local function callerTitle()
+  if not debugstack then return nil end
+  local ok, stack = pcall(debugstack, 3, 8, 0)
+  if not ok or type(stack) ~= "string" then return nil end
+  for folder in stack:gmatch("[Aa][Dd][Dd][Oo][Nn][Ss][/\\]([^/\\]+)[/\\]") do
+    if folder ~= "EverlookDBAuctions" then
+      local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+      local okT, title = pcall(get or function() end, folder, "Title")
+      title = okT and type(title) == "string" and title:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") or nil
+      return (title and title ~= "") and title or folder
+    end
+  end
+end
+api._callerTitle = callerTitle   -- for the tests
+
+function api.addShoppingList(name, items, info)
   local d = ns.db and ns.db()
   if type(d) ~= "table" or not ns.recipeList then return false, "not ready" end
   d.lists = d.lists or {}
+  info = ns.listOrigin and ns.listOrigin.info(info) or {}
+  -- the plan itself as the third argument ({ total, at, source, openCmd }, as EverlookDB Crafting sends it)
+  if info.plan == nil and (info.total ~= nil or info.openCmd ~= nil) then
+    info = { why = info.why or info.reason, source = info.source, plan = info }
+  end
+  info = { why = info.why, source = info.source or callerTitle() or "Another addon", plan = info.plan }
   local l, why = ns.recipeList.saveCounts(d.lists, name, items, function(id)
     local okName, n = pcall(C_Item.GetItemNameByID, id)
     if not (okName and n) and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
     return okName and n or nil
-  end)
+  end, info)
   if not l then return false, why end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
   return true, why and true or false
