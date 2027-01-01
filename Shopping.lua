@@ -230,8 +230,9 @@ local function buildQueryRow(L)
   end)
   b.remove:SetScript("OnClick", function()
     local l = picked()
-    if l and b.index then
-      local at = b.index
+    local at
+    for i, x in ipairs(l and l.queries or {}) do if x == b.item then at = i end end
+    if l and at then
       local q = table.remove(l.queries, at)
       local want = l.want and q and l.want[q]
       if l.want and q then l.want[q] = nil end
@@ -264,9 +265,31 @@ local function buildQueryRow(L)
   return b
 end
 
+-- A search with an amount that is bought in full (list.got): shown after the rest, dimmed.
+local function boughtAll(l, q)
+  local n = l.want and l.want[q]
+  local g = l.got and l.got[q]
+  return n ~= nil and g ~= nil and (g.n or 0) >= n
+end
+
+-- The searches in the order shown: still to buy first, then searches without an amount, then those bought in full;
+-- each group in the list's own order (the saved order doesn't change). Also counts them for the summary.
+function SH.queryOrder(l)
+  local buy, plainQ, done = {}, {}, {}
+  for _, q in ipairs(l.queries or {}) do
+    if boughtAll(l, q) then done[#done + 1] = q
+    elseif l.want and l.want[q] then buy[#buy + 1] = q
+    else plainQ[#plainQ + 1] = q end
+  end
+  local out = {}
+  for _, g in ipairs({ buy, plainQ, done }) do for _, q in ipairs(g) do out[#out + 1] = q end end
+  return out, #buy, #done
+end
+
 local function fillQueryRow(b, q)
-  b.text:SetText(C_GOOD .. plain(q) .. "|r")
   local l = picked()
+  local done = l and boughtAll(l, q)
+  b.text:SetText(done and (C_MUTE .. plain(q) .. "|r") or (C_GOOD .. plain(q) .. "|r"))
   local n = l and l.want and l.want[q]
   local g = l and l.got and l.got[q]
   if n and g and g.n > 0 then
@@ -274,7 +297,7 @@ local function fillQueryRow(b, q)
   else
     local txt = n and ((l.countHave and "need " or "buy ") .. num(n)) or ""
     -- cheaper at a vendor (at your price there): say so on the row, not only in the tooltip
-    local est = n and ns.buyList and ns.buyList.estimate and ns.buyList.estimate(l, ns.listImport and ns.listImport.idOf)
+    local est = n and SH.est
     local one = est and est.each[q]
     if one and one.vendor then txt = "|cff6fd16fvendor " .. money(one.usual) .. "|r  " .. txt end
     b.want:SetText(txt)
@@ -435,14 +458,28 @@ function render()
     local pl = O.planLine(l, money)
     f.planLine:SetText(pl or "")
     f.openPlan:SetShown(pl ~= nil and type(l.plan) == "table" and l.plan.openCmd ~= nil)
+    -- the line as wide as its text, but never so wide that the buttons after it leave the row
+    local rowW = f.planRow:GetWidth() or 0
+    if rowW < 100 then rowW = 2000 end   -- not laid out yet: OnSizeChanged renders again
+    local room = rowW - 100 - (f.openPlan:IsShown() and 86 or 0)
+    f.planLine:SetWidth(0)   -- measured unbounded: a width set before would cut the measure short
+    local fs = f.planLine
+    local textW = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
+    fs:SetWidth(math.max(1, math.min(math.ceil(textW) + 1, room)))
+    f.checkBtn:ClearAllPoints()
+    f.checkBtn:SetPoint("LEFT", f.planLine, "RIGHT", pl and 10 or -1, 0)
   end
   f.queries.empty:SetText("No searches yet. Type one above and press Add.")
-  f.queries:SetItems(l.queries)
+  -- what the list costs at usual prices (worked out once here, the rows read it)
+  local items = ns.buyList and #ns.buyList.entries(l, ns.listImport.idOf) or 0
+  local est = items > 0 and ns.buyList.estimate and ns.buyList.estimate(l, ns.listImport.idOf) or nil
+  SH.est = est
+  local order, nLeft, nDone = SH.queryOrder(l)
+  f.queries:SetItems(order)
   f.del:SetText(SH.deleteArmed and "Sure?" or "Delete")
   f.del:EdbActive(SH.deleteArmed and true or false)
   f.count:SetText(("%s searches"):format(num(#l.queries)))
   -- Buy this list is the gold button for a list with amounts to buy; Run list is then a plain one
-  local items = ns.buyList and #ns.buyList.entries(l, ns.listImport.idOf) or 0
   f.buyBtn:SetShown(items > 0)
   f.checkBtn:SetShown(items > 0)
   f.checkBtn:SetEnabled(not (ns.buyList and ns.buyList.checking()))
@@ -454,12 +491,16 @@ function render()
   f.reset:SetShown(l.got ~= nil and next(l.got) ~= nil)
   f.estimate:ClearAllPoints()
   f.estimate:SetPoint("RIGHT", f.reset:IsShown() and f.reset or f.estimate:GetParent(), f.reset:IsShown() and "LEFT" or "RIGHT", -8, 0)
-  local est = items > 0 and ns.buyList.estimate and ns.buyList.estimate(l, ns.listImport.idOf)
-  if est and est.priced > 0 then
-    f.estimate:SetText(("About |cffffffff%s|r at usual prices%s"):format(money(est.total),
-      #est.unpriced > 0 and (" (+%d unpriced)"):format(#est.unpriced) or ""))
-  elseif est and #est.unpriced > 0 then
-    f.estimate:SetText("No usual prices for these yet")
+  -- the summary over the searches: "3 left to buy · about 1g 20s · 11 bought"
+  if items > 0 then
+    local parts = { nLeft > 0 and ("|cffffffff%d left to buy|r"):format(nLeft) or (C_GOOD .. "all bought|r") }
+    if nLeft > 0 and est and est.priced > 0 then
+      parts[#parts + 1] = ("about %s%s"):format(money(est.total), #est.unpriced > 0 and (" (+%d unpriced)"):format(#est.unpriced) or "")
+    elseif nLeft > 0 and est and #est.unpriced > 0 then
+      parts[#parts + 1] = "no usual prices yet"
+    end
+    if nDone > 0 then parts[#parts + 1] = ("%d bought"):format(nDone) end
+    f.estimate:SetText(table.concat(parts, " \194\183 "))
   else
     f.estimate:SetText("")
   end
@@ -767,10 +808,16 @@ local function makeFrame()
   f.why:SetPoint("TOPLEFT", 12, -68)
   f.why:SetPoint("RIGHT", R, "RIGHT", -12, 0)
   f.why:SetWordWrap(false)
-  f.planLine = needs(UI.text(R, "body"))
-  f.planLine:SetPoint("TOPLEFT", 12, -84)
+  -- the plan's own row, under the reason: the line, then Check prices and Open plan, centred on the row so a button
+  -- never covers the reason above, and the line cut short (render) before it pushes them past the edge
+  f.planRow = CreateFrame("Frame", nil, R)
+  f.planRow:SetPoint("TOPLEFT", 12, -82)
+  f.planRow:SetPoint("RIGHT", R, "RIGHT", -12, 0)
+  f.planRow:SetHeight(18)
+  f.planRow:SetScript("OnSizeChanged", function() if SH.frame and SH.frame:IsShown() then render() end end)
+  f.planLine = needs(UI.text(f.planRow, "body"))
+  f.planLine:SetPoint("LEFT", f.planRow, "LEFT", 0, 0)
   f.openPlan = needs(UI.button(R, "Open plan", 80, 18, "small"))
-  f.openPlan:SetPoint("LEFT", f.planLine, "RIGHT", 106, 0)
   f.openPlan:SetScript("OnClick", function()
     if not (ns.listOrigin and ns.listOrigin.openPlan(picked())) then setStatus("The addon that made this plan didn't open it.", T.bad) end
   end)
@@ -827,6 +874,7 @@ local function makeFrame()
   -- beside the plan it checks (or alone on that line for a list without a plan)
   local check = UI.button(R, "Check prices", 90, 18, "small")
   check:SetPoint("LEFT", f.planLine, "RIGHT", 10, 0)
+  f.openPlan:SetPoint("LEFT", check, "RIGHT", 6, 0)
   check:SetScript("OnClick", function() SH.checkPrices() end)
   UI.tip(check, "Check prices", "Prices every item still to buy now and sets it against the plan: at the open auction house from its live auctions, else from the newest scan. Buys nothing.")
   check:Hide()
@@ -878,7 +926,7 @@ local function makeFrame()
   local bd = needs(UI.headerBand(R, 20))
   bd:SetPoint("TOPLEFT", 1, -158)
   bd:SetPoint("TOPRIGHT", -1, -158)
-  local ql = UI.label(bd, UI.hex(PLACE) .. "SEARCHES|r   click one to edit it in the box above")
+  local ql = UI.label(bd, UI.hex(PLACE) .. "SEARCHES|r   click one to edit it")
   ql:SetPoint("LEFT", 12, 0)
   f.reset = UI.button(bd, "Reset bought", 90, 16, "small quiet")
   f.reset:SetPoint("RIGHT", -6, 0)

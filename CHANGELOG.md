@@ -1,5 +1,13 @@
 # EverlookDB Auctions
 
+## v0.59.5 (2027-01-01)
+
+- Buy this list opens as a box of its own in the middle of the screen, above the auction house. Drag its title bar to move it; it opens where you left it next time. Everything in it works as before.
+- Each item bought shows a card at the top of the screen with a coin chime: "Bought 12 Mageroyal for 3s 48c" and "29c each, about the usual price". When the whole list is bought, one more card says so, for example "Alchemy skill-up: all 14 bought" and "9g 36s in total (plan 9g 50s)", and the box closes by itself. When something was skipped or couldn't be bought, the box stays open and says what is left.
+- A shopping list shows the searches still to buy first. Searches bought in full come after them, dimmed, with "18 of 18 bought". Above the searches a summary says how many are left, what they cost at usual prices and how many are bought: "3 left to buy · about 1g 20s · 11 bought".
+- A list with more rows than fit shows "7 more below" with an arrow at its bottom edge, over a fade of the last row, and "2 more above" at the top once scrolled. Click it to scroll a page. This works in every list in the addon.
+- The Check prices and Open plan buttons have their own row under the list's reason, so they never cover it. A long plan line is cut short before it pushes the buttons past the edge.
+
 ## v0.59.4 (2027-01-01)
 
 - Shopping lists shows the newest list first: the left column is sorted by when each list was last made or changed. Lists from before that was recorded come last, in their old order.

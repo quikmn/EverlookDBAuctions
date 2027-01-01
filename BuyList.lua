@@ -1,12 +1,14 @@
 -- EverlookDB Auctions: Buy this list. A guided walk through a shopping list at the open auction house, one item at a
--- time, in a small panel docked to the right of the auction house window:
+-- time, in a small box of its own in the middle of the screen (move it by its title bar; it stays where you put it):
 --   "Buy 60 Light Leather?"  [Yes] [Skip]
 --   Yes looks at the live auctions and shows the cheapest way to get that many: how many at which price, the total
 --   and the price each, and a warning when that is far above the usual price, when fewer are listed than wanted, or
 --   when your max price leaves some out.
 --   [Buy for 1g 32s]  one click buys it. Stackable goods: the auction house is asked for the exact price first (a
 --   price quote buys nothing), and the button shows that price. Single items: each click buys one.
---   Then the next item, until the list is done, with what was bought, skipped and spent.
+--   Then the next item, until the list is done, with what was bought, skipped and spent. Each item bought shows a card at
+--   the top of the screen with a coin chime ("Bought 12 Mageroyal for 3s 48c"), and a list bought in full shows one
+--   more ("Alchemy skill-up: all 14 bought") and closes the box by itself.
 -- Nothing is ever bought without your click on Buy, and every Buy click buys once.
 -- What is still needed: the list's amount minus what was bought on earlier runs (list.got) and, for lists that count
 -- what you have (list.countHave: imported lists), minus what is in your bags and bank (and on your alts when
@@ -210,6 +212,42 @@ function W.vsUsual(avg, usual)
   return ("About the usual price (%s each)"):format(money(usual))
 end
 
+-- The same in a few words, for the purchase card: "about the usual price", "12% over the usual price", nil unknown
+function W.vsUsualShort(avg, usual)
+  if not (avg and usual and usual > 0) then return nil end
+  local pct = math.floor((avg / usual - 1) * 100 + 0.5)
+  if pct >= 5 then return ("%d%% over the usual price"):format(pct) end
+  if pct <= -5 then return ("%d%% under the usual price"):format(-pct) end
+  return "about the usual price"
+end
+
+-- The purchase card's lines for one item: "Bought 12 Mageroyal for 3s 48c", "29c each, about the usual price"
+function W.boughtCard(name, n, cost, usual)
+  local each = n > 0 and math.floor(cost / n + 0.5) or 0
+  local vs = W.vsUsualShort(each, usual)
+  return ("Bought %s %s for %s"):format(num(n), plain(name), money(cost)),
+    ("%s each%s"):format(money(each), vs and (", " .. vs) or "")
+end
+
+-- The card when a list is done: "Alchemy skill-up: all 14 bought", "9g 36s in total (plan 9g 50s)", and a note.
+-- t: the tally; total: the materials in the walk; spent: copper; plan: the plan's total or nil.
+-- Returns title, line, note and whether every material was bought or already there (the box may then close).
+function W.doneCard(listName, t, total, spent, plan)
+  local full = #t.skipped == 0 and #t.none == 0
+  for _, b in ipairs(t.bought) do if b.want and b.n < b.want then full = false end end
+  local got = #t.bought + #t.enough
+  local title
+  if full and #t.enough == 0 then title = ("%s: all %d bought"):format(plain(listName), total)
+  elseif full then title = ("%s: all %d done"):format(plain(listName), total)
+  else title = ("%s: %d of %d done"):format(plain(listName), got, total) end
+  local line = ("%s in total"):format(money(spent)) .. (plan and (" (plan %s)"):format(money(plan)) or "")
+  local notes = {}
+  if #t.enough > 0 then notes[#notes + 1] = ("%d you had already."):format(#t.enough) end
+  if not full then notes[#notes + 1] = "What's left is in the box." end
+  if #t.bought > 0 then notes[#notes + 1] = "Everything bought is in your mailbox." end
+  return title, line, table.concat(notes, " "), full
+end
+
 -- The lines that explain a plan: how many at which price (the first few prices), then the total.
 function W.planLines(p)
   local lines, shown = {}, 0
@@ -323,6 +361,21 @@ function ask(i)
   ns.listBuying = nil
   if ns.ahq then ns.ahq.cancel("buylist") end
   if ns.shoppingRefresh then pcall(ns.shoppingRefresh) end
+  -- the list done: a card at the top, and the box closes by itself when everything was bought. One row's Buy (a
+  -- walk of one item) already had its item card.
+  if #r.tally.bought > 0 and W.toast then
+    local _, spentNow = W.summaryLines(r.tally)
+    local full
+    if #r.entries > 1 then
+      local p = type(r.list.plan) == "table" and r.list.plan.total and W.progress(r.list) or nil
+      local title, line, note
+      title, line, note, full = W.doneCard(r.list.name, r.tally, #r.entries, p and p.spent or spentNow, p and p.plan)
+      W.toast({ title = title, line = line, note = note, done = true })
+    else
+      full = #r.tally.skipped == 0 and #r.tally.none == 0
+    end
+    if full then run = nil; if W.frame then W.frame:Hide() end; return end
+  end
   render()
 end
 
@@ -867,12 +920,20 @@ local function bought(b)
   finishItem()
 end
 
+-- the card at the top of the screen for an item bought (W.toast)
+local function itemCard(c)
+  if not (c and c.n > 0 and W.toast) then return end
+  local title, line = W.boughtCard(c.e.name, c.n, c.cost, W.usual(c.e.id))
+  W.toast({ title = title, line = line, icon = try(C_Item and C_Item.GetItemIconByID, c.e.id) })
+end
+
 function finishItem()
   local r = run
   local c = r and r.cur
   if not c then return end
   if c.n > 0 then
     r.tally.bought[#r.tally.bought + 1] = { name = c.e.name, n = c.n, want = c.need, cost = c.cost }
+    itemCard(c)
   end
   nextItem()
 end
@@ -902,6 +963,7 @@ function W.skip()
   local c = r.cur
   if c.n > 0 then
     r.tally.bought[#r.tally.bought + 1] = { name = c.e.name, n = c.n, want = c.need, cost = c.cost }
+    itemCard(c)
   elseif c.plan and c.plan.got == 0 then
     r.tally.none[#r.tally.none + 1] = c.e.name
   else
@@ -1163,20 +1225,35 @@ if ns.ahq and ns.ahq.onChange then ns.ahq.onChange(function() if run then render
 -- The panel, docked to the right of the auction house window
 
 local function makeFrame()
-  local ah = _G.AuctionHouseFrame
-  if W.frame or not ah then return W.frame end
-  local f = UI.own(CreateFrame("Frame", "EverlookAuctionsBuyList", ah))
+  if W.frame then return W.frame end
+  local f = UI.own(CreateFrame("Frame", "EverlookAuctionsBuyList", UIParent))
   f:SetSize(300, 400)
-  f:SetPoint("TOPLEFT", ah, "TOPRIGHT", 6, 0)
+  f:SetFrameStrata("DIALOG")   -- above the auction house
+  f:SetToplevel(true)
+  f:SetClampedToScreen(true)
+  local d = db()
+  local pos = d and type(d.buyListPos) == "table" and d.buyListPos
+  if pos and tonumber(pos[3]) and tonumber(pos[4]) then
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[3], pos[4])
+  else
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+  end
   f:EnableMouse(true)
+  -- moved by its title bar with the family's mover (EverlookUI), and kept there: by its top left corner
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  if lib and lib.Movable then
+    lib.Movable(f, { name = "Auctions: Buy this list", onMoved = function(self)
+      local dd = db()
+      if dd and self:GetLeft() then dd.buyListPos = { "TOPLEFT", "BOTTOMLEFT", self:GetLeft(), self:GetTop() } end
+    end })
+  end
   local PLACE = T.places.shopping
   UI.panel(f, T.bg, T.edge)
   f:Hide()
   W.frame = f
 
-  -- the title bar: the name, how far it got, Stop and close (close stops too). It hangs off the auction house's
-  -- side, so it never moves (the auction house is Blizzard's).
-  local bar = UI.titleBar and UI.titleBar(f, { title = "Buy this list", icon = "list", place = PLACE, iconColor = PLACE, noDrag = true,
+  -- the title bar: the name, how far it got, Stop and close (close stops too). Dragging it moves the box.
+  local bar = UI.titleBar and UI.titleBar(f, { title = "Buy this list", icon = "list", place = PLACE, iconColor = PLACE,
     onClose = function()
       W.stop()
       local r = W.state()
@@ -1259,8 +1336,82 @@ end
 function W.show()
   local f = makeFrame()
   if not f then return end
-  if ns.raise then ns.raise(f) end
+  f:SetFrameStrata("DIALOG")
   f:Show()
+  f:Raise()
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The purchase card: a small card at the top of the screen with a coin chime, like EverlookDB Crafting's pin card
+-- (EverlookUI window chrome). Stays 5 seconds (longer while the mouse is on it), then fades.
+-- c = { title, line, note, icon, done }. EverlookUI has no shared card yet; this is Auctions' own.
+W.TOAST_SECS = 5
+local toast, lastChime = nil, 0
+local function makeToast()
+  if toast then return toast end
+  local lib = LibStub and LibStub("EverlookUI-1", true)
+  local f = CreateFrame("Frame", "EverlookAuctionsBuyToast", UIParent)
+  f:SetSize(380, 74)
+  f:SetFrameStrata("FULLSCREEN_DIALOG")
+  f:SetPoint("TOP", UIParent, "TOP", 0, -150)
+  if lib and lib.WindowChrome and lib.MakeTheme then
+    f.eluiTheme = lib.MakeTheme(T.accent)
+    lib.WindowChrome(f, f.eluiTheme)
+  else
+    UI.panel(f, T.bg, T.edge)
+  end
+  f.icon = UI.icon(f, 32)
+  f.icon:SetPoint("TOPLEFT", 14, -14)
+  f.title = UI.text(f, "title")
+  f.title:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 10, 0)
+  f.title:SetPoint("RIGHT", -14, 0)
+  f.line = UI.text(f, "accent")
+  f.line:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -5)
+  f.line:SetPoint("RIGHT", -14, 0)
+  f.note = UI.text(f, "mute")
+  f.note:SetPoint("TOPLEFT", f.line, "BOTTOMLEFT", 0, -5)
+  f.note:SetPoint("RIGHT", -14, 0)
+  f:EnableMouse(true)
+  f.gen = 0
+  local function later(secs)
+    f.gen = f.gen + 1
+    local g = f.gen
+    C_Timer.After(secs, function()
+      if g ~= f.gen or not f:IsShown() then return end
+      if f:IsMouseOver() then later(2) return end
+      if UIFrameFadeOut then
+        UIFrameFadeOut(f, 0.6, 1, 0)
+        C_Timer.After(0.65, function() if g == f.gen then f:Hide(); f:SetAlpha(1) end end)
+      else
+        f:Hide()
+      end
+    end)
+  end
+  f.later = later
+  f:SetScript("OnEnter", function() f.gen = f.gen + 1; f:SetAlpha(1) end)
+  f:SetScript("OnLeave", function() later(2) end)
+  f:Hide()
+  toast = f
+  return f
+end
+
+function W.toast(c)
+  local f = makeToast()
+  f.icon:EdbSet(c.icon or (c.done and 133784) or 134400)
+  f.title:SetText(c.title or "")
+  f.line:SetText(c.line or "")
+  f.note:SetText(c.note or "")
+  f:SetHeight((c.note and c.note ~= "") and 90 or 74)
+  f:SetAlpha(1)
+  f:Show()
+  -- the coin chime, once for cards that come together (the last item and the list done)
+  local now = GetTime and GetTime() or 0
+  if now - lastChime > 0.5 and PlaySound and SOUNDKIT then
+    pcall(PlaySound, SOUNDKIT.LOOT_WINDOW_COIN_SOUND or 120, "Master")
+    lastChime = now
+  end
+  f.later(W.TOAST_SECS)
+  return f
 end
 
 function render()

@@ -895,6 +895,51 @@ end
 -- fill(row, item, index) shows an item in it. list:SetItems(items), list:Refresh(). The mouse wheel and the scroll
 -- bar on the right (drag it, or click above or below the thumb) scroll it; list.onScroll(list) runs after it scrolls.
 
+-- "More below / above": a hint at the bottom (and top) edge of a list that scrolls, so rows out of sight are never
+-- missed: a soft fade over the last visible row, a chevron and "3 more" in the accent colour, centred. A click scrolls
+-- a page that way. Hidden at the ends and when everything fits. hint:EdbSet(n) shows it with n rows out of sight.
+local function moreHint(L, down)
+  local b = CreateFrame("Button", nil, L)
+  b:SetHeight(24)
+  b:SetPoint(down and "BOTTOMLEFT" or "TOPLEFT", L, down and "BOTTOMLEFT" or "TOPLEFT", 0, 0)
+  b:SetPoint("RIGHT", L, "RIGHT", -(UI.BAR_W + 4), 0)
+  b:SetFrameLevel(L:GetFrameLevel() + 20)
+  local fade = b:CreateTexture(nil, "BACKGROUND")
+  fade:SetAllPoints()
+  local c = T.surface
+  local okG = CreateColor and fade.SetGradient and pcall(function()
+    fade:SetColorTexture(1, 1, 1, 1)
+    local solid, clear = CreateColor(c[1], c[2], c[3], 0.96), CreateColor(c[1], c[2], c[3], 0)
+    if down then fade:SetGradient("VERTICAL", solid, clear) else fade:SetGradient("VERTICAL", clear, solid) end
+  end)
+  if not okG then fade:SetColorTexture(c[1], c[2], c[3], 0.85) end
+  b.text = UI.text(b, "accent")
+  b.text:SetPoint("CENTER", 8, down and -3 or 3)
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetSize(12, 12)
+  b.icon:SetPoint("RIGHT", b.text, "LEFT", -4, 0)
+  local EUI = LibStub and LibStub("EverlookUI-1", true)
+  if EUI and EUI.SetIcon and EUI.SetIcon(b.icon, down and "chevron" or "chevron-up") ~= false then
+    b.icon:SetVertexColor(T.accent[1], T.accent[2], T.accent[3], 1)
+  else
+    b.icon:Hide()
+  end
+  b.EdbSet = function(self, n)
+    if not n or n <= 0 then self:Hide(); return end
+    self.text:SetText(("%d more %s"):format(n, down and "below" or "above"))
+    self:Show()
+  end
+  b:SetScript("OnClick", function()
+    local page = math.max(1, (L.count or 1) - 1)
+    L.offset = L.offset + (down and page or -page)
+    L:Refresh()
+    if L.onScroll then L.onScroll(L) end
+  end)
+  b:Hide()
+  return b
+end
+UI.moreHint = moreHint
+
 local function listRefresh(L)
   local n = L.count or 0
   local total = #L.items
@@ -914,6 +959,10 @@ local function listRefresh(L)
     end
   end
   if L.empty then L.empty:SetShown(total == 0 and (L.empty:GetText() or "") ~= "") end
+  if L.moreDown then
+    L.moreDown:EdbSet(n > 0 and total - (L.offset + n) or 0)
+    L.moreUp:EdbSet(n > 0 and L.offset or 0)
+  end
   L.bar:Update()
 end
 
@@ -968,6 +1017,7 @@ function UI.list(parent, rowH, build, fill)
   L.empty:SetPoint("RIGHT", -(UI.BAR_W + 10), 0)
   L.empty:SetWordWrap(true)
   L.empty:Hide()
+  L.moreDown, L.moreUp = moreHint(L, true), moreHint(L, false)
   return UI.own(L)
 end
 

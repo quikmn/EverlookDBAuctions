@@ -1954,6 +1954,11 @@ def core_and_lists():
     check(store(lst, "a", lua.table(list=lst, query="c")) == "same" and lst.queries[3] == "c",
           "changing a search into one already there leaves both alone")
     check(store(lst, "", None) is None, "nothing typed: nothing stored")
+    # the searches in the order shown: still to buy, then plain searches, then those bought in full
+    ol = lua.eval('{ queries = { "done", "plain", "left", "half" }, want = { done = 18, left = 3, half = 4 }, got = { done = { n = 18 }, half = { n = 2 } } }')
+    order, n_left, n_done = ns.shopping.queryOrder(ol)
+    check(list(order.values()) == ["left", "half", "plain", "done"] and n_left == 2 and n_done == 1,
+          f"still to buy first, bought last: {list(order.values())} {n_left} {n_done}")
     db = ns.db()
     db.lists = lua.eval('{ { name = "Herbs", queries = { "x" } } }')
     lua.globals().AuctionHouseFrame = None
@@ -13847,6 +13852,18 @@ def list_origin():
     check(fw.go.text == "Buy for 400c, 100% over plan" and fw.go.edbWarn is True, f"orange, with how far: {fw.go.text} {fw.go.edbWarn}")
     check("Planned: 10c each, now 100% more" in (fw.body.text or ""), f"the plan in the body: {fw.body.text}")
     W.stop(); W.stop()
+
+    # --- the purchase card and the list-done card
+    t1, l1 = W.boughtCard("Mageroyal", 12, 348, 30)
+    check(t1 == "Bought 12 Mageroyal for 348c" and l1 == "29c each, about the usual price", f"item card: {t1} / {l1}")
+    _, l2 = W.boughtCard("Mageroyal", 10, 400, 30)
+    check(l2 == "40c each, 33% over the usual price", f"over the usual: {l2}")
+    tally = lua.eval('{ bought = { { name = "A", n = 5, want = 5, cost = 100 }, { name = "B", n = 2, want = 2, cost = 50 } }, skipped = {}, none = {}, enough = {} }')
+    title, line, note, full = W.doneCard("Alchemy skill-up", tally, 2, 150, 160)
+    check(title == "Alchemy skill-up: all 2 bought" and line == "150c in total (plan 160c)" and full is True, f"done card: {title} / {line}")
+    tally.skipped[1] = "C"
+    title, _, note, full = W.doneCard("Alchemy skill-up", tally, 3, 150, None)
+    check(title == "Alchemy skill-up: 2 of 3 done" and full is False and "left" in note, f"not all: {title} / {note}")
     return failures
 
 
