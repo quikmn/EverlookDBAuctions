@@ -1,5 +1,10 @@
 # EverlookDB Auctions
 
+## Unreleased
+
+- Mail on its way to one of your characters is named as such, with who sent it ("mail on its way from Bulbasaur"), instead of just "mail".
+- Shopping lists: the New, Import and Consumables buttons fit inside the lists column. Consumables stuck out past its right edge.
+
 ## v0.58.0 (2026-12-31)
 
 - Item lists work like the game's own item buttons: Shift-click puts the item's link in chat (it opens the chat box if none is open), and Ctrl-click or Shift-right-click shows it in the dressing room. This works in Advanced search, Buy, Deals, Quick sell, Sell all, Gear upgrades, Profit, the AH log, Raid kit and Leveling. In Quick sell's bag list, Shift-right-click still hides an item.

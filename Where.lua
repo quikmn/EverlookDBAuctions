@@ -24,18 +24,33 @@ end
 local function money(c) return ns.money and ns.money(c) or tostring(c) end
 local function mute(s) return Tip and (Tip.Hex(Tip.COLOR.note) .. s .. "|r") or s end
 
--- "bank", "bank, mail": a character's places for an item, the biggest first.
-function W.placesText(e)
+-- A character's places for an item: { { word, n } }. Mail on its way (EverlookDB Inventory) is named apart, with
+-- who sent it: "mail on its way from Bulbasaur".
+local function placeList(e)
   local list = {}
-  for _, p in ipairs(I.PLACES) do if (e[p] or 0) > 0 then list[#list + 1] = p end end
-  table.sort(list, function(a, b) return e[a] > e[b] end)
-  for i, p in ipairs(list) do list[i] = I.WORD[p] end
+  for _, p in ipairs(I.PLACES) do
+    local n = e[p] or 0
+    if p == "mail" and (e.incoming or 0) > 0 then
+      if n - e.incoming > 0 then list[#list + 1] = { I.WORD.mail, n - e.incoming } end
+      local from = type(e.incomingFrom) == "table" and #e.incomingFrom > 0 and (" from " .. table.concat(e.incomingFrom, ", ")) or ""
+      list[#list + 1] = { "mail on its way" .. from, e.incoming }
+    elseif n > 0 then
+      list[#list + 1] = { I.WORD[p], n }
+    end
+  end
+  return list
+end
+-- "bank", "bank, mail on its way from Isa": a character's places for an item, the biggest first.
+function W.placesText(e)
+  local list = placeList(e)
+  table.sort(list, function(a, b) return a[2] > b[2] end)
+  for i, x in ipairs(list) do list[i] = x[1] end
   return table.concat(list, ", ")
 end
 -- "40 bags · 12 bank": every place with its count
 function W.detailText(e)
   local out = {}
-  for _, p in ipairs(I.PLACES) do if (e[p] or 0) > 0 then out[#out + 1] = count(e[p]) .. " " .. I.WORD[p] end end
+  for _, x in ipairs(placeList(e)) do out[#out + 1] = count(x[2]) .. " " .. x[1] end
   return table.concat(out, SEP)
 end
 

@@ -200,7 +200,7 @@ function I.shared()
 end
 
 -- The API's count in this file's shape: listed = its auctions, worn = equipped, bank with the reagent bank, mail
--- with mail on its way.
+-- with mail on its way (incoming: how much of it is on its way, incomingFrom: from whom).
 function I.fromShared(r, id)
   local res = { id = id, total = 0, mine = 0, alts = 0, guild = 0, chars = {}, guilds = {} }
   if type(r) ~= "table" then return res end
@@ -210,7 +210,9 @@ function I.fromShared(r, id)
         account = e.account, age = e.age, bags = tonumber(e.bags) or 0,
         bank = (tonumber(e.bank) or 0) + (tonumber(e.reagents) or 0),
         mail = (tonumber(e.mail) or 0) + (tonumber(e.incoming) or 0),
-        listed = tonumber(e.ah) or 0, worn = tonumber(e.equipped) or 0 }
+        listed = tonumber(e.ah) or 0, worn = tonumber(e.equipped) or 0,
+        -- the part of mail that is on its way, and from whom (the tooltip and the search say so)
+        incoming = tonumber(e.incoming) or 0, incomingFrom = type(e.incomingFrom) == "table" and e.incomingFrom or nil }
       c.total = c.bags + c.bank + c.mail + c.listed + c.worn
       if c.total > 0 or c.me then res.chars[#res.chars + 1] = c end
       res.total = res.total + c.total

@@ -328,7 +328,7 @@ def inventory(source_of, vendor_setup):
     # account's too, marked), its tooltip line replaces this one, and its changes reach this file's listeners
     G.EverlookInventoryAPI = lua.eval("""{ version = 1,
       count = function(id) return { chars = {
-        { key = "Anna-6946", name = "Anna", me = true, here = true, bags = 2, bank = 1, reagents = 1, mail = 0, incoming = 3, ah = 4, equipped = 0 },
+        { key = "Anna-6946", name = "Anna", me = true, here = true, bags = 2, bank = 1, reagents = 1, mail = 0, incoming = 3, incomingFrom = { "Bulbasaur" }, ah = 4, equipped = 0 },
         { key = "Isa-6946", name = "Isa", other = true, account = "DEKIS", here = true, bags = 0, bank = 40, reagents = 0, mail = 0, incoming = 0, ah = 0, equipped = 0 },
         { key = "Grim-6946", name = "Grim", here = false, bags = 77, bank = 0, reagents = 0, mail = 0, incoming = 0, ah = 0, equipped = 0 } },
         guilds = { { key = "Dusk-6946", name = "Dusk", n = 5, here = true }, { key = "Far-1", name = "Far", n = 9, here = false } } } end,
@@ -344,6 +344,8 @@ def inventory(source_of, vendor_setup):
     isa = r.chars[2]
     check(isa.name == "Isa" and isa.other is True and isa.account == "DEKIS" and isa.bank == 40, "Isa, on the other account")
     check(r.chars[1].listed == 4 and r.chars[1].mail == 3 and r.chars[1].bank == 2, "places in this file's names")
+    check(ns.where.detailText(r.chars[1]).find("3 mail on its way from Bulbasaur") >= 0, f"mail on its way, and from whom: {ns.where.detailText(r.chars[1])}")
+    check("mail on its way from Bulbasaur" in ns.where.placesText(r.chars[1]) and ", mail," not in ns.where.placesText(r.chars[1]) + ",", f"not just mail: {ns.where.placesText(r.chars[1])}")
     check(I.usable(2589) == 47 and I.usable(2589, False) == 7, "usable from the API")
     check(I.owned()[2589] == 47 and I.owned(False)[2589] == 7, "owned from the API")
     check(I["items"]()[2589] and G.INV_HERE is True, "items: the characters that can mail you")
