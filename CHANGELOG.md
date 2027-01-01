@@ -1,6 +1,6 @@
 # EverlookDB Auctions
 
-## Unreleased
+## v0.58.1 (2027-01-01)
 
 - Mail on its way to one of your characters is named as such, with who sent it ("mail on its way from Bulbasaur"), instead of just "mail".
 - Shopping lists: the New, Import and Consumables buttons fit inside the lists column. Consumables stuck out past its right edge.
