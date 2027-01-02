@@ -1,5 +1,9 @@
 # EverlookDB Auctions
 
+## v0.62.0 (2027-01-02)
+
+- Where disenchant odds come from (/eah de status): "Players' disenchants (updated 2027-01-02), else odds measured in vanilla", without a count of items.
+
 ## v0.61.0 (2027-01-01)
 
 - Item tooltips say less, and each fact once. Lesser Astral Essence with Shift went from 32 lines to 27, together with EverlookDB 0.19.2 and EverlookDB Inventory 0.4.3:

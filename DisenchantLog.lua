@@ -525,11 +525,8 @@ end
 function D.oddsLine()
   local o = ns.deOddsTable and ns.deOddsTable()
   if not o then return "Odds measured in vanilla, else estimates. The Price Feed (from the EverlookDB App) brings players' disenchants" end
-  local n = 0
-  for _ in pairs(type(o.items) == "table" and o.items or {}) do n = n + 1 end
   local at = tonumber(o.updated)
-  return ("Players' disenchants (%d items%s), odds measured in vanilla where there are too few"):format(n,
-    at and (", updated " .. date("%Y-%m-%d", at)) or "")
+  return ("Players' disenchants%s, else odds measured in vanilla"):format(at and (" (updated " .. date("%Y-%m-%d", at) .. ")") or "")
 end
 
 function D.summaryLine()
